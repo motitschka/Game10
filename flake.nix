@@ -31,6 +31,7 @@
         # Panthalassa finds its font with fontconfig's fc-match.
         postInstall = ''
           wrapProgram $out/bin/panthalassa --prefix PATH : ${lib.makeBinPath [ pkgs.fontconfig ]}
+          install -Dm644 ${./data/panthalassa.svg} $out/share/icons/hicolor/scalable/apps/panthalassa.svg
         '';
 
         desktopItems = [
@@ -39,6 +40,8 @@
             desktopName = "Panthalassa";
             comment = "Play your Nintendo and Sony games";
             exec = "panthalassa";
+            icon = "panthalassa";
+            startupWMClass = "panthalassa";
             categories = [ "Game" "Emulator" ];
           })
         ];

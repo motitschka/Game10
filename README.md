@@ -144,7 +144,7 @@ The binaries use your system's SDL3, so they need an up-to-date Arch (`sudo pacm
    **Ubuntu:**
 
    ```bash
-   sudo apt install libsdl3-0 libsdl3-ttf0 fontconfig flatpak
+   sudo apt install libsdl3-0 libsdl3-ttf0 fontconfig flatpak curl
    ```
 
 2. From the [Releases page](https://github.com/motitschka/Panthalassa/releases), download the file for your
@@ -186,7 +186,7 @@ To try Panthalassa without installing it:
 nix run github:motitschka/Panthalassa/v0.1.0-beta.1
 ```
 
-To install it, with an entry in your app menu, add the flake to your system flake:
+To install it, with an entry and icon in your app menu, add the flake to your system flake:
 
 ```nix
 # flake.nix, under inputs:
@@ -279,10 +279,14 @@ fullscreen.
 
 ### Add Panthalassa to your app menu
 
-From the `Panthalassa` folder, copy the program to `~/.local/bin` and add a menu entry for it:
+From the `Panthalassa` folder, copy the program to `~/.local/bin`, fetch its icon, and add a menu entry for it:
 
 ```bash
 install -Dm755 target/release/panthalassa ~/.local/bin/panthalassa
+```
+
+```bash
+curl -fsSL --create-dirs -o ~/.local/share/icons/hicolor/scalable/apps/panthalassa.svg https://raw.githubusercontent.com/motitschka/Panthalassa/main/data/panthalassa.svg
 ```
 
 ```bash
@@ -296,13 +300,15 @@ Type=Application
 Name=Panthalassa
 Comment=Play your Nintendo and Sony games
 Exec=$HOME/.local/bin/panthalassa
+Icon=panthalassa
+StartupWMClass=panthalassa
 Terminal=false
 Categories=Game;Emulator;
 EOF
 ```
 
-Panthalassa then shows up in your app menu. The program is a single file: everything else it needs is
-downloaded or created at first start, in the places listed under
+Panthalassa then shows up in your app menu with its icon. Apart from the icon, the program is a single file:
+everything else it needs is downloaded or created at first start, in the places listed under
 [Where your data lives](#where-your-data-lives).
 
 ### Updating
