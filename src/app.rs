@@ -97,6 +97,7 @@ fn open_library(ctx: &mut Ctx, config: &Config) -> Result<(), String> {
         eprintln!("panthalassa: can't read the window mode: {e}");
         WindowMode::default()
     });
+    ctx.load_screen_layouts();
     Ok(())
 }
 
