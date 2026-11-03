@@ -37,7 +37,7 @@ keyboard.
 
 ## Status
 
-**Beta.** Version 0.2.0-beta.2 is the fourth beta: everything planned for v1 is in, PS2, 3DS,
+**Beta.** Version 0.2.0-beta.3 is the fifth beta: everything planned for v1 is in, PS2, 3DS,
 GameCube and Wii play inside Panthalassa too, and Switch 2 and PS5 are listed ahead of an emulator that
 can play them, but it has mostly been played with homebrew and test programs so far. What changed
 in each release is in [CHANGELOG.md](CHANGELOG.md). First-run Setup, the library, both ways of
@@ -158,24 +158,24 @@ The binaries use your system's SDL3, so they need an up-to-date Arch (`sudo pacm
    ```
 
 2. From the [Releases page](https://github.com/motitschka/Panthalassa/releases), download the file for your
-   distribution and its `.sha256` file: `panthalassa-0.2.0-beta.2-x86_64-arch.tar.gz` or
-   `panthalassa-0.2.0-beta.2-x86_64-ubuntu.tar.gz`. Then check and unpack it; on Ubuntu, write `ubuntu` in
+   distribution and its `.sha256` file: `panthalassa-0.2.0-beta.3-x86_64-arch.tar.gz` or
+   `panthalassa-0.2.0-beta.3-x86_64-ubuntu.tar.gz`. Then check and unpack it; on Ubuntu, write `ubuntu` in
    place of `arch`:
 
    ```bash
-   sha256sum -c panthalassa-0.2.0-beta.2-x86_64-arch.tar.gz.sha256
-   tar -xzf panthalassa-0.2.0-beta.2-x86_64-arch.tar.gz
+   sha256sum -c panthalassa-0.2.0-beta.3-x86_64-arch.tar.gz.sha256
+   tar -xzf panthalassa-0.2.0-beta.3-x86_64-arch.tar.gz
    ```
 
 3. Set up Flathub, as in [step 3](#3-set-up-flathub) below.
 4. Start it:
 
    ```bash
-   ./panthalassa-0.2.0-beta.2/panthalassa
+   ./panthalassa-0.2.0-beta.3/panthalassa
    ```
 
 To start it from your app menu, see [Add Panthalassa to your app menu](#add-panthalassa-to-your-app-menu); use
-`panthalassa-0.2.0-beta.2/panthalassa` in place of `target/release/panthalassa` there.
+`panthalassa-0.2.0-beta.3/panthalassa` in place of `target/release/panthalassa` there.
 
 ### NixOS
 
@@ -193,14 +193,14 @@ Then set up Flathub, as in [step 3](#3-set-up-flathub) below.
 To try Panthalassa without installing it:
 
 ```bash
-nix run github:motitschka/Panthalassa/v0.2.0-beta.2
+nix run github:motitschka/Panthalassa/v0.2.0-beta.3
 ```
 
 To install it, with an entry and icon in your app menu, add the flake to your system flake:
 
 ```nix
 # flake.nix, under inputs:
-panthalassa.url = "github:motitschka/Panthalassa/v0.2.0-beta.2";
+panthalassa.url = "github:motitschka/Panthalassa/v0.2.0-beta.3";
 
 # Your NixOS configuration, with inputs passed in through specialArgs:
 environment.systemPackages = [ inputs.panthalassa.packages.x86_64-linux.default ];
@@ -263,11 +263,11 @@ flatpak remote-add --if-not-exists flathub https://dl.flathub.org/repo/flathub.f
 #### 4. Get the source
 
 ```bash
-git clone --branch v0.2.0-beta.2 https://github.com/motitschka/Panthalassa.git
+git clone --branch v0.2.0-beta.3 https://github.com/motitschka/Panthalassa.git
 cd Panthalassa
 ```
 
-Leave out `--branch v0.2.0-beta.2` to get the latest development version instead of this release.
+Leave out `--branch v0.2.0-beta.3` to get the latest development version instead of this release.
 
 #### 5. Build
 
@@ -324,7 +324,7 @@ everything else it needs is downloaded or created at first start, in the places 
 ### Updating
 
 From the `Panthalassa` folder, fetch the new release, check out its tag (shown on the
-[Releases page](https://github.com/motitschka/Panthalassa/releases); `v0.2.0-beta.3` is an example) and build
+[Releases page](https://github.com/motitschka/Panthalassa/releases); `v0.2.0-beta.4` is an example) and build
 again:
 
 ```bash
@@ -332,7 +332,7 @@ git fetch --tags
 ```
 
 ```bash
-git checkout v0.2.0-beta.3
+git checkout v0.2.0-beta.4
 ```
 
 ```bash
