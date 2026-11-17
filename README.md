@@ -664,3 +664,10 @@ License](LICENSE) for more details.
 
 The libretro Cores and Standalone Emulators that Panthalassa uses are separate projects under their own
 licenses. Panthalassa downloads or starts them, but doesn't ship them.
+
+## Trademarks
+
+The System logos on the Carousel and the Console Pages are trademarks of Nintendo and of Sony Interactive
+Entertainment. Panthalassa uses them only to name the Systems, they are not covered by the GPL-3.0 licence,
+and Panthalassa is not affiliated with or endorsed by either company. Where each comes from is in
+[design/logos/SOURCES.md](design/logos/SOURCES.md).
