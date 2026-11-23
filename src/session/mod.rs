@@ -10,4 +10,5 @@ pub mod ps2_card;
 pub mod saves;
 pub mod sdl;
 pub mod states;
+pub mod switch_saves;
 pub mod timing;
