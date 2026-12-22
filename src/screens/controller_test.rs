@@ -288,6 +288,10 @@ impl Screen for ControllerTest {
     fn raw_controller(&self) -> bool {
         true
     }
+
+    fn tabs(&self) -> bool {
+        false
+    }
 }
 
 /// The pad's body and two grips, outlined as one shape: the outline pass first, then the fill.

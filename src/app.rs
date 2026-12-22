@@ -685,11 +685,15 @@ fn draw(gfx: &mut Gfx<'_>, nav: &mut Nav, ctx: &Ctx, view: &View, clock: &str) -
     let labels = nav.tab_labels();
     let library = nav.has_library();
     let pill = nav.base().search_pill();
+    let shows_tabs = pill && nav.base().tabs();
     let search = library && pill;
     let shows_clock = nav.base().clock();
     let bar = TopBar {
         // The Search screen's field takes the tabs' place too.
-        tabs: labels.as_deref().filter(|_| pill).map(|l| (l, nav.active_tab())),
+        tabs: labels
+            .as_deref()
+            .filter(|_| shows_tabs)
+            .map(|l| (l, nav.active_tab())),
         back: nav.back_title(),
         clock: shows_clock.then_some(clock),
         search,
@@ -1595,6 +1599,75 @@ mod tests {
         assert!(!done.quit && !done.esc);
         assert_eq!(*setup_log.borrow(), [Input::Text(TextInput::Char('a'))]);
         assert!(home_log.borrow().is_empty(), "Home got {:?}", home_log.borrow());
+    }
+
+    /// #57: Settings, the Hidden games list and the Controller test show only the crumb, as in the
+    /// mockups: the tabs aren't drawn, and neither their buttons nor a click where they were switches.
+    #[test]
+    fn settings_and_the_controller_test_have_no_tabs() {
+        let _serial = crate::libretro::tests::serial();
+        sdl3::hint::set("SDL_VIDEO_DRIVER", "offscreen");
+        let video = sdl3::init().unwrap().video().unwrap();
+        let canvas = canvas(&video, 1920, 1080, c"software").unwrap();
+        let creator = canvas.texture_creator();
+        let mut gfx = Gfx::new(canvas, &creator, Fonts::new().unwrap());
+        let view = View {
+            kind: InputKind::Controller,
+            pointer: None,
+        };
+        let ctx = &mut Ctx::empty();
+        let config = crate::config::Config {
+            games_root: std::path::PathBuf::from("/games"),
+        };
+        let mut nav = screens::start(Ok(Some(config)), Path::new("/games"), ctx);
+        let home = draw(&mut gfx, &mut nav, ctx, &view, "21:42");
+        assert_eq!(home.tabs.len(), 2, "Home has the tabs");
+
+        for title in ["Settings", "Hidden games", "Controller test"] {
+            let open: &[Action] = match title {
+                "Settings" => &[Action::Settings],
+                // Library's third row.
+                "Hidden games" => &[Action::Right, Action::Down, Action::Down, Action::Confirm],
+                _ => &[],
+            };
+            for &action in open {
+                nav.handle(Input::Action(action), &Hits::default(), ctx);
+            }
+            if title == "Controller test" {
+                nav.push(Box::new(screens::ControllerTest::new()));
+            }
+            assert_eq!(nav.top().title(), title);
+            let hits = draw(&mut gfx, &mut nav, ctx, &view, "21:42");
+            assert!(hits.tabs.is_empty(), "{title} draws tabs");
+            assert!(hits.back.is_some(), "{title} has the crumb");
+            let hints = nav.top().hints();
+            let tab = |a: &Action| matches!(a, Action::PrevTab | Action::NextTab);
+            assert!(!hints.iter().any(|h| h.actions.iter().any(tab)), "{title}");
+
+            let depth = nav.depth();
+            let mut inputs = vec![Input::Action(Action::PrevTab), Input::Action(Action::NextTab)];
+            inputs.extend(home.tabs.iter().map(|&(r, _)| {
+                Input::Pointer(Pointer::Click {
+                    x: r.x + r.w / 2.0,
+                    y: r.y + r.h / 2.0,
+                })
+            }));
+            for input in inputs {
+                // The second time as if the tabs of the frame before were still there.
+                for hits in [&hits, &home] {
+                    nav.handle(input, hits, ctx);
+                    assert_eq!((nav.active_tab(), nav.depth()), (0, depth), "{title}: {input:?}");
+                    assert_eq!(nav.top().title(), title);
+                }
+            }
+            if title == "Hidden games" {
+                nav.pop();
+            }
+        }
+        nav.pop();
+        nav.pop();
+        nav.handle(Input::Action(Action::NextTab), &home, ctx);
+        assert_eq!(nav.active_tab(), 1, "back on Home they switch again");
     }
 
     /// #52, through the real screenshot mode: Finish on a step's first input switches to Home, the

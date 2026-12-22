@@ -9,6 +9,8 @@
   the end of the list.
 - **A Games Root that is itself a mounted drive is followed when it is unmounted and mounted again:** its
   Games leave the library and come back with their data, and later changes are noticed without a restart.
+- **Settings and the Controller test no longer show the Home and Consoles tabs,** only the way back; L1
+  and R1 do nothing there.
 
 ## 0.3.0-beta.1 (2026-12-22)
 

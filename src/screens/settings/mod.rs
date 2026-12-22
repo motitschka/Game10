@@ -595,6 +595,10 @@ impl Screen for Settings {
     fn entry(&self) -> Option<Entry> {
         Some(Entry::Settings)
     }
+
+    fn tabs(&self) -> bool {
+        false
+    }
 }
 
 #[cfg(test)]

@@ -181,8 +181,10 @@ The owner's `~/.config/panthalassa/secrets.toml` holds a real SteamGridDB key (m
   and the mockups `design/mockups/17-*` to `32-*`. Beyond them:
   - Search and Settings open from anywhere with chrome that isn't a modal or a text field. When one
     is already on the stack, opening it pops back to it rather than pushing a second copy.
-  - Search hides the Home/Consoles tabs so its field has the top bar. Other pushed screens still
-    draw the tabs with a "‹ title" crumb; the mockups show only the crumb (open, below).
+  - Search hides the Home/Consoles tabs so its field has the top bar. Settings, its
+    Hidden games list and the Controller test show only the "‹ title" crumb, as in the mockups, and
+    L1/R1 don't switch there (`Screen::tabs`, #57). Console Pages, "See all" and the Details Page
+    keep the tabs beside the crumb; the Details mockups show only a crumb.
   - Screens below the top get `tick_covered`, so Settings' Core downloads keep going under a modal.
   - The Controller test turns off menu input from pads (`raw_controller`) and leaves on a 1.5 s
     hold of Back; keyboard and mouse still work.
@@ -228,7 +230,6 @@ The owner's `~/.config/panthalassa/secrets.toml` holds a real SteamGridDB key (m
   the M5 and M6 reviews had left open is fixed, #44 to #52):
   - #53: a cancelled Core download stuck in DNS or connect lingers in the background until its 30 s
     timeouts, then cleans up.
-  - #57: Settings and the Controller test draw the Home/Consoles tabs; the mockups show only the crumb.
 - **Untested on a real mount (#54):** the watcher compares the Games Root's device and inode every 2 s,
   so it follows `~/Games` being unmounted and mounted again. The test swaps folders instead, as
   mounting needs root. An unmount and remount of the same drive within those 2 s would still be missed.
