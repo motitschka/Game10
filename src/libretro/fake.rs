@@ -458,6 +458,8 @@ fn other_cores_restore_their_state_without_a_first_frame() {
 static VIDEO_REFRESH: Mutex<Option<VideoRefreshFn>> = Mutex::new(None);
 /// The run from which the fake Core draws; it sends black frames before, as swigino does.
 static DRAWS_FROM_RUN: AtomicU64 = AtomicU64::new(0);
+/// The run from which it repeats its last frame instead, as swigino does once its Game has drawn.
+static REPEATS_FROM_RUN: AtomicU64 = AtomicU64::new(0);
 
 unsafe extern "C" fn set_video_refresh(f: VideoRefreshFn) {
     *lock(&VIDEO_REFRESH) = Some(f);
@@ -467,9 +469,14 @@ unsafe extern "C" fn run_black_then_drawing() {
     let runs = calls().iter().filter(|c| *c == "run").count() as u64;
     let shade = u16::from(runs >= DRAWS_FROM_RUN.load(Ordering::Relaxed));
     let frame = [shade; 4];
+    let data = match runs >= REPEATS_FROM_RUN.load(Ordering::Relaxed) {
+        true => std::ptr::null(),
+        false => frame.as_ptr().cast(),
+    };
     if let Some(video) = *lock(&VIDEO_REFRESH) {
-        // SAFETY: the host's video callback, given 2×2 pixels of 2 bytes each, the default format.
-        unsafe { video(frame.as_ptr().cast(), 2, 2, 4) };
+        // SAFETY: the host's video callback, given 2×2 pixels of 2 bytes each, the default format,
+        // or null for a repeated frame.
+        unsafe { video(data, 2, 2, 4) };
     }
 }
 unsafe extern "C" fn unload_noted() {
@@ -480,6 +487,7 @@ unsafe extern "C" fn unload_noted() {
 fn start_booting(boot_before_unload: bool, draws_from: u64) -> Core {
     reset();
     DRAWS_FROM_RUN.store(draws_from, Ordering::Relaxed);
+    REPEATS_FROM_RUN.store(u64::MAX, Ordering::Relaxed);
     let mut core = start(Api {
         set_video_refresh,
         run: run_black_then_drawing,
@@ -505,6 +513,16 @@ fn a_core_that_must_boot_before_unload_runs_to_its_first_picture_and_no_further(
 
     drop(start_booting(false, 3));
     assert_eq!(calls(), ["unload"], "other Cores go at once");
+}
+
+/// A Game that has drawn and rests on a black picture has booted: it isn't waited for.
+#[test]
+fn a_repeated_frame_counts_as_booted_even_when_it_is_black() {
+    let _serial = serial();
+    let core = start_booting(true, u64::MAX);
+    REPEATS_FROM_RUN.store(2, Ordering::Relaxed);
+    drop(core);
+    assert_eq!(calls(), ["run", "run", "unload"]);
 }
 
 #[test]

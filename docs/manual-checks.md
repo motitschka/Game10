@@ -103,7 +103,8 @@ The Switch controller in PlayStation Games is checked in section 5.
 - [ ] Play on a Switch Game without the Core downloads it first, with the progress screen.
 - [ ] `scripts/build-swigino-core.sh` builds and installs the same Core on a fresh checkout.
 - [ ] The published Core (the `swigino-…` release's zip) loads in Panthalassa on another current
-      distribution than the owner's, e.g. Fedora or Ubuntu.
+      distribution than the owner's, e.g. Fedora or Ubuntu. (2026-12-22: it loads outside Panthalassa in
+      containers of Fedora 44, Ubuntu 26.04 and Debian 13, with no library missing.)
 - [ ] With your own `prod.keys` dumped from your own Switch in `~/Games/bios/switch/`, one of your own
       Games (`.nsp` or `.xci`) starts, plays with the controller, and makes sound; note the frame rate.
 - [ ] Without the keys, Play on an `.nsp` shows "Switch keys missing" naming that folder.
@@ -111,8 +112,8 @@ The Switch controller in PlayStation Games is checked in section 5.
       Game (and its sound) stops while the menu is open, then carries on with Resume.
 - [ ] Restart game over a Switch Game starts it again from the beginning within a few seconds, and it
       plays on with sound; an In-game Save made before is still there after.
-- [ ] Quitting a Switch Game within its first second closes it after a few seconds at most, never freezes
-      Panthalassa, and it starts again afterwards.
+- [ ] Quitting a Switch Game within its first second closes it as soon as its first picture is there
+      (10 seconds at most, if it never shows one), and it starts again afterwards.
 - [ ] Options Menu → Delete save data on one of your own Switch Games with a save: it starts as new, and
       another Switch Game's save is still there. On a homebrew `.nro` the item is greyed and says "On the
       emulated SD card".

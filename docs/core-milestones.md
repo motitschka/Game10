@@ -12,7 +12,7 @@ Cores: [roadmap-external-systems.md](roadmap-external-systems.md),
 
 | Milestone | System | Status | Branch |
 |---|---|---|---|
-| M9 | Switch: Restart and Delete save data | S1 to S3 done; review left | `m9-switch-saves` |
+| M9 | Switch: Restart and Delete save data | Done, not merged | `m9-switch-saves` |
 | M10 | PS3 inside Panthalassa | Not started | `m10-ps3` |
 | M11 | PS4 inside Panthalassa | Not started | `m11-ps4` |
 | M12 | Wii U inside Panthalassa | Not started | `m12-wiiu` |
@@ -121,10 +121,15 @@ those would need new code inside suyu, and Panthalassa is written in Rust only.
   `InGameSaves::PerApplication` is swigino's, and `states::InGameSave::Folders` is the only thing
   `states::delete` removes as folders. It never deletes through a symbolic link. When a save can't be
   told apart, the greyed Options Menu item says why. Two files of one Game (a base and its update, or
-  an `.nsp` and an `.xci`) have one ID and so one save: deleting it from either deletes it for both,
-  without a warning. Checked with made-up Games and keys only; a real one is the owner's check.
+  an `.nsp` and an `.xci`) have one ID and so one save, which the confirmation says. Checked with made-up Games and keys only; a real one is the owner's check.
 - **S3 done (2026-12-22).** FR-NEW-5, FR-EMB-15, ADR 0019, README, CHANGELOG and manual checks. The
   README had still called Switch an External System in five places.
+- **Reviewed (2026-12-22)** by a fresh reviewer; fixed: a file with two applications could have had the
+  wrong one's saves deleted, and an ID of 0 or with odd low bits was taken (such a file now has no ID,
+  so the item is greyed); suyu's newer save layout is found too, and no symbolic link anywhere on the
+  way is followed. Left as it is: a Game with several programs may have saved under the further ones'
+  IDs too, and those folders stay; and while a Game that never
+  draws is quit or restarted in its first 10 s, the window stands still for up to those 10 s.
 
 ---
 

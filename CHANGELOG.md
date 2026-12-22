@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+## 0.3.0-beta.1 (2026-12-22)
+
+Switch plays inside Panthalassa, on a Core of Panthalassa's own, and Home and the grids are redesigned. This is
+the first release under the name Panthalassa.
+
 ### New
 - **Switch plays inside Panthalassa,** on swigino, Panthalassa's own fork of suyu's libretro Core, with the
   Pause Menu, one way to quit and Playtime like the other Embedded Systems. Panthalassa downloads the Core
@@ -32,13 +37,16 @@
   a grid sorted by Newest release or Oldest release is on screen, one request per Game, never for the
   whole library on its own. The Details Page shows the release year.
 - **The DS's own BIOS and firmware are used when you have them:** put your `bios7.bin`, `bios9.bin` and
-  `firmware.bin` in `~/Games/bios/`. They are optional; Settings → BIOS says which are missing or not
-  the right size, and without all three DS plays on the Core's built-in ones as before.
+  `firmware.bin` in `~/Games/bios/`. They are optional; Settings → BIOS names the ones that are
+  missing or not the right size, and without all three DS plays on the Core's built-in ones as before.
 - **System logos** on the Carousel cards and the Console Page header, in their official colours, with
   dark parts drawn light so each reads on its card, all at about the same size (square ones with the
   System's name beside them). They
   are trademarks of Nintendo and Sony and are not under Panthalassa's licence (see the README).
 - **Show Playtime** in Settings → Display: Off, Grids (default) or Grids and Home.
+- **App menu files in the download:** the tarballs hold a `share/` folder with Panthalassa's menu entry, its
+  icon and its AppStream metadata, so adding Panthalassa to your app menu is copying a folder. A running
+  Panthalassa keeps its icon in the dock however it was installed; from the Nix flake it could lose it.
 
 ### Changed
 - **Games fill the screen's height or its width:** a Game's picture is now as large as the screen
@@ -68,6 +76,10 @@
   run for a minute.
 - **The library database gains a column** for release dates. It upgrades on the first start; an older
   Panthalassa can't open it afterwards.
+
+### Fixed
+- **Setup's Core step fits with every System ticked:** the note about missing BIOS files was hidden
+  behind the hint bar. The Systems now take up to three columns.
 
 ## 0.2.0-beta.3 (2026-11-03)
 

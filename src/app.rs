@@ -37,7 +37,20 @@ use crate::ui::nav::{Flow, Hits, Nav};
 use crate::ui::text::Fonts;
 use crate::ui::theme::Colour;
 
+/// The id desktops know Panthalassa's windows by: the Wayland app id and the X11 window class. It is the
+/// name of the installed `data/panthalassa.desktop` without its extension, so a dock finds the entry and
+/// its icon for a running window.
+const APP_ID: &str = "panthalassa";
+
+/// Tells SDL Panthalassa's name, version and `APP_ID`. SDL reads the id when it starts, so this comes
+/// before `sdl3::init`; without it, the id is the program file's name, which packaging may change.
+fn name_app() -> Result<(), String> {
+    sdl3::set_app_metadata(Some("Panthalassa"), Some(env!("CARGO_PKG_VERSION")), Some(APP_ID))
+        .map_err(|e| e.to_string())
+}
+
 pub fn run(options: Options) -> Result<(), String> {
+    name_app()?;
     let path = options.config.unwrap_or_else(config::config_path);
     let loaded = config::load(&path);
     let data_dir = options.data_dir.unwrap_or_else(config::data_dir);
@@ -1050,6 +1063,51 @@ impl InputState {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_window_belongs_to_the_desktop_file() {
+        use sdl3::sys::init::{SDL_GetAppMetadataProperty, SDL_PROP_APP_METADATA_IDENTIFIER_STRING};
+        name_app().unwrap();
+        // SAFETY: SDL returns null or a string it keeps until the property changes, and only
+        // `name_app` sets it, always to the same value.
+        let id = unsafe {
+            let id = SDL_GetAppMetadataProperty(SDL_PROP_APP_METADATA_IDENTIFIER_STRING);
+            assert!(!id.is_null(), "SDL has no app id");
+            CStr::from_ptr(id).to_str().unwrap()
+        };
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+        let desktop = std::fs::read_to_string(root.join(format!("data/{id}.desktop"))).unwrap();
+        let class = format!("StartupWMClass={id}");
+        assert!(
+            desktop.lines().any(|l| l == class),
+            "no {class} in the desktop file"
+        );
+    }
+
+    #[test]
+    fn the_metainfo_lists_the_changelogs_releases() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+        let read = |file: &str| std::fs::read_to_string(root.join(file)).unwrap();
+        let attribute = |line: &str, name: &str| {
+            let (_, rest) = line.split_once(&format!(" {name}=\""))?;
+            Some(rest.split_once('"')?.0.to_owned())
+        };
+        let metainfo = read("data/io.github.motitschka.Panthalassa.metainfo.xml");
+        let listed: Vec<_> = metainfo
+            .lines()
+            .filter(|l| l.trim_start().starts_with("<release "))
+            .map(|l| (attribute(l, "version").unwrap(), attribute(l, "date").unwrap()))
+            .collect();
+        // "## 0.2.0-beta.3 (2026-11-03)"; "## Unreleased" has no date.
+        let changelog = read("CHANGELOG.md");
+        let released: Vec<_> = changelog
+            .lines()
+            .filter_map(|l| l.strip_prefix("## ")?.strip_suffix(')')?.split_once(" ("))
+            .map(|(version, date)| (version.to_owned(), date.to_owned()))
+            .collect();
+        assert!(!released.is_empty());
+        assert_eq!(listed, released);
+    }
 
     #[test]
     fn finishing_setup_opens_the_library_for_the_new_games_root_and_starts_on_home() {

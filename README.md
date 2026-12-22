@@ -38,8 +38,8 @@ keyboard.
 
 ## Status
 
-**Beta.** Version 0.2.0-beta.3 is the fifth beta: everything planned for v1 is in, PS2, 3DS,
-GameCube and Wii play inside Panthalassa too, and Switch 2 and PS5 are listed ahead of an emulator that
+**Beta.** Version 0.3.0-beta.1 is the sixth beta: everything planned for v1 is in, PS2, 3DS,
+GameCube, Wii and Switch play inside Panthalassa too, and Switch 2 and PS5 are listed ahead of an emulator that
 can play them, but it has mostly been played with homebrew and test programs so far. What changed
 in each release is in [CHANGELOG.md](CHANGELOG.md). First-run Setup, the library, both ways of
 playing, Artwork, the Details Page, the Options Menu, Settings and search all work. Please [report what breaks](https://github.com/motitschka/Panthalassa/issues).
@@ -160,28 +160,35 @@ The binaries use your system's SDL3, so they need an up-to-date Arch (`sudo pacm
    **Ubuntu:**
 
    ```bash
-   sudo apt install libsdl3-0 libsdl3-ttf0 fontconfig flatpak curl
+   sudo apt install libsdl3-0 libsdl3-ttf0 fontconfig flatpak
    ```
 
 2. From the [Releases page](https://github.com/motitschka/Panthalassa/releases), download the file for your
-   distribution and its `.sha256` file: `panthalassa-0.2.0-beta.3-x86_64-arch.tar.gz` or
-   `panthalassa-0.2.0-beta.3-x86_64-ubuntu.tar.gz`. Then check and unpack it; on Ubuntu, write `ubuntu` in
+   distribution and its `.sha256` file: `panthalassa-0.3.0-beta.1-x86_64-arch.tar.gz` or
+   `panthalassa-0.3.0-beta.1-x86_64-ubuntu.tar.gz`. Then check and unpack it; on Ubuntu, write `ubuntu` in
    place of `arch`:
 
    ```bash
-   sha256sum -c panthalassa-0.2.0-beta.3-x86_64-arch.tar.gz.sha256
-   tar -xzf panthalassa-0.2.0-beta.3-x86_64-arch.tar.gz
+   sha256sum -c panthalassa-0.3.0-beta.1-x86_64-arch.tar.gz.sha256
+   tar -xzf panthalassa-0.3.0-beta.1-x86_64-arch.tar.gz
    ```
 
 3. Set up Flathub, as in [step 3](#3-set-up-flathub) below.
 4. Start it:
 
    ```bash
-   ./panthalassa-0.2.0-beta.3/panthalassa
+   ./panthalassa-0.3.0-beta.1/panthalassa
    ```
 
-To start it from your app menu, see [Add Panthalassa to your app menu](#add-panthalassa-to-your-app-menu); use
-`panthalassa-0.2.0-beta.3/panthalassa` in place of `target/release/panthalassa` there.
+To start it from your app menu, copy the program, its menu entry and its icon to your home folder. The
+last command writes the program's full path into the menu entry, so it's found even if `~/.local/bin`
+isn't on your `PATH`:
+
+```bash
+install -Dm755 panthalassa-0.3.0-beta.1/panthalassa ~/.local/bin/panthalassa
+mkdir -p ~/.local/share && cp -r panthalassa-0.3.0-beta.1/share/. ~/.local/share/
+sed -i "s|^Exec=.*|Exec=$HOME/.local/bin/panthalassa|" ~/.local/share/applications/panthalassa.desktop
+```
 
 ### NixOS
 
@@ -199,14 +206,14 @@ Then set up Flathub, as in [step 3](#3-set-up-flathub) below.
 To try Panthalassa without installing it:
 
 ```bash
-nix run github:motitschka/Panthalassa/v0.2.0-beta.3
+nix run github:motitschka/Panthalassa/v0.3.0-beta.1
 ```
 
 To install it, with an entry and icon in your app menu, add the flake to your system flake:
 
 ```nix
 # flake.nix, under inputs:
-panthalassa.url = "github:motitschka/Panthalassa/v0.2.0-beta.3";
+panthalassa.url = "github:motitschka/Panthalassa/v0.3.0-beta.1";
 
 # Your NixOS configuration, with inputs passed in through specialArgs:
 environment.systemPackages = [ inputs.panthalassa.packages.x86_64-linux.default ];
@@ -269,11 +276,11 @@ flatpak remote-add --if-not-exists flathub https://dl.flathub.org/repo/flathub.f
 #### 4. Get the source
 
 ```bash
-git clone --branch v0.2.0-beta.3 https://github.com/motitschka/Panthalassa.git
+git clone --branch v0.3.0-beta.1 https://github.com/motitschka/Panthalassa.git
 cd Panthalassa
 ```
 
-Leave out `--branch v0.2.0-beta.3` to get the latest development version instead of this release.
+Leave out `--branch v0.3.0-beta.1` to get the latest development version instead of this release.
 
 #### 5. Build
 
@@ -295,42 +302,28 @@ fullscreen.
 
 ### Add Panthalassa to your app menu
 
-From the `Panthalassa` folder, copy the program to `~/.local/bin`, fetch its icon, and add a menu entry for it:
+From the `Panthalassa` folder you built it in, copy the program, its icon and its menu entry to your home
+folder. (With a [prebuilt binary](#prebuilt-binary-arch-linux-and-ubuntu), use the commands there.)
 
 ```bash
 install -Dm755 target/release/panthalassa ~/.local/bin/panthalassa
+install -Dm644 -t ~/.local/share/icons/hicolor/scalable/apps data/panthalassa.svg
+install -Dm644 -t ~/.local/share/metainfo data/io.github.motitschka.Panthalassa.metainfo.xml
+install -Dm644 -t ~/.local/share/applications data/panthalassa.desktop
+sed -i "s|^Exec=.*|Exec=$HOME/.local/bin/panthalassa|" ~/.local/share/applications/panthalassa.desktop
 ```
 
-```bash
-curl -fsSL --create-dirs -o ~/.local/share/icons/hicolor/scalable/apps/panthalassa.svg https://raw.githubusercontent.com/motitschka/Panthalassa/main/data/panthalassa.svg
-```
+The last command writes the program's full path into the menu entry, so it's found even if
+`~/.local/bin` isn't on your `PATH`.
 
-```bash
-mkdir -p ~/.local/share/applications
-```
-
-```bash
-cat > ~/.local/share/applications/panthalassa.desktop <<EOF
-[Desktop Entry]
-Type=Application
-Name=Panthalassa
-Comment=Play your Nintendo and Sony games
-Exec=$HOME/.local/bin/panthalassa
-Icon=panthalassa
-StartupWMClass=panthalassa
-Terminal=false
-Categories=Game;Emulator;
-EOF
-```
-
-Panthalassa then shows up in your app menu with its icon. Apart from the icon, the program is a single file:
+Panthalassa then shows up in your app menu with its icon. The program itself is a single file:
 everything else it needs is downloaded or created at first start, in the places listed under
 [Where your data lives](#where-your-data-lives).
 
 ### Updating
 
 From the `Panthalassa` folder, fetch the new release, check out its tag (shown on the
-[Releases page](https://github.com/motitschka/Panthalassa/releases); `v0.2.0-beta.4` is an example) and build
+[Releases page](https://github.com/motitschka/Panthalassa/releases); `v0.3.0-beta.2` is an example) and build
 again:
 
 ```bash
@@ -338,14 +331,14 @@ git fetch --tags
 ```
 
 ```bash
-git checkout v0.2.0-beta.4
+git checkout v0.3.0-beta.2
 ```
 
 ```bash
 cargo build --release
 ```
 
-If you added Panthalassa to your app menu, run the `install` line from that section again. Your Config,
+If you added Panthalassa to your app menu, run the commands from that section again. Your Config,
 library, saves and states live outside the `Panthalassa` folder and stay as they are.
 
 Coming from 0.1: PS2, 3DS, GameCube and Wii now play inside Panthalassa, so their Flatpak emulators are no

@@ -304,6 +304,18 @@ struct LoadAgain {
     core_name: &'static str,
 }
 
+impl LoadAgain {
+    fn setup(&self) -> CoreSetup<'_> {
+        CoreSetup {
+            options: &self.options,
+            device: self.device,
+            reread_timing: self.reread_timing,
+            address_window: self.address_window,
+            boot_before_unload: self.boot_before_unload,
+        }
+    }
+}
+
 /// What [`Session::core`] says when the Core is gone, which only a failed restart leaves.
 const NO_CORE: &str = "the session's Core is loaded until a failed restart ends it";
 
@@ -370,35 +382,35 @@ impl Session {
         let rel_path = Path::new(&game.rel_path);
         saves::give_first_save(core_info.saves, &save_dir, rel_path)
             .map_err(|e| StartError::generic(fail(&format!("Can't write its memory card: {e}"))))?;
-        let core_path = cores::installed_path(&ctx.data_dir, core_info);
         let game_path = root.join(&game.rel_path);
-        let options = core_options(ctx, system, core_info, &game_path);
-        let setup = CoreSetup {
-            options: &options,
+        // This load and a restart's take the same values, so that a restarted Game plays the same.
+        let load = LoadAgain {
+            core_path: cores::installed_path(&ctx.data_dir, core_info),
+            dirs,
+            options: core_options(ctx, system, core_info, &game_path),
+            game_path,
             device: port_device(ctx, system, core_info, game),
             reread_timing: core_info.rereads_timing(),
             address_window: core_info.needs_address_window(),
             boot_before_unload: core_info.boots_before_unload(),
+            core_name: core_info.name,
         };
         // When the Core says why (a missing BIOS, an encrypted dump), that is the reason shown
         // (FR-EMB-14).
-        let load_again = (core_info.restart() == cores::Restart::LoadAgain).then(|| LoadAgain {
-            core_path: core_path.clone(),
-            game_path: game_path.clone(),
-            dirs: dirs.clone(),
-            options: options.clone(),
-            device: setup.device,
-            reread_timing: setup.reread_timing,
-            address_window: setup.address_window,
-            boot_before_unload: setup.boot_before_unload,
-            core_name: core_info.name,
-        });
-        let mut core = Core::load(&core_path, &game_path, dirs, setup, gl).map_err(|e| {
+        let loaded = Core::load(
+            &load.core_path,
+            &load.game_path,
+            load.dirs.clone(),
+            load.setup(),
+            gl,
+        );
+        let mut core = loaded.map_err(|e| {
             StartError::generic(match e.core_message() {
                 Some(said) => format!("{} couldn't start {}.\n{said}", core_info.name, game.title),
                 None => fail(&e),
             })
         })?;
+        let load_again = (core_info.restart() == cores::Restart::LoadAgain).then_some(load);
 
         let srm = saves::srm_in(&save_dir, system.id, rel_path);
         let save = core.save_ram().map(|ram| {
@@ -785,18 +797,11 @@ impl Session {
         );
         // Only one Core may be loaded at a time, so this one goes first.
         drop(self.core.take());
-        let setup = CoreSetup {
-            options: &again.options,
-            device: again.device,
-            reread_timing: again.reread_timing,
-            address_window: again.address_window,
-            boot_before_unload: again.boot_before_unload,
-        };
         let core = Core::load(
             &again.core_path,
             &again.game_path,
             again.dirs.clone(),
-            setup,
+            again.setup(),
             None,
         )
         .map_err(|e| {
@@ -2956,6 +2961,16 @@ mod tests {
         to_like < to_unlike
     }
 
+    /// Runs `tick`, which says whether the Core's frame is still black, until the Core draws and for
+    /// a second more, or for 30 s: swigino takes longer to boot on a busy machine.
+    fn until_it_draws(mut tick: impl FnMut() -> bool) {
+        let until = Instant::now() + std::time::Duration::from_secs(30);
+        while tick() && Instant::now() < until {}
+        for _ in 0..60 {
+            tick();
+        }
+    }
+
     /// swigino (ADR 0019, ADR 0022) boots the Space NX homebrew from `.testdata/games/switch/` on the
     /// renderer (the Core built by `scripts/build-swigino-core.sh` or published by Panthalassa's Actions,
     /// in `.testdata/data/cores/`). It keeps its own files in the data dir's system folder and its
@@ -2975,10 +2990,11 @@ mod tests {
         let mut session = Session::start(&Play::resume(game), &ctx, gfx.gl_context(), None, Some(60.0))
             .unwrap_or_else(|e| panic!("{e}"));
         assert!(!session.has_states && session.load_again.is_some());
-        for _ in 0..360 {
+        until_it_draws(|| {
             assert!(!session.tick(&mut gfx, 1.0 / 60.0, &[], Mouse::default(), |_| false));
             std::thread::sleep(std::time::Duration::from_millis(16));
-        }
+            session.core().frame().is_black()
+        });
         assert_a_picture(&shown(&mut session, &mut gfx, &ctx, &shot), "booted");
         let frame = session.core().frame();
         assert_eq!((frame.width, frame.height), (1280, 720), "docked");
@@ -3078,9 +3094,10 @@ mod tests {
             None,
             Some(60.0),
         );
-        for _ in 0..360 {
+        until_it_draws(|| {
             tick(&mut nav, &mut ctx, &mut gfx, &none);
-        }
+            running(&mut nav).unwrap().core().frame().is_black()
+        });
         assert_a_picture(
             &shown(running(&mut nav).unwrap(), &mut gfx, &ctx, &shot),
             "booted",
@@ -3110,9 +3127,10 @@ mod tests {
             "a new Core, booting the Game from the start, that hasn't drawn yet"
         );
 
-        for _ in 0..360 {
+        until_it_draws(|| {
             tick(&mut nav, &mut ctx, &mut gfx, &none);
-        }
+            running(&mut nav).unwrap().core().frame().is_black()
+        });
         // The new Core's own frame, not only what the renderer still holds from the old one.
         let frame = running(&mut nav).unwrap().core().frame().clone();
         assert_eq!(
@@ -3120,10 +3138,7 @@ mod tests {
             (1280, 720),
             "the new Core draws, docked"
         );
-        assert!(
-            frame.data.iter().any(|&b| b != 0),
-            "the new Core's frame isn't black"
-        );
+        assert!(!frame.is_black(), "the new Core's frame isn't black");
         assert_a_picture(
             &shown(running(&mut nav).unwrap(), &mut gfx, &ctx, &shot),
             "booted again",
@@ -3135,7 +3150,7 @@ mod tests {
         }
         let frame = running(&mut nav).unwrap().core().frame().clone();
         assert!(
-            frame.width == 1280 && frame.data.iter().any(|&b| b != 0),
+            frame.width == 1280 && !frame.is_black(),
             "the new Core still holds its picture"
         );
         assert!(

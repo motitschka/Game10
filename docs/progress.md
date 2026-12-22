@@ -20,7 +20,7 @@ way, and what's still open.
 | B1 Beta hardening, D1 and D2 Home and grid design | Done, reviewed | `b1-hardening`, `d2-design-fixes` | Yes |
 | M13 Switch on Panthalassa's own Core | Done; the owner's manual checks are still to do | `m13-switch-core` | Yes |
 | M9 Switch: Restart and Delete save data | Done | `m9-switch-saves` | Not yet: the owner merges |
-| B3 Release engineering | In progress | `b3-release` | Not yet |
+| B3 Release engineering | Done, reviewed; 0.3.0-beta.1 is prepared | `b3-release` (holds M9 too) | Not yet: the owner merges |
 | M7 Speedrun timer (1.1) | Specified 2026-10-21; after 1.0 in the plan | | |
 
 Each milestone branch builds on the previous one. `main` has everything through M6 (merged on

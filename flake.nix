@@ -22,29 +22,25 @@
         src = lib.cleanSource self;
         cargoLock.lockFile = ./Cargo.lock;
 
-        nativeBuildInputs = [ pkgs.pkg-config pkgs.makeWrapper pkgs.copyDesktopItems ];
+        nativeBuildInputs = [ pkgs.pkg-config pkgs.makeWrapper ];
         buildInputs = [ pkgs.sdl3 pkgs.sdl3-ttf pkgs.zlib pkgs.libGL ];
         RUSTFLAGS = lib.concatMapStringsSep " " (arg: "-C link-arg=${arg}") (
           [ "-Wl,--push-state,--no-as-needed" ] ++ map (l: "-l${l}") coreLibs ++ [ "-Wl,--pop-state" ]
         );
 
+        # Some tests draw text, and the build sandbox has no fonts.
+        nativeCheckInputs = [ pkgs.fontconfig ];
+        preCheck = ''
+          export FONTCONFIG_FILE=${pkgs.makeFontsConf { fontDirectories = [ pkgs.adwaita-fonts ]; }}
+        '';
+
         # Panthalassa finds its font with fontconfig's fc-match.
         postInstall = ''
           wrapProgram $out/bin/panthalassa --prefix PATH : ${lib.makeBinPath [ pkgs.fontconfig ]}
-          install -Dm644 ${./data/panthalassa.svg} $out/share/icons/hicolor/scalable/apps/panthalassa.svg
+          install -Dm644 -t $out/share/applications ${./data}/panthalassa.desktop
+          install -Dm644 -t $out/share/metainfo ${./data}/io.github.motitschka.Panthalassa.metainfo.xml
+          install -Dm644 -t $out/share/icons/hicolor/scalable/apps ${./data}/panthalassa.svg
         '';
-
-        desktopItems = [
-          (pkgs.makeDesktopItem {
-            name = "panthalassa";
-            desktopName = "Panthalassa";
-            comment = "Play your Nintendo and Sony games";
-            exec = "panthalassa";
-            icon = "panthalassa";
-            startupWMClass = "panthalassa";
-            categories = [ "Game" "Emulator" ];
-          })
-        ];
 
         meta = {
           description = "Console-style game library for Nintendo and Sony Systems";

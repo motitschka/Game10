@@ -109,7 +109,7 @@ shot() {
 shot m1-no-config "$root/missing.toml" ""
 shot m1-home-empty "$root/empty.toml" ""
 shot m1-home "$root/cfg.toml" ""
-shot m1-see-all "$root/cfg.toml" "$(printf 'right,%.0s' {1..25})confirm"
+shot m1-see-all "$root/cfg.toml" "left,confirm"
 shot m1-carousel "$root/cfg.toml" "nexttab,right,right"
 shot m1-console-page "$root/cfg.toml" "nexttab,right,right,confirm,sort,down,confirm"
 # D2: the sort list open on a Console Page (on A–Z, Down to Z–A), and Newest release picked through it
@@ -289,7 +289,7 @@ shot d1-home-two-shelves "$root/cfg.toml" \
     "settings$(printf ',down%.0s' {1..5}),right,confirm,down,confirm,back,back"
 # D1: "See all" of Recently added (every Game, as m1-see-all opens it) sorted A–Z: Sort opens the list
 # on Recently added, four Ups reach A–Z, Confirm picks it (for this grid only)
-shot d1-see-all-sorted "$root/cfg.toml" "$(printf 'right,%.0s' {1..25})confirm,sort,up,up,up,up,confirm"
+shot d1-see-all-sorted "$root/cfg.toml" "left,confirm,sort,up,up,up,up,confirm"
 
 # M6: Settings Artwork: the key row with no key set (screenshot mode runs Artwork off, so it shows
 # "Not set"), and the key entry modal with a typed key
