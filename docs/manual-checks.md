@@ -103,7 +103,8 @@ The Switch controller in PlayStation Games is checked in section 5.
 - [ ] Play on a Switch Game without the Core downloads it first, with the progress screen.
 - [ ] `scripts/build-swigino-core.sh` builds and installs the same Core on a fresh checkout.
 - [ ] The published Core (the `swigino-…` release's zip) loads in Panthalassa on another current
-      distribution than the owner's, e.g. Fedora or Ubuntu.
+      distribution than the owner's, e.g. Fedora or Ubuntu. (2026-12-22: it loads outside Panthalassa in
+      containers of Fedora 44, Ubuntu 26.04 and Debian 13, with no library missing.)
 - [ ] With your own `prod.keys` dumped from your own Switch in `~/Games/bios/switch/`, one of your own
       Games (`.nsp` or `.xci`) starts, plays with the controller, and makes sound; note the frame rate.
 - [ ] Without the keys, Play on an `.nsp` shows "Switch keys missing" naming that folder.
