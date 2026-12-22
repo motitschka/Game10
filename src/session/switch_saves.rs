@@ -32,6 +32,9 @@ const PROGRAM_BITS: u64 = 0x1FFF;
 /// can't make Panthalassa allocate gigabytes.
 const MAX_FILES: usize = 0x1000;
 const MAX_STRINGS: usize = 0x10_0000;
+/// The longest file name in such a list. Every entry may name the same text, so without this limit
+/// a small file could make Panthalassa copy the names of all of them together, gigabytes.
+const MAX_NAME: usize = 0x100;
 
 /// What a Switch file holds, as its content headers say.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -295,11 +298,14 @@ impl GameFile<'_> {
             .chunks_exact(entry_len)
             .map(|entry| {
                 let offset = data.checked_add(u64_at(entry));
-                let name = strings.get(u32_at(&entry[0x10..]) as usize..);
+                let name = strings.get(u32_at(&entry[0x10..]) as usize..).and_then(|text| {
+                    let text = &text[..text.len().min(MAX_NAME + 1)];
+                    let name = text.split(|&b| b == 0).next()?;
+                    (name.len() <= MAX_NAME).then_some(name)
+                });
                 match (offset, name) {
                     (Some(offset), Some(name)) => Ok(Entry {
-                        name: String::from_utf8_lossy(name.split(|&b| b == 0).next().unwrap_or_default())
-                            .into_owned(),
+                        name: String::from_utf8_lossy(name).into_owned(),
                         offset,
                     }),
                     _ => Err(self.error(&format!("the {kind} header at {start:#x} is malformed"))),
@@ -446,6 +452,22 @@ pub(crate) mod tests {
     /// The bytes of an `.nsp` holding only add-on content `id`, that [`good_keys`] opens.
     pub(crate) fn add_on_nsp(id: u64) -> Vec<u8> {
         pfs0(&[("a.cnmt.nca", nca(META, id)), ("b.nca", nca(PUBLIC_DATA, id))])
+    }
+
+    /// However long the text table is, a name in it is at most 256 bytes: thousands of entries may
+    /// all name the same text, and each would get a copy of it.
+    #[test]
+    fn a_file_list_with_a_name_over_256_bytes_is_malformed() {
+        let dir = tempfile::tempdir().unwrap();
+        let keys = Keys::read(&good_keys(dir.path())).unwrap();
+        let of = |len: usize| {
+            let name = format!("{}.nca", "x".repeat(len - 4));
+            let file = game_file(dir.path(), "Game.nsp", &pfs0(&[(&name, nca(PROGRAM, GAME_ID))]));
+            contents(&file, &keys)
+        };
+        assert_eq!(of(256), Ok(Contents::Game(Some(GAME_ID))));
+        let e = of(257).unwrap_err();
+        assert!(e.ends_with("is malformed"), "{e}");
     }
 
     #[test]
