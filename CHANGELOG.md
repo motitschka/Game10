@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+### New
+- **Wii U plays inside Panthalassa,** on the Cemu Core, with the Pause Menu, one way to quit and Playtime like
+  the other Embedded Systems. Homebrew (`.rpx`) is listed now too. Disc images (`.wud`, `.wux`) need your
+  own `keys.txt` in `~/Games/bios/wiiu/`; other Wii U Games need no keys. The TV and the GamePad's screen
+  show in three layouts (Settings → Display), R3 or Tab swaps them, and the mouse touches the GamePad's
+  screen. There are no Save States or Resume State, and each start keeps about 310 MB of memory until you
+  quit Panthalassa. Only homebrew has been tried so far. In-game Saves are in `~/Games/saves/wiiu/Cemu/mlc01/`,
+  and Delete save data can't remove them. Cemu the Standalone Emulator is no longer used: saves made in
+  it aren't taken over, but they stay where they are, and Cemu stays installed.
+
 ### Fixed
 - **A PS2 Game started after Games of other Systems** could make Panthalassa crash. The PS2 Core takes
   686 MB of address space, more than the room Panthalassa kept for it. Panthalassa now measures the Core it

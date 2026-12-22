@@ -24,10 +24,9 @@
 
 ---
 
-Panthalassa plays fourteen Systems itself, from NES to PS2, Wii and Switch, through libretro Cores inside
-its own window. Wii U, PS3 and PS4 are handed to their Standalone Emulators. Drop your games into
-one folder and browse them all from a single console-style menu, with a controller or with mouse and
-keyboard.
+Panthalassa plays fifteen Systems itself, from NES to PS2, Wii U and Switch, through libretro Cores inside
+its own window. PS3 and PS4 are handed to their Standalone Emulators. Drop your games into one folder
+and browse them all from a single console-style menu, with a controller or with mouse and keyboard.
 
 <p align="center">
   <img src="design/mockups/01-home.svg" width="49%" alt="Home with its Shelves (mockup)">
@@ -40,8 +39,8 @@ keyboard.
 
 **Beta.** Version 0.3.0-beta.1 is the sixth beta: everything planned for v1 is in, PS2, 3DS,
 GameCube, Wii and Switch play inside Panthalassa too, and Switch 2 and PS5 are listed ahead of an emulator that
-can play them, but it has mostly been played with homebrew and test programs so far. What changed
-in each release is in [CHANGELOG.md](CHANGELOG.md). First-run Setup, the library, both ways of
+can play them, but it has mostly been played with homebrew and test programs so far. Wii U plays
+inside Panthalassa since that beta, and comes with the next release. What changed in each release is in [CHANGELOG.md](CHANGELOG.md). First-run Setup, the library, both ways of
 playing, Artwork, the Details Page, the Options Menu, Settings and search all work. Please [report what breaks](https://github.com/motitschka/Panthalassa/issues).
 
 | Milestone | What it brings | State |
@@ -70,11 +69,12 @@ Details are in [docs/milestones.md](docs/milestones.md), and the current state i
 - **Carousel:** every System in a fixed order, shown by its logo and themed per System, opening that
   System's Console Page: a grid of its Games, 6 to 10 per row as you like, sorted A–Z, Z–A, by Last
   played, Most played, Recently added, Newest release or Oldest release.
-- **Fourteen Systems play inside Panthalassa,** from NES to PS2, Wii and Switch. Each Core downloads
+- **Fifteen Systems play inside Panthalassa,** from NES to PS2, Wii U and Switch. Each Core downloads
   automatically the first time you play that System. You get a Pause Menu, three Save State slots with
-  screenshots, a Resume State written on quit, and In-game Saves that are always kept. Up to four
-  controllers are supported, and a keyboard layout for playing without one.
-- **Wii U, PS3 and PS4 open in their emulator.** Panthalassa starts the right Flatpak emulator
+  screenshots, a Resume State written on quit, and In-game Saves that are always kept. Switch and Wii U
+  have no Save States or Resume State. Up to four controllers are supported, and a keyboard layout for
+  playing without one.
+- **PS3 and PS4 open in their emulator.** Panthalassa starts the right Flatpak emulator
   fullscreen with the Game, steps aside while you play, and comes back when the emulator closes. If an
   emulator isn't installed, its System says so and shows the install command.
 - **Playtime and last played** are tracked for every Game, embedded and external.
@@ -106,7 +106,7 @@ Listed in System Order: Nintendo first, then Sony, each by European release date
 | Nintendo DS | `nds` | melonDS DS Core | `.nds` |
 | Wii | `wii` | Dolphin Core | `.iso` `.wbfs` `.rvz` `.wia` `.ciso` `.gcz` `.dol` `.elf` |
 | 3DS | `3ds` | Azahar Core | `.3ds` `.cci` `.cxi` `.3dsx` `.app` `.elf` `.axf` `.zcci` `.zcxi` `.z3dsx` `.bcci` `.bcxi` |
-| Wii U | `wiiu` | Cemu | `.wua` `.wud` `.wux`, or a game folder with `code/`, `content/` and `meta/` |
+| Wii U | `wiiu` | Cemu Core | `.wua` `.wud` `.wux` `.rpx`, or a game folder with `code/`, `content/` and `meta/` |
 | Switch | `switch` | swigino Core (Panthalassa's fork of suyu) | `.nsp` `.xci` `.nro` |
 | Switch 2 | `switch2` | not playable yet | `.nsp` `.xci` `.nup` |
 | PlayStation | `ps1` | Beetle PSX HW Core | `.cue` (with its `.bin`) `.chd` `.pbp` `.m3u` |
@@ -116,11 +116,10 @@ Listed in System Order: Nintendo first, then Sony, each by European release date
 | PlayStation 4 | `ps4` | shadPS4 | a game folder with `eboot.bin` and `sce_sys/` |
 | PlayStation 5 | `ps5` | not playable yet | a game folder with `eboot.bin` and `sce_sys/` |
 
-Systems played with a Core are **Embedded Systems**; Wii U, PS3 and PS4 are **External
-Systems**. Switch 2 and PS5 are **Upcoming Systems**: no emulator can play them yet, so Panthalassa makes
-their folders and lists their Games, and Play says they aren't playable yet. `.dol`
-and `.elf` files on GameCube, Wii and PS2, and `.3dsx`, `.elf` and `.axf` on 3DS, are homebrew. 3DS
-Games must be decrypted dumps; a `.cia` is an installer, which the Azahar Core can't play.
+Systems played with a Core are **Embedded Systems**; PS3 and PS4 are **External Systems**. Switch 2
+and PS5 are **Upcoming Systems**: no emulator can play them yet, so Panthalassa makes their folders and lists
+their Games, and Play says they aren't playable yet. `.dol` and `.elf` files on GameCube, Wii and PS2,
+`.3dsx`, `.elf` and `.axf` on 3DS, and `.rpx` on Wii U are homebrew. 3DS Games must be decrypted dumps; a `.cia` is an installer, which the Azahar Core can't play.
 
 ## Install
 
@@ -137,11 +136,11 @@ There are three ways to get it:
 ### What Panthalassa needs
 
 - **SDL3 and SDL3_ttf**, version 3.2 or newer.
-- **OpenGL**, which every desktop has.
+- **OpenGL**, which every desktop has. Wii U needs OpenGL 4.5.
 - **fontconfig's `fc-match`**, to find the Adwaita Sans font (GNOME's interface font). fontconfig picks
   another font if Adwaita Sans is missing, but Panthalassa won't start without `fc-match`.
-- **Flatpak with Flathub**, for the Standalone Emulators of the three External Systems (Wii U, PS3
-  and PS4). Embedded Systems don't need it.
+- **Flatpak with Flathub**, for the Standalone Emulators of the two External Systems (PS3 and PS4).
+  Embedded Systems don't need it.
 - **XWayland or an X session**, for PSP only. GNOME has XWayland.
 
 ### Prebuilt binary (Arch Linux and Ubuntu)
@@ -394,6 +393,11 @@ After Setup, or once it's done:
 - **Switch keys (for `.nsp` and `.xci`).** Switch Games are encrypted: dump `prod.keys` (and
   `title.keys`, if you have it) from your own Switch and put them in the Games Root's `bios/switch/`
   folder. Panthalassa copies them to the swigino Core before each start. Homebrew (`.nro`) needs no keys.
+- **Wii U keys (for `.wud` and `.wux`).** Wii U disc images are encrypted: put your own `keys.txt`, with
+  the disc keys dumped from your own Wii U, in the Games Root's `bios/wiiu/` folder
+  (`~/Games/bios/wiiu/` by default). Without it, such a Game says so and names that folder. The
+  `keys.txt` that Cemu makes itself holds only an example key, so it counts as missing. `.wua` files,
+  game folders and homebrew (`.rpx`) need no keys.
 - **Emulators that need files from your own console**, set up inside the emulator itself rather than in
   the Games Root: the PS3 firmware for RPCS3, and the PS4 modules for shadPS4.
 
@@ -449,10 +453,9 @@ eight sections, down the left:
 - **Display:** Startup window mode (Remember last, Always fullscreen or Always windowed), which applies
   the next time Panthalassa starts; Motion (Full, or Reduced without fades, slides and gliding); Games per
   row (6 to 10) on Console Pages, "See all" and Search; Show Playtime under the selected cover (Off,
-  Grids, or Grids and Home); and under Screens, a DS layout and a 3DS layout: Large and small (the
-  default: the large screen fills the height, the small one the width left over, three to six times
-  smaller), Side by side or One screen, which applies from
-  the next Game started.
+  Grids, or Grids and Home); and under Screens, a DS layout, a 3DS layout and a Wii U layout: Large
+  and small (the default: the large screen fills the height, the small one the width left over, three to
+  six times smaller), Side by side or One screen, which applies from the next Game started.
 - **About:** the version, the licence and the paths Panthalassa uses.
 
 ## Search
@@ -491,7 +494,7 @@ the order they connect. Without a controller, the keyboard plays like this (Retr
 | A / B / X / Y | X / Z / S / A |
 | L / R | Q / W |
 | Start / Select | Enter / Right Shift |
-| R3 (DS and 3DS: swap screens) | Tab |
+| R3 (DS, 3DS and Wii U: swap screens) | Tab |
 
 The keyboard has no L2, R2, L3 or R3. On GameCube it can't reach the L and R triggers (Q, which maps to
 L, does nothing); on Wii it has no HOME, can't shake the Wii Remote or Nunchuk, and can't point the Wii
@@ -505,6 +508,9 @@ GameCube and Wii need a controller for those.
   or One screen; R3, or Tab on the keyboard, swaps them (in One screen, it shows the touch screen
   instead). Touch the touch screen with the mouse, or move a cursor with the right stick and tap with
   L3; on 3DS the right stick is also the C-Stick. On DS, holding R2 blows into the microphone.
+- **Wii U:** the controller is the GamePad. The TV and the GamePad's screen show in the same three
+  layouts, and R3, or Tab, swaps them. Touch the GamePad's screen with the mouse. In One screen with the
+  TV shown, touch does nothing. The right stick and L3 belong to the Game, so there is no stick cursor.
 - **Wii:** the controller is a Wii Remote with a Nunchuk, unless the Game's Options Menu sets its
   Controller to Classic Controller (from the Game's next start; a Resume State or Save State keeps
   the controller it was made with, so after changing it, start the Game with Start from power-on):
@@ -561,11 +567,12 @@ GameCube and Wii need a controller for those.
 |---|---|
 | `~/.config/panthalassa/config.toml` | The Config: your Games Root |
 | `~/.config/panthalassa/secrets.toml` | Your SteamGridDB API key. Keep it private (`chmod 600`) |
-| `~/Games/bios/` | BIOS files |
+| `~/Games/bios/` | BIOS files, and your Switch and Wii U keys |
 | `~/Games/saves/<system>/` | In-game Saves |
 | `~/Games/saves/ps2/` | A memory card per PS2 Game, named after its file (`Okami.iso` gets `Okami.ps2`), made already formatted at the Game's first start |
 | `~/Games/saves/3ds/Azahar/` | The Azahar Core's 3DS saves |
 | `~/Games/saves/gc/User/`, `~/Games/saves/wii/User/` | The Dolphin Core's User folder: GameCube memory cards, the Wii's system memory (NAND), and Dolphin's own settings, logs and shader cache |
+| `~/Games/saves/wiiu/Cemu/mlc01/` | The Cemu Core's Wii U saves |
 | `~/Games/states/<system>/` | Save States and Resume States |
 | `~/.local/share/panthalassa/cores/` | Downloaded Cores |
 | `~/.local/share/panthalassa/system/` | Files some Cores download with them, such as Dolphin's system files |
@@ -574,8 +581,8 @@ GameCube and Wii need a controller for those.
 
 `secrets.toml` only exists once you've added a SteamGridDB API key, from Setup, Settings → Artwork, or
 by hand; it sits next to the Config and is kept at mode 600. The menu settings you change in Settings →
-Controls and Settings → Display (the button style, the window mode and the DS and 3DS screen layouts)
-live in `library.db`, not in the Config.
+Controls and Settings → Display (the button style, the window mode and the DS, 3DS and Wii U screen
+layouts) live in `library.db`, not in the Config.
 
 All your progress lives in the Games Root, so copying `~/Games` backs up games, saves and states in one
 go. Cores and cached Artwork download again if deleted, but back up `library.db` too if you want to keep
@@ -606,8 +613,13 @@ Oldest release on screen, once per Game.
 - Switch: Delete save data removes that Game's In-game Save, for every user of the emulated Switch. It
   needs your `prod.keys` to tell which save is the Game's. Homebrew (`.nro`) keeps its files on the
   emulated SD card (`~/Games/saves/switch/`), where Panthalassa can't tell whose they are and deletes none.
-- Embedded Systems render with OpenGL only, not Vulkan, so some PS2, 3DS, GameCube and Wii Games may
-  run slower than in their standalone emulators.
+- Wii U has no Save States or Resume State: the Cemu Core can't save the emulated Wii U's state.
+  Restart game works, and your In-game Saves are kept as usual. Wii U is only confirmed with homebrew so
+  far, not with a commercial game.
+- Wii U: each start of a Game, Restart game included, keeps about 310 MB of memory until you quit
+  Panthalassa. If memory runs low after many starts, quit Panthalassa and open it again.
+- Embedded Systems other than Switch render with OpenGL only, not Vulkan, so some PS2, 3DS, GameCube,
+  Wii and Wii U Games may run slower than in their standalone emulators.
 - PS2: after loading a Save State on a screen that doesn't change by itself, such as a still menu, the
   old picture stays until the Game draws again; pressing a button brings it back. This is a bug in the
   LRPS2 Core.
@@ -616,10 +628,11 @@ Oldest release on screen, once per Game.
   the Core: a slot that can't load says so.
 - GameCube and Wii: Games on more than one disc can't change discs yet. Wii plays with the Wii Remote
   and Nunchuk, or the Classic Controller; not the Wii Remote alone, held sideways, or the Wii Wheel.
-- Delete save data doesn't delete a PSP, 3DS, GameCube or Wii Game's In-game Save: the PPSSPP, Azahar
-  and Dolphin Cores keep them in their own files, which every Game of the System shares, and the Options
-  Menu says which Core keeps them.
-- Saves made in the PCSX2, Azahar or Dolphin Flatpaks aren't moved into Panthalassa.
+- Delete save data doesn't delete a PSP, 3DS, GameCube, Wii or Wii U Game's In-game Save: the PPSSPP,
+  Azahar, Dolphin and Cemu Cores keep them in their own files, which every Game of the System shares, and
+  the Options Menu says which Core keeps them.
+- Saves made in the PCSX2, Azahar, Dolphin or Cemu Flatpaks aren't moved into Panthalassa. They stay where
+  they are, and so do the emulators.
 - Two Games in the same folder with the same name but different extensions share their save files. On
   PS2, Games whose file names match apart from the extension share one memory card, whatever their
   folders, and Delete save data leaves a shared card alone.

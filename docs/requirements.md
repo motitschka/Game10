@@ -4,7 +4,7 @@ Requirements for v1, plus the speedrun timer (FR-RUN), which follows v1 in miles
 
 ## Systems
 
-The table is in **System Order**: Nintendo first, then Sony, each by European release date. This order is used everywhere Systems are listed (see FR-CAR-8). PS2, 3DS, GameCube and Wii became Embedded in milestone 8 (ADR 0016); before, they were External in PCSX2, Azahar and Dolphin.
+The table is in **System Order**: Nintendo first, then Sony, each by European release date. This order is used everywhere Systems are listed (see FR-CAR-8). PS2, 3DS, GameCube and Wii became Embedded in milestone 8 (ADR 0016); before, they were External in PCSX2, Azahar and Dolphin. Wii U became Embedded in milestone 12 (ADR 0024); before, it was External in Cemu.
 
 | System | Folder | Year (EU) | Kind | Played with |
 |---|---|---|---|---|
@@ -18,8 +18,8 @@ The table is in **System Order**: Nintendo first, then Sony, each by European re
 | Nintendo DS | `nds` | 2005 | Embedded | melonDS DS core |
 | Wii | `wii` | 2006 | Embedded | Dolphin core |
 | 3DS | `3ds` | 2011 | Embedded | Azahar core |
-| Wii U | `wiiu` | 2012 | External | Cemu |
-| Switch | `switch` | 2017 | Embedded | suyu Core (built from source, ADR 0019) |
+| Wii U | `wiiu` | 2012 | Embedded | Cemu core |
+| Switch | `switch` | 2017 | Embedded | swigino core (Panthalassa's own, ADR 0022) |
 | Switch 2 | `switch2` | 2025 | Upcoming | not playable yet |
 | PlayStation | `ps1` | 1995 | Embedded | Beetle PSX HW core |
 | PlayStation 2 | `ps2` | 2000 | Embedded | LRPS2 core |
@@ -35,7 +35,7 @@ The table is in **System Order**: Nintendo first, then Sony, each by European re
 - **FR-LIB-1** Panthalassa scans the Games Root at startup. Each System folder is scanned only for that System.
 - **FR-LIB-2** Panthalassa watches the Games Root while running. Added, removed and renamed Games appear without a restart.
 - **FR-LIB-3** Settings offers a manual "Rescan library" action.
-- **FR-LIB-4** In `ps3`, `ps4`, `ps5` and `wiiu`, each subfolder that contains the System's expected game structure counts as one Game. In `wiiu`, a single `.wua`, `.wud` or `.wux` file is also one Game. Elsewhere, each file with a recognised extension is one Game.
+- **FR-LIB-4** In `ps3`, `ps4`, `ps5` and `wiiu`, each subfolder that contains the System's expected game structure counts as one Game. In `wiiu`, a single `.wua`, `.wud`, `.wux` or `.rpx` (homebrew) file is also one Game. Elsewhere, each file with a recognised extension is one Game.
 - **FR-LIB-5** Games installed inside a Standalone Emulator's own storage (e.g. RPCS3 `.pkg` installs, Azahar `.cia` installs) are not listed.
 - **FR-LIB-6** The Display Title is derived from the file or folder name with region, revision and dump tags removed. For example, `Super Mario World (USA) [!].sfc` becomes "Super Mario World". A release year in parentheses stays, so `The Legend of Zelda - Ocarina of Time (2026).nup` keeps its "(2026)", and the `.nkit` of a `.nkit.iso` is dropped.
 - **FR-LIB-7** Panthalassa records, per Game: date added, last played, Playtime, Favorite flag, Hidden flag, renamed title, chosen Artwork, release date, and for a Wii Game its controller.
@@ -119,8 +119,9 @@ Built in milestone 8 (ADR 0016, research in [research/m8-newer-cores.md](researc
 - **FR-NEW-1** PS2 Games run with the LRPS2 Core, rendering with OpenGL. It needs the player's PS2 BIOS dump, any file name, in `<Games Root>/bios/pcsx2/bios/`; without one, Panthalassa says so and names that folder (FR-EMB-12). Each Game gets its own memory card.
 - **FR-NEW-2** 3DS Games run with the Azahar Core, rendering with OpenGL: homebrew and decrypted Games. How the two screens are shown is a choice in Settings → Display, with the same three layouts as DS (FR-DS-1): Large and small (the default, laid out as on DS), Side by side, or One screen. R3 (Tab on the keyboard) swaps the screens, as on DS, and the touch screen takes the mouse and a right-stick cursor, which L3 taps with, as on DS (FR-DS-3). Wii U has the same three layouts for its TV and GamePad screens, and R3 (Tab) swaps them; the mouse touches the GamePad's screen wherever it is drawn, and nothing (with the mouse cursor hidden) while One screen shows the TV; the right stick and L3 stay the Game's, so there is no stick cursor (M12). An encrypted dump gets a message saying it must be decrypted.
 - **FR-NEW-3** GameCube and Wii Games run with the Dolphin Core, rendering with OpenGL. Panthalassa downloads Dolphin's system files with the Core. On Wii, the controller stands in for a Wii Remote with a Nunchuk or, for a Game set to it in its Options Menu (FR-DET-4), a Classic Controller; the choice is kept per Game and applies from the Game's next start.
-- **FR-NEW-4** These Systems also take homebrew in the form their Cores load directly: `.elf` for PS2, `.3dsx` for 3DS, `.dol` and `.elf` for GameCube and Wii.
+- **FR-NEW-4** These Systems also take homebrew in the form their Cores load directly: `.elf` for PS2, `.3dsx` for 3DS, `.dol` and `.elf` for GameCube and Wii, `.rpx` for Wii U.
 - **FR-NEW-5** Switch Games run with the swigino Core (ADR 0019, ADR 0022), Panthalassa's own fork of suyu's libretro Core in `swigino/`. Panthalassa downloads it like every other Core, from a release Panthalassa's GitHub Actions build and publish, pinned by its SHA-256; a download that doesn't match isn't installed. `scripts/build-swigino-core.sh` builds the same Core locally. Encrypted Games (`.nsp`, `.xci`) need the player's own `prod.keys` in `<Games Root>/bios/switch/`, copied to the Core before each start; without them, Panthalassa says so and names that folder. Homebrew (`.nro`) needs none. The Core has no Save States and no Resume State: the Pause Menu shows Save state and Load state greyed with a note, and the Options Menu and Details Page leave them out. Restart shuts the Core down and loads it again for the same Game (ADR 0023). In-game Saves go in `<Games Root>/saves/switch/`. Delete save data removes the Game's folders in the Core's NAND, one per user, found by the application ID in the Game file, which takes the player's `prod.keys`; without them it is greyed and says so. Homebrew keeps its files on the emulated SD card, so for it Delete save data is greyed and says that.
+- **FR-NEW-6** Wii U Games run with the Cemu Core (ADR 0024), rendering with OpenGL: `.wua`, `.wud` and `.wux` files, game folders and homebrew (`.rpx`). Disc images (`.wud`, `.wux`) need the player's own `keys.txt` in `<Games Root>/bios/wiiu/`; without it, Panthalassa says so and names that folder. Cemu's own template, with only its example key, counts as missing. The other forms need no keys. The TV and GamePad screens, their layouts and touch are in FR-NEW-2. The Core has no Save States and no Resume State, and the menus show that as on Switch (FR-NEW-5). Restart loads the Core again for the same Game. In-game Saves go in `<Games Root>/saves/wiiu/Cemu/mlc01/`, in files all Wii U Games share, so Delete save data can't remove them (FR-EMB-15). Saves made in Cemu itself aren't taken over, moved or deleted. Each start keeps about 310 MB of memory until Panthalassa quits.
 
 ### Nintendo DS
 
@@ -134,7 +135,7 @@ Built in milestone 8 (ADR 0016, research in [research/m8-newer-cores.md](researc
 - **FR-EXT-1** Panthalassa starts the System's Standalone Emulator with the Game, fullscreen where the emulator supports it.
 - **FR-EXT-2** Panthalassa stays open in the background and becomes active again when the emulator exits.
 - **FR-EXT-3** Players quit External Systems with the emulator's own controls. Panthalassa provides no kill combo.
-- **FR-EXT-4** Standalone Emulators for Embedded Systems (Mesen, bsnes, SameBoy, mGBA, melonDS, RMG, PPSSPP, DuckStation, ares, and from milestone 8 PCSX2, Azahar and Dolphin), and Eden, stay installed but are never used or shown by Panthalassa.
+- **FR-EXT-4** Standalone Emulators for Embedded Systems (Mesen, bsnes, SameBoy, mGBA, melonDS, RMG, PPSSPP, DuckStation, ares, from milestone 8 PCSX2, Azahar and Dolphin, and from milestone 12 Cemu), and Eden, stay installed but are never used or shown by Panthalassa.
 
 ### Controls and window
 
@@ -160,7 +161,7 @@ Built in milestone 8 (ADR 0016, research in [research/m8-newer-cores.md](researc
 
 ### Settings
 
-- **FR-SET-1** Settings contains: SteamGridDB API key, Hidden games, Games Root location, Rescan library, Update/redownload Cores, Controller test, Reset Playtime and stats, BIOS status per System, Startup window mode, DS and 3DS screen layout, Menu button style, Home Shelves (which are shown, and their order), Games per row, Show Playtime, About.
+- **FR-SET-1** Settings contains: SteamGridDB API key, Hidden games, Games Root location, Rescan library, Update/redownload Cores, Controller test, Reset Playtime and stats, BIOS status per System, Startup window mode, DS, 3DS and Wii U screen layout, Menu button style, Home Shelves (which are shown, and their order), Games per row, Show Playtime, About.
 
 ### Setup and configuration
 
