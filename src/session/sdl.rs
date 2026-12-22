@@ -3742,4 +3742,187 @@ mod tests {
             "the renderer shows a single colour: {colours:?}"
         );
     }
+
+    /// The homebrew Game in `.testdata/games/wiiu/` that takes input.
+    const TANK_TRAP: &str = "Tank Trap (Homebrew).wua";
+
+    /// A Games Root with [`TANK_TRAP`], a data dir with the test data's Cemu, and a
+    /// Ctx on both.
+    fn wiiu_world() -> (TempDir, TempDir, Ctx) {
+        let root = TempDir::new().unwrap();
+        fs::create_dir_all(root.path().join("wiiu")).unwrap();
+        fs::copy(
+            Path::new(TESTDATA).join("games/wiiu").join(TANK_TRAP),
+            root.path().join("wiiu").join(TANK_TRAP),
+        )
+        .unwrap();
+        let data = TempDir::new().unwrap();
+        let core = cores::installed_path(data.path(), &cores::CEMU);
+        fs::create_dir_all(core.parent().unwrap()).unwrap();
+        std::os::unix::fs::symlink(
+            Path::new(TESTDATA).join("data/cores").join(cores::CEMU.file),
+            &core,
+        )
+        .unwrap();
+        let mut ctx = Ctx::empty();
+        ctx.games_root = root.path().to_path_buf();
+        ctx.data_dir = data.path().to_path_buf();
+        (root, data, ctx)
+    }
+
+    /// The row of the Wii U Game in `file`.
+    fn wiiu_game(file: &str) -> GameRow {
+        GameRow {
+            id: 1,
+            system: "wiiu".into(),
+            rel_path: format!("wiiu/{file}"),
+            title: file.into(),
+            search_title: file.into(),
+            date_added: 0,
+            last_played: None,
+            playtime_secs: 0,
+            favorite: false,
+            release_date: None,
+        }
+    }
+
+    /// How long a Wii U Game may take to show what a test waits for: Cemu compiles shaders first,
+    /// and the machine may be busy.
+    const CEMU_WAIT: Duration = Duration::from_secs(60);
+
+    /// Ticks `session` without input until what the renderer shows, [averaged], is `wanted`;
+    /// returns it. Fails after [`CEMU_WAIT`].
+    fn wait_until_shown(
+        session: &mut Session,
+        gfx: &mut Gfx<'_>,
+        ctx: &Ctx,
+        what: &str,
+        wanted: impl Fn(&[u8]) -> bool,
+    ) -> Vec<u8> {
+        let dir = TempDir::new().unwrap();
+        let started = Instant::now();
+        while started.elapsed() < CEMU_WAIT {
+            tick_n(session, gfx, 30);
+            let shows = shown_frame(session, gfx, ctx, &dir.path().join("shot.bmp"));
+            let shows = averaged(&shows, (0, 0, shows.width as usize, shows.height as usize));
+            if wanted(&shows) {
+                eprintln!("{what} after {:?}", started.elapsed());
+                return shows;
+            }
+        }
+        panic!("the renderer didn't show {what} in {CEMU_WAIT:?}");
+    }
+
+    /// Not black: a Game's first picture.
+    fn lit(shows: &[u8]) -> bool {
+        shows.iter().any(|&b| b > 20)
+    }
+
+    /// Whether two [averaged] pictures are of the same Tank Trap screen. Its title burns down
+    /// slowly and says "STARTING GAME..." once chosen, which differ by less than 1 from the title
+    /// first shown; a level differs by more than 15.
+    fn same_screen(a: &[u8], b: &[u8]) -> bool {
+        difference(a, b) < 5.0
+    }
+
+    /// Waits for Tank Trap's title screen and gives it a second to settle; returns it.
+    fn tank_trap_title(session: &mut Session, gfx: &mut Gfx<'_>, ctx: &Ctx) -> Vec<u8> {
+        wait_until_shown(session, gfx, ctx, "Tank Trap's first picture", lit);
+        tick_n(session, gfx, 60);
+        wait_until_shown(session, gfx, ctx, "Tank Trap's title", lit)
+    }
+
+    /// Presses A on the title's SANDBOX, the item it starts on, and waits for the level.
+    fn start_sandbox(session: &mut Session, gfx: &mut Gfx<'_>, ctx: &Ctx, title: &[u8]) {
+        let mut a = PadState::default();
+        a.press(sdl3::gamepad::Button::East);
+        press(session, gfx, a);
+        wait_until_shown(session, gfx, ctx, "a level", |s| lit(s) && !same_screen(s, title));
+    }
+
+    /// Shuts `session` down as quitting does, which must be prompt.
+    fn quit_promptly(session: Session) {
+        let quitting = Instant::now();
+        drop(session);
+        assert!(
+            quitting.elapsed().as_secs() < 5,
+            "quit took {:?}",
+            quitting.elapsed()
+        );
+    }
+
+    /// The names in `dir`, sorted; none when it isn't there.
+    fn names_in(dir: &Path) -> Vec<String> {
+        let mut names: Vec<_> = fs::read_dir(dir)
+            .into_iter()
+            .flatten()
+            .map(|e| e.unwrap().file_name().into_string().unwrap())
+            .collect();
+        names.sort();
+        names
+    }
+
+    /// Wii U with Cemu (M12): Tank Trap, a `.wua`, boots through a Session beside the opengl
+    /// renderer, its title shows on the renderer, and the pad's A starts a level from it. The Core
+    /// gives no Save States, as [`cores::CoreInfo::has_states`] says, and quits promptly.
+    /// It keeps its MLC, where In-game Saves go, under `saves/wiiu/`, and its own files under the
+    /// data dir's system folder. It writes nothing else in the Games Root, the BIOS folder
+    /// included, and makes no folder of its own in the player's home. Cemu runs only one Game per
+    /// process so far (M12's Notes), so no other test may load it.
+    #[test]
+    #[ignore = "needs /home/matei/Panthalassa/.testdata"]
+    fn hw_cemu_plays_tank_trap_takes_input_and_keeps_its_files_in_panthalassas_folders() {
+        use crate::ui::text::Fonts;
+
+        let _serial = serial();
+        let since = std::time::SystemTime::now();
+        // Only looked at. A player's own Cemu may have made them before.
+        let homes = || {
+            [dirs::data_dir(), dirs::config_dir(), dirs::cache_dir()]
+                .map(|dir| dir.unwrap().join("Cemu"))
+                .map(|dir| (dir.exists(), dir))
+        };
+        let homes_before = homes();
+        let (root, data, ctx) = wiiu_world();
+        fs::create_dir_all(root.path().join("bios/wiiu")).unwrap();
+        let (_sdl, canvas) = offscreen_renderer();
+        let creator = canvas.texture_creator();
+        let mut gfx = Gfx::new(canvas, &creator, Fonts::new().unwrap());
+        let play = Play::resume(wiiu_game(TANK_TRAP));
+        let mut session =
+            Session::start(&play, &ctx, gfx.gl_context(), None, Some(60.0)).unwrap_or_else(|e| panic!("{e}"));
+
+        let title = tank_trap_title(&mut session, &mut gfx, &ctx);
+        let frame = session.core().frame();
+        assert_eq!((frame.width, frame.height), (1280, 720), "the TV screen");
+        start_sandbox(&mut session, &mut gfx, &ctx, &title);
+
+        assert!(!session.has_states);
+        assert!(
+            session.core_mut().serialize().is_err(),
+            "Cemu saves states now: CoreInfo::has_states can offer them"
+        );
+        quit_promptly(session);
+
+        assert_eq!(names_in(root.path()), ["bios", "saves", "wiiu"]);
+        assert_eq!(names_in(&root.path().join("saves")), ["wiiu"]);
+        assert_eq!(names_in(&root.path().join("saves/wiiu")), ["Cemu"]);
+        assert!(
+            root.path().join("saves/wiiu/Cemu/mlc01/usr/save").is_dir(),
+            "its MLC with the saves"
+        );
+        assert_eq!(names_in(&root.path().join("wiiu")), [TANK_TRAP]);
+        assert_eq!(names_in(&root.path().join("bios")), ["wiiu"]);
+        assert!(
+            names_in(&root.path().join("bios/wiiu")).is_empty(),
+            "nothing beside the player's keys"
+        );
+        assert_eq!(names_in(data.path()), ["cores", "system"]);
+        assert_eq!(names_in(&data.path().join("system")), ["Cemu"]);
+        for own in ["graphicPacks", "shaderCache", "log.txt", "keys.txt"] {
+            assert!(data.path().join("system/Cemu").join(own).exists(), "{own}");
+        }
+        assert_eq!(homes(), homes_before, "no Cemu folder in the player's home");
+        assert_untouched(&Path::new(TESTDATA).join("games/wiiu"), since);
+    }
 }

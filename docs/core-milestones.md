@@ -15,7 +15,7 @@ Cores: [roadmap-external-systems.md](roadmap-external-systems.md),
 | M9 | Switch: Restart and Delete save data | S1 to S3 done; review left | `m9-switch-saves` |
 | M10 | PS3 inside Panthalassa | Not started | `m10-ps3` |
 | M11 | PS4 inside Panthalassa | Not started | `m11-ps4` |
-| M12 | Wii U inside Panthalassa | W1 in progress: real-Core tests left | `m12-wiiu` |
+| M12 | Wii U inside Panthalassa | W1 in progress: only one Wii U Game per run works, no restart | `m12-wiiu` |
 | M13 | Switch: a Core of our own | Merged into `main` (2026-11-23); manual checks left | `m13-switch-core` |
 
 The owner's order for the new Systems is PS3, then PS4, then Wii U. M9 doesn't depend on them, and
@@ -289,7 +289,22 @@ touch weren't tried.
 **Notes**
 - **W1, all but the real Core (2026-12-22):** the `CEMU` entry, Wii U as an Embedded System, folder
   Games through their `code/<name>.rpx`, and the player's `keys.txt` staged into the Core's folder are
-  in, with unit tests. Left of W1: the real-Core tests with DrawU and Tank Trap.
+  in, with unit tests.
+- **The first Wii U Game of a run works (real-Core test, 2026-12-22, buildbot Core f3844e8):** Tank
+  Trap shows its title, A starts a level (after 8 to 20 s of "STARTING GAME..."), it quits promptly,
+  and every file lands where it should. `retro_serialize_size` is 0 in game: no Save States, as assumed.
+- **Open, blocks W1: Cemu can't load a second Game in the same process.** Tank Trap then DrawU, or
+  Tank Trap loaded again, shows no new picture in 60 s, and the Core repeats "Failed to make GPU
+  thread EGL context current" (0x3002, EGL_BAD_ACCESS; 0x3006, EGL_BAD_CONTEXT, once the window is a
+  new one too). The library stays mapped after Panthalassa closes it, so it probably keeps the first
+  run's shared EGL context. DrawU itself has not been seen on this branch.
+- **Open: Restart game doesn't work for Wii U.** `retro_reset` boots the Game again inside the Core,
+  but its new GPU thread has no OpenGL context (its `log.txt` says `GL_VENDOR: unknown`), and the
+  picture stays frozen. `Restart::LoadAgain` with a new OpenGL host fails as a second Game does. The
+  code still says `Restart::Reset`, so the Pause Menu offers a restart that freezes the Game.
+- Not tried: loading each run from a fresh copy of the Core's file, which would give it new statics.
+  If nothing in Panthalassa helps, the Core needs a fix upstream, or its own process.
+- Until that is solved only one test per process may load Cemu.
 - Settings → Cores has one line per Core now and holds fifteen; a sixteenth needs a new layout.
 - The emulator mockups (03, 09, 10, 18, 26, 27) still show Wii U with Cemu as its Standalone Emulator,
   and the README still lists it so: both are W3's.
