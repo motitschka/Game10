@@ -4,7 +4,7 @@
 #
 #   scripts/release/build.sh <arch|ubuntu|fedora|debian>
 #
-# The container uses the host's rustup stable toolchain and a `cargo vendor` copy of the crates, so it
+# The container uses the host's rustup stable toolchain (or the official rust image's) and a `cargo vendor` copy of the crates, so it
 # builds offline with `--locked`. Writes target/release-check/out/<distro>.log and <distro>.png, and
 # for arch and ubuntu, which ship prebuilt binaries, the tarball and its .sha256 in
 # target/release-check/pkg/. The log ends in "RESULT_OK <distro>" when everything passed.
@@ -14,10 +14,10 @@ source "$(dirname "$0")/common.sh"
 distro=${1:?usage: build.sh <arch|ubuntu|fedora|debian>}
 image=$(image_of "$distro")
 install=$(readme_install '#### 1. Install the build tools and libraries' "$distro")
-toolchain=$HOME/.rustup/toolchains/stable-x86_64-unknown-linux-gnu
+toolchain=$(rust_toolchain)
 
 main() {
-    echo "panthalassa $version from $(git -C "$repo" describe --always --dirty), $distro in $image"
+    echo "panthalassa $version from $(git -C "$repo" describe --tags --match 'v*' --always --dirty), $distro in $image"
     cargo vendor --quiet --locked --manifest-path "$repo/Cargo.toml" "$out/vendor" >/dev/null
     source_tar "$out/src-$distro.tar"
     rm -rf "$out/work-$distro" && mkdir -p "$out/work-$distro" "$out/cache-$distro"

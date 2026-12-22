@@ -50,6 +50,20 @@ readme_install() {
     esac
 }
 
+# rust_toolchain: a folder with a stable Rust toolchain (bin/cargo, bin/rustc) that runs in every
+# distro's container: the host's from rustup or, without rustup, the official rust image's, copied to
+# $out/rust once (delete that folder to get a newer one).
+rust_toolchain() {
+    local host=$HOME/.rustup/toolchains/stable-x86_64-unknown-linux-gnu
+    [ -x "$host/bin/cargo" ] && echo "$host" && return
+    if [ ! -x "$out/rust/bin/cargo" ]; then
+        rm -rf "$out/rust" && mkdir -p "$out/rust"
+        docker run --rm -v "$out/rust:/rust" rust:latest \
+            sh -c "cp -a /usr/local/rustup/toolchains/*/. /rust/ && chown -R $(id -u):$(id -g) /rust" >&2
+    fi
+    echo "$out/rust"
+}
+
 # source_tar <file>: the files git tracks, as in the working tree, without target/ or .testdata/.
 source_tar() {
     git -C "$repo" ls-files -z | tar -C "$repo" --null -T - -cf "$1"

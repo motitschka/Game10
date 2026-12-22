@@ -17,7 +17,7 @@ testdata=$(git -C "$repo" rev-parse --path-format=absolute --git-common-dir)/../
 [ -d "$testdata/data/cores" ] || { echo "missing $testdata (Cores and test Games)" >&2 && exit 1; }
 
 main() {
-    echo "panthalassa $version from $(git -C "$repo" describe --always --dirty), flake in nixos/nix:latest"
+    echo "panthalassa $version from $(git -C "$repo" describe --tags --match 'v*' --always --dirty), flake in nixos/nix:latest"
     source_tar "$out/src-nix.tar"
     if [ ! -d "$out/nix-store/store" ]; then
         mkdir -p "$out/nix-store"
