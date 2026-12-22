@@ -32,8 +32,8 @@
   a grid sorted by Newest release or Oldest release is on screen, one request per Game, never for the
   whole library on its own. The Details Page shows the release year.
 - **The DS's own BIOS and firmware are used when you have them:** put your `bios7.bin`, `bios9.bin` and
-  `firmware.bin` in `~/Games/bios/`. They are optional; Settings → BIOS says which are missing or not
-  the right size, and without all three DS plays on the Core's built-in ones as before.
+  `firmware.bin` in `~/Games/bios/`. They are optional; Settings → BIOS names the ones that are
+  missing or not the right size, and without all three DS plays on the Core's built-in ones as before.
 - **System logos** on the Carousel cards and the Console Page header, in their official colours, with
   dark parts drawn light so each reads on its card, all at about the same size (square ones with the
   System's name beside them). They
