@@ -940,7 +940,7 @@ impl Kept {
             Kept::ByCore(core) => format!("Kept by {core}"),
             Kept::OnSdCard => "On the emulated SD card".to_owned(),
             Kept::NeedsKeys => "Needs your prod.keys".to_owned(),
-            Kept::Unknown => "This file can't be read".to_owned(),
+            Kept::Unknown => "Save not identified".to_owned(),
         }
     }
 
@@ -2659,7 +2659,7 @@ mod tests {
         );
         assert_eq!(
             note("G.nsp", b"x".to_vec(), true).as_deref(),
-            Some("This file can't be read")
+            Some("Save not identified")
         );
         assert_eq!(note("G.nsp", nsp(id), true), None, "it can, and has never saved");
     }
