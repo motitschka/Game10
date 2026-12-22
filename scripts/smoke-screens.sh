@@ -61,10 +61,11 @@ lss "96 Exit" 3 "" "Yoshi's Island" "Finish" > "$splits/96 Exit.lss"
 lss "0 Exit" 61 "10/02/2026=01:02.84" "Finish=01:02.84=01:02.84" > "$splits/0 Exit.lss"
 lss "All Castles" 0 "" "Split "{1..12} > "$splits/All Castles.lss"
 echo "<Run" > "$splits/Broken.lss"
-# A Games Root with two Games to run, one with a 4:3 picture and one with a 16:9 one. The timer starts
+# A Games Root with three Games to run, one with a 4:3 picture and one with a 16:9 one. The timer starts
 # at 12:20, so whatever a shot takes, the first Split is behind, the second a new Best Segment and the
 # third ahead. run_files writes their Categories: before each shot, as ending one records its Run.
-runs=("snes/240p Test Suite (World)" "psp/CMFileManager/EBOOT")
+# The third runs in a Standalone Emulator, which no shot starts.
+runs=("snes/240p Test Suite (World)" "psp/CMFileManager/EBOOT" "wiiu/Xenoblade Chronicles X (Europe)")
 run_files() {
     local game
     for game in "${runs[@]}"; do
@@ -77,8 +78,9 @@ run_files() {
             sed 's|<Offset>00:00:00|<Offset>00:12:20|' > "$root/run/splits/$game/11 Exit.lss"
     done
 }
-mkdir -p "$root/run"
+mkdir -p "$root/run/wiiu"
 cp -r "$testdata/games/snes" "$testdata/games/psp" "$root/run/"
+: > "$root/run/wiiu/Xenoblade Chronicles X (Europe).wua"
 printf 'games_root = "%s/run"\n' "$root" > "$root/run.toml"
 printf 'games_root = "%s/speedrun"\n' "$root" > "$root/speedrun.toml"
 printf 'games_root = "%s/games"\n' "$root" > "$root/cfg.toml"
@@ -202,6 +204,10 @@ shot m7-run-wide "$root/run.toml" "nexttab,left,left,left,left,confirm,confirm,s
 # The Timer Window of the same Run
 run_files
 shot m7-timer-window "$root/run.toml" "$snes_run" --timer-window
+# And of an external Run, which says when the keys work
+run_files
+shot m7-timer-window-external "$root/run.toml" \
+    "nexttab,left,left,left,left,left,left,left,left,left,confirm,confirm,sort,confirm,$run" --timer-window
 run_files
 shot m7-run-pause "$root/run.toml" "$snes_run,back,down"
 # Settings → Speedrun controls, and waiting for a new Split button
