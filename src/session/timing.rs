@@ -132,6 +132,18 @@ pub fn large_and_small(large: f32, small: f32, (w, h): (f32, f32)) -> (Rect, Rec
     (Rect::new(x, y, lw, ph), Rect::new(x + lw, y + ph - sh, sw, sh))
 }
 
+/// Where Side by side draws a two-screen System's screens in a window `w`×`h` pixels, in window
+/// pixels, when Panthalassa draws them itself (Wii U): `(left, right)`, of aspects `left` and `right`
+/// (width / height), next to each other at the same height, the pair [fitted](fit) to the window.
+pub fn side_by_side(left: f32, right: f32, window: (f32, f32)) -> (Rect, Rect) {
+    let pair = fit(left + right, window);
+    let lw = pair.h * left;
+    (
+        Rect::new(pair.x, pair.y, lw, pair.h),
+        Rect::new(pair.x + lw, pair.y, pair.w - lw, pair.h),
+    )
+}
+
 /// Playtime counted while the Game runs: not while the Pause Menu is open, nor while the window
 /// is hidden.
 #[derive(Debug, Clone)]
@@ -322,6 +334,59 @@ mod tests {
             fit(4.0 / 3.0, (2560.0, 1440.0)),
             Rect::new(320.0, 0.0, 1920.0, 1440.0)
         );
+    }
+
+    /// Wii U's two 16:9 screens (M12). Side by side at the same size: half the width each on 16:9 and
+    /// 16:10, and at the full height of a window wider than both. Large and small: at six times,
+    /// filling the width.
+    #[test]
+    fn wii_us_screens_fill_the_width_side_by_side_and_large_and_small() {
+        let wide = 16.0 / 9.0;
+        let close = |got: Rect, (x, y, w, h): (f32, f32, f32, f32)| {
+            let near = |a: f32, b: f32| (a - b).abs() <= 1.0;
+            assert!(
+                near(got.x, x) && near(got.y, y) && near(got.w, w) && near(got.h, h),
+                "{got:?}, not {:?}",
+                (x, y, w, h)
+            );
+        };
+        for (window, left, right) in [
+            (
+                (1920.0, 1080.0),
+                (0.0, 270.0, 960.0, 540.0),
+                (960.0, 270.0, 960.0, 540.0),
+            ),
+            (
+                (1920.0, 1200.0),
+                (0.0, 330.0, 960.0, 540.0),
+                (960.0, 330.0, 960.0, 540.0),
+            ),
+            (
+                (4000.0, 900.0),
+                (400.0, 0.0, 1600.0, 900.0),
+                (2000.0, 0.0, 1600.0, 900.0),
+            ),
+        ] {
+            let (l, r) = side_by_side(wide, wide, window);
+            close(l, left);
+            close(r, right);
+        }
+        for (window, large, small) in [
+            (
+                (1920.0, 1080.0),
+                (0.0, 77.0, 1646.0, 926.0),
+                (1646.0, 849.0, 274.0, 154.0),
+            ),
+            (
+                (1920.0, 1200.0),
+                (0.0, 137.0, 1646.0, 926.0),
+                (1646.0, 909.0, 274.0, 154.0),
+            ),
+        ] {
+            let (l, s) = large_and_small(wide, wide, window);
+            close(l, large);
+            close(s, small);
+        }
     }
 
     /// ADR 0020's table: Large and small on DS and 3DS, with either 3DS screen large, on 16:9,

@@ -66,6 +66,8 @@ The story in brackets stays open on GitHub until its checks pass.
 - [ ] DS: holding R2 blows into the microphone in a Game that listens for it (e.g. to blow out a candle), and never taps.
 - [ ] DS and 3DS: R3 on a pad and Tab on the keyboard swap the screens in each layout (Large and small,
       Side by side, One screen), chosen in Settings → Display.
+- [ ] Wii U: a real Game shows its TV and GamePad screens in each of the three layouts, the GamePad's
+      readable in Side by side; R3 and Tab swap them, and they stay swapped after Restart game.
 - [ ] Wii: a real Wii Game plays with the Wii Remote and Nunchuk, buttons mapped as in the README's
       Playing section.
 - [ ] PS2: loading a Save State in a real Game brings back the saved moment (on a still screen, a

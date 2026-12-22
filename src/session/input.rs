@@ -245,9 +245,9 @@ pub fn keyboard_buttons(down: impl Fn(Scancode) -> bool) -> InputState {
     input
 }
 
-/// Panthalassa's controls for a touch screen (DS, 3DS; FR-DS-2, FR-DS-3, FR-NEW-2), the same on both:
-/// R3 on any pad, or Tab, swaps the screens, and L3 taps with the right-stick cursor, reaching the
-/// Core as the button its cursor taps on, with the Core's other button moves ([`TouchScreen`]).
+/// Panthalassa's controls for a touch screen (DS, 3DS, Wii U; FR-DS-2, FR-DS-3, FR-NEW-2): R3 on any
+/// pad, or Tab, swaps the screens, and on DS and 3DS L3 taps with the right-stick cursor, reaching
+/// the Core as the button its cursor taps on, with the Core's other button moves ([`TouchScreen`]).
 #[derive(Debug, Clone, Copy)]
 pub struct TouchControls {
     touch: TouchScreen,
@@ -317,10 +317,31 @@ impl TouchControls {
         }
     }
 
-    /// With [`Swap::Drawn`], whether Panthalassa draws the touch screen large: the swap control was
-    /// pressed an odd number of times.
+    /// With [`Swap::Drawn`] and [`Swap::Option`], whether the touch screen is the large, left or
+    /// only one shown: the swap control was pressed an odd number of times.
     pub fn swapped(&self) -> bool {
         self.swapped
+    }
+
+    /// Whether the Core swaps the screens in its own frame, rather than Panthalassa as it draws them
+    /// ([`Swap::Drawn`]).
+    pub fn core_swaps(&self) -> bool {
+        self.touch.swap != Swap::Drawn
+    }
+
+    /// Whether the mouse touches the touch screen.
+    pub fn mouse(&self) -> bool {
+        self.touch.mouse
+    }
+
+    /// Sets the Core's swap option in `options`, those a Core loaded again for the same Game starts
+    /// with, to its value now, so that the screens stay swapped over a restart.
+    pub fn carry_swap(&self, options: &mut [(&'static str, &'static str)]) {
+        if let Swap::Option { key, values } = self.touch.swap
+            && let Some(option) = options.iter_mut().find(|(k, _)| *k == key)
+        {
+            option.1 = values[usize::from(self.swapped)];
+        }
     }
 }
 
@@ -1085,6 +1106,63 @@ mod tests {
                     "{name}: {layout:?} keeps its own swap"
                 );
             }
+        }
+    }
+
+    /// Wii U on Cemu (M12): R3 and Tab swap the screens through the layout's own option, once per
+    /// press, and don't reach the Core, while L3 does; a Core loaded again for a restart starts with
+    /// the screens as they are now.
+    #[test]
+    fn on_wii_u_r3_and_tab_flip_the_layouts_option_which_a_restart_keeps() {
+        use crate::cores::{CEMU, ScreenLayout};
+        for (layout, key, values) in [
+            (
+                ScreenLayout::LargeAndSmall,
+                "cemu_drc_position",
+                ["normal", "swapped"],
+            ),
+            (
+                ScreenLayout::SideBySide,
+                "cemu_drc_position",
+                ["normal", "swapped"],
+            ),
+            (
+                ScreenLayout::OneScreen,
+                "cemu_screen_layout1",
+                ["Default Screen", "GamePad Screen"],
+            ),
+        ] {
+            let mut controls = TouchControls::new(CEMU.touch.unwrap().in_layout(layout));
+            let wiiu = crate::systems::by_id("wiiu").unwrap();
+            let start = CEMU.options_for(wiiu, std::path::Path::new("/Games/wiiu/Game.wua"), layout);
+            let restarted = |controls: &TouchControls| {
+                let mut options = start.clone();
+                controls.carry_swap(&mut options);
+                options
+            };
+            assert_eq!(restarted(&controls), start, "{layout:?}: not swapped");
+
+            let frame = touch_frame(&mut controls, holding(1, &[Button::R3, Button::L3]), false);
+            assert_eq!(
+                frame,
+                (holding(1, &[Button::L3]), Some((key, values[1]))),
+                "{layout:?}"
+            );
+            let frame = touch_frame(&mut controls, holding(1, &[Button::R3]), false);
+            assert_eq!(frame, (InputState::default(), None), "{layout:?}: held");
+            assert!(controls.swapped());
+            let options = restarted(&controls);
+            assert!(options.contains(&(key, values[1])), "{layout:?}: {options:?}");
+            assert_eq!(options.len(), start.len());
+
+            touch_frame(&mut controls, InputState::default(), false);
+            let frame = touch_frame(&mut controls, InputState::default(), true);
+            assert_eq!(
+                frame,
+                (InputState::default(), Some((key, values[0]))),
+                "{layout:?}: Tab"
+            );
+            assert_eq!(restarted(&controls), start, "{layout:?}: swapped back");
         }
     }
 

@@ -986,6 +986,44 @@ def screen_3ds_layout_single():
     sv.save()
 
 
+# ---------- Wii U layouts (M12) ----------
+#
+# The TV and the GamePad's screen, both 16:9, as Panthalassa draws them on this 1920x1080 canvas.
+
+
+def _wiiu_layout(name, title, tv, gamepad, note):
+    """`tv` and `gamepad` are (x, y, w, h) on the canvas, or None for one not shown."""
+    sv = Svg(name, "Wii U Layout - " + title.lower())
+    sv.add(rect(0, 0, W, H, "#06070A"))
+    scene(sv, *tv, night=True)
+    if gamepad:
+        _3ds_touch_screen(sv, *gamepad)
+    x, y = tv[0] + M, tv[1] + 60
+    sv.add(text(x, y, "Mario Kart 8", 30, 800), text(x, y + 34, "Wii U  ·  " + title, 17, 500, fill=C["muted"]))
+    wdt = glyph(sv, x, y + 76, "R3")
+    sv.add(text(x + wdt + 16, y + 83, note, 19, 500, fill=C["muted"]))
+    sv.save()
+
+
+def screen_wiiu_layout_large():
+    # Six times the small screen's height, as large as fits the width (ADR 0020).
+    lw = W * 6 / 7
+    lh, sw, sh = lw * 9 / 16, lw / 6, lw * 9 / 16 / 6
+    top = (H - lh) / 2
+    _wiiu_layout("49-wiiu-layout-large", "Large and small", (0, top, lw, lh), (lw, top + lh - sh, sw, sh),
+                 "Swap the TV and the GamePad screen")
+
+
+def screen_wiiu_layout_side():
+    w, h = W / 2, W / 2 * 9 / 16
+    _wiiu_layout("50-wiiu-layout-side", "Side by side", (0, (H - h) / 2, w, h), (w, (H - h) / 2, w, h),
+                 "Swap the TV and the GamePad screen")
+
+
+def screen_wiiu_layout_single():
+    _wiiu_layout("51-wiiu-layout-single", "One screen", (0, 0, W, H), None, "Show the GamePad screen")
+
+
 # ---------- speedrun timer (M7) ----------
 
 def cs(t):
@@ -1528,7 +1566,8 @@ def choice_value(sv, r, y, h, value):
 
 # The three screen layouts a two-screen System can show (FR-DS-1, FR-NEW-2), as Settings → Display names
 # them, each with its row's sub-line. Large and small is 08-ds-layout for DS and 43-3ds-layout-large-6
-# for 3DS (ADR 0020); side by side is 41-3ds-layout-side; one screen is 42-3ds-layout-single.
+# for 3DS (ADR 0020); side by side is 41-3ds-layout-side; one screen is 42-3ds-layout-single. Wii U's are
+# 49 to 51, and its One screen says "The TV screen alone · R3 or Tab shows the GamePad screen".
 SCREEN_LAYOUTS = {"Large and small": "One screen large, the other small · R3 or Tab swaps them",
                   "Side by side": "Both screens at the same size · R3 or Tab swaps them",
                   "One screen": "The top screen alone · R3 or Tab shows the touch screen"}
@@ -1558,7 +1597,8 @@ def screen_settings_display():
     r = settings_row(sv, y, h, "Show Playtime", sub="Under the selected cover")
     choice_value(sv, r, y, h, "Grids")
     y = settings_group(sv, y + h + 12, "Screens")
-    for label, layout, focused in [("DS layout", "Side by side", True), ("3DS layout", "Large and small", False)]:
+    for label, layout, focused in [("DS layout", "Side by side", True), ("3DS layout", "Large and small", False),
+                                   ("Wii U layout", "Large and small", False)]:
         r = settings_row(sv, y, h, label, sub=SCREEN_LAYOUTS[layout], focused=focused)
         choice_value(sv, r, y, h, layout)
         y += h + 12
@@ -1985,7 +2025,8 @@ if __name__ == "__main__":
                screen_setup_key, screen_settings_controls, screen_settings_about,
                screen_pause_restart_confirm, screen_3ds_layout_large, screen_3ds_layout_large_3,
                screen_3ds_layout_large_6,
-               screen_3ds_layout_side, screen_3ds_layout_single, screen_settings_display,
+               screen_3ds_layout_side, screen_3ds_layout_single, screen_wiiu_layout_large,
+               screen_wiiu_layout_side, screen_wiiu_layout_single, screen_settings_display,
                screen_settings_home, screen_see_all, screen_sort_list, screen_release_note]:
         fn()
     print("\n".join(sorted(p.name for p in OUT.glob("*.svg"))))

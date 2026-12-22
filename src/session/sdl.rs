@@ -66,13 +66,14 @@ pub struct Session {
     shown: bool,
     /// Whether the Pause Menu is open over it.
     paused: bool,
-    /// The controls of the Game's touch screen (DS, 3DS), if it has one: the mouse touches it, R3
-    /// and Tab swap screens, a pad button taps with the right-stick cursor, and the mouse cursor
-    /// shows.
+    /// The controls of the Game's touch screen (DS, 3DS, Wii U), if it has one: R3 and Tab swap
+    /// screens, and on DS and 3DS the mouse touches it, a pad button taps with the right-stick
+    /// cursor, and the mouse cursor shows.
     touch: Option<TouchControls>,
-    /// The two screens of a Game in Large and small, which Panthalassa draws itself from the Core's
-    /// side-by-side frame (ADR 0020); `None` in the other layouts and on one-screen Systems.
-    large_and_small: Option<cores::Screens>,
+    /// The layout and the two screens of a Game whose screens Panthalassa draws itself, each from its
+    /// part of the Core's frame (ADR 0020): in Large and small, and on Wii U in Side by side;
+    /// `None` in the other layouts and on one-screen Systems.
+    drawn: Option<(cores::ScreenLayout, cores::Screens)>,
     /// The black border the Game draws around its picture, cut off when it is drawn, for a Core
     /// that [cuts it](cores::CoreInfo::cuts_own_border) (ADR 0021).
     border: Option<BorderCut>,
@@ -306,6 +307,38 @@ fn core_game_path(core: &CoreInfo, game_path: PathBuf) -> Result<PathBuf, String
     }
 }
 
+/// Where Panthalassa draws the main screen and the touch screen of a Game in `layout`, in a window
+/// `window` pixels big (ADR 0020): each one's part of the Core's frame, in fractions of it, and its
+/// rect in window pixels. Once swapped, the touch screen is the large or left one; it is then drawn
+/// from its own part of the frame, or, when the Core swaps them, from the main screen's.
+fn placed(
+    layout: cores::ScreenLayout,
+    screens: cores::Screens,
+    controls: &TouchControls,
+    window: (f32, f32),
+) -> [(Rect, Rect); 2] {
+    let cores::Screens { frame, main, touch } = screens;
+    let aspect = |screen: cores::Screen| screen.shape.0 as f32 / screen.shape.1 as f32;
+    let part = |screen: cores::Screen| {
+        let ((x, y, w, h), (fw, fh)) = (screen.part, (frame.0 as f32, frame.1 as f32));
+        Rect::new(x as f32 / fw, y as f32 / fh, w as f32 / fw, h as f32 / fh)
+    };
+    let place = match layout {
+        cores::ScreenLayout::SideBySide => timing::side_by_side,
+        _ => timing::large_and_small,
+    };
+    if !controls.swapped() {
+        let (main_rect, touch_rect) = place(aspect(main), aspect(touch), window);
+        return [(part(main), main_rect), (part(touch), touch_rect)];
+    }
+    let (touch_rect, main_rect) = place(aspect(touch), aspect(main), window);
+    if controls.core_swaps() {
+        [(part(touch), main_rect), (part(main), touch_rect)]
+    } else {
+        [(part(main), main_rect), (part(touch), touch_rect)]
+    }
+}
+
 /// What [`Session::core`] says when the Core is gone, which only a failed restart leaves.
 const NO_CORE: &str = "the session's Core is loaded until a failed restart ends it";
 
@@ -411,9 +444,9 @@ impl Session {
             None
         };
         let layout = ctx.screen_layout(system);
-        let large_and_small = cores::screen_layouts(system)
-            .filter(|_| core_info.touch.is_some() && layout == cores::ScreenLayout::LargeAndSmall)
-            .map(|layouts| layouts.screens);
+        let drawn = cores::screen_layouts(system)
+            .filter(|_| core_info.touch.is_some())
+            .and_then(|layouts| Some((layout, layouts.drawn(layout)?)));
         let av = core.av_info();
         let audio = audio.and_then(|a| {
             Audio::open(a, av.sample_rate)
@@ -441,7 +474,7 @@ impl Session {
             touch: core_info
                 .touch
                 .map(|touch| TouchControls::new(touch.in_layout(layout))),
-            large_and_small,
+            drawn,
             border: core_info.cuts_own_border().then(BorderCut::default),
             stick_dpad: core_info.stick_is_dpad(),
             has_states: core_info.has_states(),
@@ -465,25 +498,11 @@ impl Session {
         self.border.as_ref().map_or(input::WHOLE_FRAME, BorderCut::part)
     }
 
-    /// In Large and small, where the top screen and the touch screen are drawn in a window
-    /// `window` pixels big: each one's part of the Core's side-by-side frame, in fractions of it,
-    /// and its rect in window pixels (ADR 0020). The touch screen is large once swapped.
+    /// Where the main screen (the top one, or Wii U's TV) and the touch screen are drawn in a window
+    /// `window` pixels big, when Panthalassa draws them itself: see [`placed`].
     fn screens(&self, window: (f32, f32)) -> Option<[(Rect, Rect); 2]> {
-        let cores::Screens { top, touch } = self.large_and_small?;
-        let aspect = |(w, h): (u32, u32)| w as f32 / h as f32;
-        let swapped = self.touch.is_some_and(|controls| controls.swapped());
-        let (top_rect, touch_rect) = if swapped {
-            let (large, small) = timing::large_and_small(aspect(touch), aspect(top), window);
-            (small, large)
-        } else {
-            timing::large_and_small(aspect(top), aspect(touch), window)
-        };
-        // Side by side at the same height, so each screen's share of the width is its own width's.
-        let split = top.0 as f32 / (top.0 + touch.0) as f32;
-        Some([
-            (Rect::new(0.0, 0.0, split, 1.0), top_rect),
-            (Rect::new(split, 0.0, 1.0 - split, 1.0), touch_rect),
-        ])
+        let (layout, screens) = self.drawn?;
+        Some(placed(layout, screens, self.touch.as_ref()?, window))
     }
 
     /// Where the mouse touches the touch screen in a window `window` pixels big: the rect it is
@@ -497,7 +516,7 @@ impl Session {
 
     /// Whether the Game has a touch screen the mouse touches, so the mouse cursor shows.
     pub fn touch_screen(&self) -> bool {
-        self.touch.is_some()
+        self.touch.is_some_and(|controls| controls.mouse())
     }
 
     /// The window was hidden or shown: a hidden Game runs no frames and plays no sound, and owes
@@ -576,7 +595,7 @@ impl Session {
         }
         self.held.mask(&mut input);
         self.follow_av_info();
-        if self.touch.is_some() {
+        if self.touch_screen() {
             // Where `draw` puts the touch screen, in the mouse's logical coordinates.
             let (picture, part) = self.touched(gfx.window_size());
             input.set_pointer(input::touch_part(gfx.to_logical_rect(picture), part, mouse));
@@ -665,7 +684,7 @@ impl Session {
     /// restarted by [loading it again](cores::Restart::LoadAgain), shuts it down as quitting does
     /// and loads it again for the same Game, in this session. Nothing on disk changes beyond what
     /// the Core writes itself as it shuts down (swigino its NAND, Cemu its MLC, with the In-game
-    /// Saves). `Err` is the message to show when the Core couldn't load again; the session has no
+    /// Saves). Swapped screens stay swapped, as they do over a reset. `Err` is the message to show when the Core couldn't load again; the session has no
     /// Core then and must end.
     fn restart(&mut self) -> Result<(), String> {
         let Some(again) = &self.load_again else {
@@ -681,8 +700,12 @@ impl Session {
         drop(self.core.take());
         let gl =
             open_gl(again.core, again.frontend.clone(), None, self.system.name).map_err(|e| e.message)?;
+        let mut options = again.options.clone();
+        if let Some(controls) = &self.touch {
+            controls.carry_swap(&mut options);
+        }
         let setup = CoreSetup {
-            options: &again.options,
+            options: &options,
             device: again.device,
             reread_timing: again.reread_timing,
             address_window: again.address_window,
@@ -3569,6 +3592,77 @@ mod tests {
         }
     }
 
+    /// Which part of the Core's frame each screen is drawn from, and where, before and after a swap
+    /// (ADR 0020, M12): DS's and 3DS's screens keep their parts and trade places, as Panthalassa swaps
+    /// them; Wii U's trade parts, as Cemu does, so the GamePad's is large from the frame's larger
+    /// part. `placed` gives the main screen, then the touch screen.
+    #[test]
+    fn swapped_screens_are_drawn_from_where_the_core_has_them() {
+        use crate::cores::ScreenLayout::{self, LargeAndSmall, SideBySide};
+
+        let window = (1920.0, 1080.0);
+        let place = |system: &str, layout: ScreenLayout, swapped: bool| {
+            let system = systems::by_id(system).unwrap();
+            let touch = cores::for_system(system).unwrap().touch.unwrap();
+            let mut controls = TouchControls::new(touch.in_layout(layout));
+            if swapped {
+                controls.apply(&mut Default::default(), true);
+            }
+            let screens = cores::screen_layouts(system).unwrap().drawn(layout).unwrap();
+            placed(layout, screens, &controls, window)
+        };
+
+        let half = |x| Rect::new(x, 0.0, 0.5, 1.0);
+        let (large, small) = timing::large_and_small(4.0 / 3.0, 4.0 / 3.0, window);
+        assert_eq!(
+            place("nds", LargeAndSmall, false),
+            [(half(0.0), large), (half(0.5), small)]
+        );
+        assert_eq!(
+            place("nds", LargeAndSmall, true),
+            [(half(0.0), small), (half(0.5), large)]
+        );
+
+        let split = 400.0 / 720.0;
+        let (top, touch) = (
+            Rect::new(0.0, 0.0, split, 1.0),
+            Rect::new(split, 0.0, 320.0 / 720.0, 1.0),
+        );
+        let (large, small) = timing::large_and_small(4.0 / 3.0, 5.0 / 3.0, window);
+        assert_eq!(place("3ds", LargeAndSmall, true), [(top, small), (touch, large)]);
+
+        let wide = 16.0 / 9.0;
+        let (large, small) = timing::large_and_small(wide, wide, window);
+        let (left, right) = timing::side_by_side(wide, wide, window);
+        for (layout, first, second, (at_first, at_second)) in [
+            (
+                LargeAndSmall,
+                Rect::new(0.0, 0.0, 0.8, 0.8),
+                Rect::new(0.8, 0.8, 0.2, 0.2),
+                (large, small),
+            ),
+            (
+                SideBySide,
+                Rect::new(0.0, 0.0, 1.0, 0.7),
+                Rect::new(0.0, 0.7, 1.0, 0.3),
+                (left, right),
+            ),
+        ] {
+            let [tv, gamepad] = place("wiiu", layout, false);
+            assert_eq!(
+                [tv, gamepad],
+                [(first, at_first), (second, at_second)],
+                "{layout:?}"
+            );
+            let [tv, gamepad] = place("wiiu", layout, true);
+            assert_eq!(
+                [gamepad, tv],
+                [(first, at_first), (second, at_second)],
+                "{layout:?}"
+            );
+        }
+    }
+
     #[test]
     fn a_folder_game_goes_to_the_core_as_the_rpx_in_its_code_folder() {
         let dir = tempfile::tempdir().unwrap();
@@ -3885,6 +3979,133 @@ mod tests {
             "Cemu saves states now: CoreInfo::has_states can offer them"
         );
         quit_promptly(session);
+    }
+
+    /// Ticks `session` without input until its Core has drawn something, and two seconds more. Fails
+    /// after [`CEMU_WAIT`].
+    fn wait_until_drawn(session: &mut Session, gfx: &mut Gfx<'_>) {
+        let started = Instant::now();
+        while !session
+            .core()
+            .frame()
+            .data
+            .chunks(4)
+            .any(|p| p[..3].iter().any(|&b| b > 100))
+        {
+            assert!(started.elapsed() < CEMU_WAIT, "the Core drew nothing");
+            tick_n(session, gfx, 30);
+        }
+        tick_n(session, gfx, 120);
+    }
+
+    /// Wii U's screens in each layout (M12), on the renderer: the TV large, left or alone, and the
+    /// GamePad's in the other place; R3 swaps them and Tab swaps them back. What One screen shows of
+    /// each is what the others must show, at their size. Restart game keeps the screens as they are.
+    /// DrawU has text on the TV and a dot on the GamePad.
+    #[test]
+    #[ignore = "needs /home/matei/Panthalassa/.testdata"]
+    fn hw_cemu_shows_the_tv_and_the_gamepad_in_each_layout_and_r3_swaps_them() {
+        use crate::cores::ScreenLayout;
+        use crate::ui::text::Fonts;
+
+        let _serial = serial();
+        let (_root, _data, mut ctx) = wiiu_world();
+        let (_sdl, canvas) = offscreen_renderer();
+        let creator = canvas.texture_creator();
+        let mut gfx = Gfx::new(canvas, &creator, Fonts::new().unwrap());
+        let window = gfx.window_size();
+        let dir = TempDir::new().unwrap();
+        let shot = dir.path().join("shot.bmp");
+        let press_r3 = |session: &mut Session, gfx: &mut Gfx<'_>| {
+            let mut r3 = PadState::default();
+            r3.press(sdl3::gamepad::Button::RightStick);
+            for _ in 0..5 {
+                session.tick(gfx, 1.0 / 60.0, &[(0, r3)], Mouse::default(), |_| false);
+            }
+            tick_n(session, gfx, 60);
+        };
+        let press_tab = |session: &mut Session, gfx: &mut Gfx<'_>| {
+            let tab = |key| key == input::SWAP_SCREENS_KEY;
+            for _ in 0..5 {
+                session.tick(gfx, 1.0 / 60.0, &[], Mouse::default(), tab);
+            }
+            tick_n(session, gfx, 60);
+        };
+        let start = |ctx: &mut Ctx, gfx: &mut Gfx<'_>, layout| {
+            ctx.set_screen_layout(systems::by_id("wiiu").unwrap(), layout);
+            let play = Play::resume(wiiu_game(DRAWU));
+            let mut session = Session::start(&play, ctx, gfx.gl_context(), None, Some(60.0))
+                .unwrap_or_else(|e| panic!("{e}"));
+            wait_until_drawn(&mut session, gfx);
+            session
+        };
+
+        let mut session = start(&mut ctx, &mut gfx, ScreenLayout::OneScreen);
+        assert!(!session.touch_screen(), "no touch yet");
+        let alone = |session: &mut Session, gfx: &mut Gfx<'_>| {
+            let shows = shown_frame(session, gfx, &ctx, &shot);
+            let frame = session.core().frame();
+            let at = area(session.picture(window), 0.0);
+            ((frame.width, frame.height), averaged(&shows, at))
+        };
+        let (tv_size, tv) = alone(&mut session, &mut gfx);
+        press_r3(&mut session, &mut gfx);
+        let (gamepad_size, gamepad) = alone(&mut session, &mut gfx);
+        assert_eq!((tv_size, gamepad_size), ((1280, 720), (854, 480)));
+        let apart = difference(&tv, &gamepad);
+        assert!(apart > 0.5, "the two screens differ: {apart}");
+
+        session.restart().unwrap();
+        wait_until_drawn(&mut session, &mut gfx);
+        let (size, again) = alone(&mut session, &mut gfx);
+        assert_eq!(size, gamepad_size, "a restart keeps the GamePad's screen");
+        assert!(difference(&again, &gamepad) < difference(&again, &tv));
+        press_tab(&mut session, &mut gfx);
+        let (size, again) = alone(&mut session, &mut gfx);
+        assert_eq!(size, tv_size, "Tab shows the TV again");
+        assert!(difference(&again, &tv) < difference(&again, &gamepad));
+        quit_promptly(session);
+
+        for layout in [ScreenLayout::LargeAndSmall, ScreenLayout::SideBySide] {
+            let wide = 16.0 / 9.0;
+            let (first, second) = match layout {
+                ScreenLayout::SideBySide => timing::side_by_side(wide, wide, window),
+                _ => timing::large_and_small(wide, wide, window),
+            };
+            let mut session = start(&mut ctx, &mut gfx, layout);
+            // Waits for each screen in its place, the large or left one from the larger part of the
+            // Core's frame: a busy machine shows a swap some frames later.
+            let check = |session: &mut Session, gfx: &mut Gfx<'_>, swapped: bool| {
+                let screens = if swapped { [&gamepad, &tv] } else { [&tv, &gamepad] };
+                let (x, y, w, h) = session.drawn.unwrap().1.main.part;
+                let larger = (x as usize, y as usize, w as usize, h as usize);
+                let started = Instant::now();
+                loop {
+                    let shows = shown_frame(session, gfx, &ctx, &shot);
+                    let apart = [
+                        (averaged(session.core().frame(), larger), 0),
+                        (averaged(&shows, area(first, 1.0)), 0),
+                        (averaged(&shows, area(second, 1.0)), 1),
+                    ]
+                    .map(|(there, n)| (difference(&there, screens[n]), difference(&there, screens[1 - n])));
+                    if apart.iter().all(|(own, other)| own * 2.0 < *other) {
+                        break;
+                    }
+                    assert!(
+                        started.elapsed() < Duration::from_secs(10),
+                        "{layout:?}, swapped {swapped}: larger part, first and second screen differ from \
+                         their own and the other screen by {apart:?}"
+                    );
+                    tick_n(session, gfx, 30);
+                }
+            };
+            check(&mut session, &mut gfx, false);
+            press_r3(&mut session, &mut gfx);
+            check(&mut session, &mut gfx, true);
+            press_tab(&mut session, &mut gfx);
+            check(&mut session, &mut gfx, false);
+            quit_promptly(session);
+        }
     }
 
     /// The names in `dir`, sorted; none when it isn't there.

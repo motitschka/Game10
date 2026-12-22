@@ -15,7 +15,7 @@ Cores: [roadmap-external-systems.md](roadmap-external-systems.md),
 | M9 | Switch: Restart and Delete save data | S1 to S3 done; review left | `m9-switch-saves` |
 | M10 | PS3 inside Panthalassa | Not started | `m10-ps3` |
 | M11 | PS4 inside Panthalassa | Not started | `m11-ps4` |
-| M12 | Wii U inside Panthalassa | W1 done; W2 started: the Core can show the GamePad's screen, nothing built yet | `m12-wiiu` |
+| M12 | Wii U inside Panthalassa | W1 done; W2: the three layouts and the swap done, touch left | `m12-wiiu` |
 | M13 | Switch: a Core of our own | Merged into `main` (2026-11-23); manual checks left | `m13-switch-core` |
 
 The owner's order for the new Systems is PS3, then PS4, then Wii U. M9 doesn't depend on them, and
@@ -328,6 +328,17 @@ touch weren't tried.
     cursor of its own, but draws an arrow where the pointer moves unpressed.
   - DrawU draws with the d-pad, not by touch. Tank Trap's title takes touch: off its menu, a touch
     drops material where it is made.
+- **W2, the layouts and the swap (2026-12-22):** the three layouts work on the real Core. Large and small
+  is Cemu's `Side by Side`, Side by side its `Top Bottom`, each screen drawn from its part of the frame
+  (`cores::Screens`, `placed` in `src/session/sdl.rs`); One screen is `Default Screen` or `GamePad
+  Screen`. R3 (Tab) changes `cemu_drc_position`, or in One screen the layout, so a Wii U Game never sees
+  R3. Restart game starts the Core with the screens as they were. In Side by side the second screen is
+  drawn from 216 lines: soft, but Tank Trap's menu is readable.
+- **W2, left: touch.** `TouchScreen::mouse` is off for Cemu, so no pointer is sent and no mouse cursor
+  shows. `Session::touched` already gives the GamePad's rect and part in the two layouts with both
+  screens, swapped or not. In One screen it gives the whole picture whichever screen shows: send touch
+  only while `TouchControls::swapped`. With no pointer sent, Cemu draws its arrow at the top left corner
+  of the GamePad's screen (seen in DrawU).
 - Settings → Cores has one line per Core now and holds fifteen; a sixteenth needs a new layout.
 - The emulator mockups (03, 09, 10, 18, 26, 27) still show Wii U with Cemu as its Standalone Emulator,
   and the README still lists it so: both are W3's.

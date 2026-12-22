@@ -37,7 +37,7 @@ pub struct CoreInfo {
     pub assets: Option<&'static CoreAssets>,
     /// How it keeps a Game's In-game Saves.
     pub saves: InGameSaves,
-    /// The touch screen of a two-screen System (DS, 3DS), or `None` for a System without one.
+    /// The touch screen of a two-screen System (DS, 3DS, Wii U), or `None` for a System without one.
     pub touch: Option<TouchScreen>,
     /// Where Panthalassa downloads it from.
     pub source: CoreSource,
@@ -56,12 +56,20 @@ pub enum CoreSource {
 
 /// A Core's touch screen, one of two screens it shows in one frame (FR-DS-1–3, FR-NEW-2): the
 /// mouse touches it through `RETRO_DEVICE_POINTER` over the whole frame, the mouse cursor shows,
-/// Panthalassa's swap control (a pad's R3, Tab) swaps which screen is large, and the right stick moves
-/// a cursor the Core draws on it, which a pad's L3 taps with on both Systems.
+/// Panthalassa's swap control (a pad's R3, Tab) swaps which screen is large, and on DS and 3DS the right
+/// stick moves a cursor the Core draws on it, which a pad's L3 taps with. Wii U's is the GamePad's.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct TouchScreen {
-    /// How Panthalassa's swap control reaches the Core.
+    /// How Panthalassa's swap control reaches the Core: in Side by side, until
+    /// [`TouchScreen::in_layout`] picks the layout's own.
     pub swap: Swap,
+    /// The same in Large and small. [`Swap::Drawn`] on DS and 3DS, whose Cores show both screens at
+    /// full size in one frame (ADR 0020).
+    pub swap_large_and_small: Swap,
+    /// The same in One screen.
+    pub swap_one_screen: Swap,
+    /// Whether the mouse touches it, and so shows its cursor. Not yet on Wii U (M12).
+    pub mouse: bool,
     /// The pad buttons that reach the Core as another RetroPad button, `(pad, core)`: the pad's
     /// button is let go and the Core's held while it is, so a pad button only ever reaches the Core
     /// as one button. Every other pad button but R3 (Panthalassa's swap) reaches it as itself.
@@ -76,21 +84,18 @@ pub struct TouchScreen {
 }
 
 impl TouchScreen {
-    /// This touch screen as Panthalassa runs it in `layout`: in Large and small Panthalassa swaps the
-    /// screens itself ([`Swap::Drawn`], ADR 0020); in the others the Core's own swap.
+    /// This touch screen as Panthalassa runs it in `layout`, with that layout's swap.
     pub fn in_layout(self, layout: ScreenLayout) -> TouchScreen {
-        match layout {
-            ScreenLayout::LargeAndSmall => TouchScreen {
-                swap: Swap::Drawn,
-                ..self
-            },
-            ScreenLayout::SideBySide | ScreenLayout::OneScreen => self,
-        }
+        let swap = match layout {
+            ScreenLayout::LargeAndSmall => self.swap_large_and_small,
+            ScreenLayout::SideBySide => self.swap,
+            ScreenLayout::OneScreen => self.swap_one_screen,
+        };
+        TouchScreen { swap, ..self }
     }
 }
 
-/// How Panthalassa's swap control reaches a Core (FR-DS-2, FR-NEW-2). A Core's own is for Side by side
-/// and One screen; in Large and small every Core's is [`Swap::Drawn`].
+/// How Panthalassa's swap control reaches a Core in one layout (FR-DS-2, FR-NEW-2).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Swap {
     /// Nothing reaches the Core: Panthalassa swaps which screen it draws large, once per press of the
@@ -101,8 +106,9 @@ pub enum Swap {
     Button(Button),
     /// The Core swaps when the option `key` changes during play, from `values[0]`, the value the
     /// Game starts with, to `values[1]` and back, once per press of the swap control: Azahar's
-    /// `citra_swap_screen`, its prominent screen. Its own swap button, L3, is also the 3DS HOME
-    /// button, so it never sees L3 pressed.
+    /// `citra_swap_screen`, its prominent screen (its own swap button, L3, is also the 3DS HOME
+    /// button, so it never sees L3 pressed), and Cemu's `cemu_drc_position`, which screen comes
+    /// first in its frame, or in One screen the layout itself.
     Option {
         key: &'static str,
         values: [&'static str; 2],
@@ -422,6 +428,9 @@ pub static MELONDS_DS: CoreInfo = CoreInfo {
     saves: InGameSaves::SaveMemory,
     touch: Some(TouchScreen {
         swap: Swap::Button(Button::R3),
+        swap_large_and_small: Swap::Drawn,
+        swap_one_screen: Swap::Button(Button::R3),
+        mouse: true,
         moves: &[(Button::L3, Button::R2), (Button::R2, Button::L3)],
     }),
 };
@@ -474,12 +483,16 @@ pub static AZAHAR: CoreInfo = CoreInfo {
     assets: None,
     saves: InGameSaves::Shared,
     touch: Some(TouchScreen {
-        swap: Swap::Option {
-            key: "citra_swap_screen",
-            values: ["Top", "Bottom"],
-        },
+        swap: AZAHAR_SWAP,
+        swap_large_and_small: Swap::Drawn,
+        swap_one_screen: AZAHAR_SWAP,
+        mouse: true,
         moves: &[(Button::L3, Button::R3)],
     }),
+};
+const AZAHAR_SWAP: Swap = Swap::Option {
+    key: "citra_swap_screen",
+    values: ["Top", "Bottom"],
 };
 /// Dolphin (FR-NEW-3), for GameCube and Wii, with the values its own option list offers: its one
 /// hardware renderer, which Panthalassa hosts with OpenGL; twice the original resolution; shaders
@@ -562,8 +575,9 @@ pub const SWITCH_KEY_FILES: [&str; 2] = ["prod.keys", "title.keys"];
 
 /// Cemu, for Wii U (M12), with the values its own option list offers: OpenGL, as Panthalassa has no
 /// Vulkan host; shaders compiled in the background; each Game's own resolution, since the Core's
-/// scaling resizes every screen-shaped picture, which breaks some Games. It shows the TV screen
-/// alone, and its own button combination for another layout is off. It keeps its graphic packs,
+/// scaling resizes every screen-shaped picture, which breaks some Games. It has the
+/// one layout chosen in Settings ([`screen_layouts`]), and its own button combination for another is
+/// off. The right stick and L3 stay the Game's: it has no touch cursor for them. It keeps its graphic packs,
 /// logs and shader cache in a `Cemu/` folder in its own system folder
 /// ([`CoreInfo::own_system_dir`]) and In-game Saves in `<save dir>/Cemu/mlc01/`. It has no Save
 /// States ([`CoreInfo::has_states`]). Disc images need the player's keys ([`WIIU_KEYS`]).
@@ -578,11 +592,28 @@ pub static CEMU: CoreInfo = CoreInfo {
         ("cemu_number_of_screen_layouts", "1"),
         ("cemu_screen_layout1", "Default Screen"),
         ("cemu_next_screen_layout_button", "Disabled"),
+        // The TV first in the frame, as the swap option starts (see `touch`).
+        ("cemu_drc_position", "normal"),
     ],
     bios: None,
     assets: None,
     saves: InGameSaves::Shared,
-    touch: None,
+    touch: Some(TouchScreen {
+        swap: CEMU_SWAP,
+        swap_large_and_small: CEMU_SWAP,
+        swap_one_screen: Swap::Option {
+            key: "cemu_screen_layout1",
+            values: ["Default Screen", "GamePad Screen"],
+        },
+        mouse: false,
+        moves: &[],
+    }),
+};
+/// Cemu swaps the two screens in its frame itself, as one is much smaller there than the other: the
+/// large or left screen is always drawn from the larger part.
+const CEMU_SWAP: Swap = Swap::Option {
+    key: "cemu_drc_position",
+    values: ["normal", "swapped"],
 };
 
 /// The player's own Wii U disc keys: `keys.txt` in `<Games Root>/bios/wiiu/`. Only disc images
@@ -669,7 +700,7 @@ pub enum ScreenLayout {
     LargeAndSmall,
     /// Both screens next to each other at the same size.
     SideBySide,
-    /// The top screen alone, filling the display; R3 shows the touch screen instead.
+    /// The top screen (on Wii U the TV) alone, filling the display; R3 shows the touch screen instead.
     OneScreen,
 }
 
@@ -702,15 +733,6 @@ impl ScreenLayout {
         }
     }
 
-    /// The sub-line its Settings row shows: what the layout looks like, and the swap.
-    pub fn sub(self) -> &'static str {
-        match self {
-            ScreenLayout::LargeAndSmall => "One screen large, the other small · R3 or Tab swaps them",
-            ScreenLayout::SideBySide => "Both screens at the same size · R3 or Tab swaps them",
-            ScreenLayout::OneScreen => "The top screen alone · R3 or Tab shows the touch screen",
-        }
-    }
-
     /// The next layout in [`ScreenLayout::ALL`], wrapping around.
     pub fn next(self) -> ScreenLayout {
         let i = ScreenLayout::ALL.iter().position(|&l| l == self).unwrap_or(0);
@@ -731,19 +753,35 @@ impl ScreenLayout {
 pub struct ScreenLayouts {
     /// Its Settings row, e.g. "DS layout".
     pub label: &'static str,
-    /// Its two screens. In Large and small the Core's frame has them side by side at the same
-    /// height, the top screen on the left, and Panthalassa draws each from its part (ADR 0020).
-    pub screens: Screens,
+    /// The sub-line its Settings row shows in One screen, which names its screens.
+    pub one_screen_sub: &'static str,
+    /// Where its two screens are in the Core's frame in Large and small, which Panthalassa draws from
+    /// their parts of it (ADR 0020).
+    pub large_and_small_screens: Screens,
+    /// The same in Side by side, or `None` when the Core's own frame is drawn as it is.
+    pub side_by_side_screens: Option<Screens>,
     pub large_and_small: &'static [(&'static str, &'static str)],
     pub side_by_side: &'static [(&'static str, &'static str)],
     pub one_screen: &'static [(&'static str, &'static str)],
 }
 
-/// A two-screen System's screens, each at its own size in pixels.
+/// A two-screen System's screens in the Core's frame, `frame` pixels big, as a Game starts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Screens {
-    pub top: (u32, u32),
-    pub touch: (u32, u32),
+    pub frame: (u32, u32),
+    /// The one that starts large or on the left: the top screen of DS and 3DS, the TV of Wii U.
+    pub main: Screen,
+    /// The touch screen: Wii U's is the GamePad's.
+    pub touch: Screen,
+}
+
+/// One screen in a Core's frame.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Screen {
+    /// Its width to its height, which its part of the frame may not keep.
+    pub shape: (u32, u32),
+    /// Its part of the frame in pixels: x, y, width and height.
+    pub part: (u32, u32, u32, u32),
 }
 
 impl ScreenLayouts {
@@ -754,17 +792,48 @@ impl ScreenLayouts {
             ScreenLayout::OneScreen => self.one_screen,
         }
     }
+
+    /// The screens Panthalassa draws itself in `layout`, each from its part of the Core's frame, or
+    /// `None` when it draws the frame as it is.
+    pub fn drawn(&self, layout: ScreenLayout) -> Option<Screens> {
+        match layout {
+            ScreenLayout::LargeAndSmall => Some(self.large_and_small_screens),
+            ScreenLayout::SideBySide => self.side_by_side_screens,
+            ScreenLayout::OneScreen => None,
+        }
+    }
+
+    /// The sub-line its Settings row shows in `layout`: what it looks like, and the swap.
+    pub fn sub(&self, layout: ScreenLayout) -> &'static str {
+        match layout {
+            ScreenLayout::LargeAndSmall => "One screen large, the other small · R3 or Tab swaps them",
+            ScreenLayout::SideBySide => "Both screens at the same size · R3 or Tab swaps them",
+            ScreenLayout::OneScreen => self.one_screen_sub,
+        }
+    }
 }
+
+/// [`ScreenLayouts::one_screen_sub`] of DS and 3DS.
+const TOP_SCREEN_ALONE: &str = "The top screen alone · R3 or Tab shows the touch screen";
 
 /// DS's layouts on melonDS DS, with its option values. Large and small is [`MELONDS_DS`]'s own
 /// (FR-DS-1): the Core's one side-by-side layout, which Panthalassa draws large and small. Side by side
 /// and One screen each have two layouts, so R3, its "next layout" binding, swaps the screens.
 static DS_LAYOUTS: ScreenLayouts = ScreenLayouts {
     label: "DS layout",
-    screens: Screens {
-        top: (256, 192),
-        touch: (256, 192),
+    one_screen_sub: TOP_SCREEN_ALONE,
+    large_and_small_screens: Screens {
+        frame: (512, 192),
+        main: Screen {
+            shape: (256, 192),
+            part: (0, 0, 256, 192),
+        },
+        touch: Screen {
+            shape: (256, 192),
+            part: (256, 0, 256, 192),
+        },
     },
+    side_by_side_screens: None,
     large_and_small: &[
         ("melonds_number_of_screen_layouts", "1"),
         ("melonds_screen_layout1", "left-right"),
@@ -788,13 +857,56 @@ static DS_LAYOUTS: ScreenLayouts = ScreenLayouts {
 /// changes it.
 static THREE_DS_LAYOUTS: ScreenLayouts = ScreenLayouts {
     label: "3DS layout",
-    screens: Screens {
-        top: (400, 240),
-        touch: (320, 240),
+    one_screen_sub: TOP_SCREEN_ALONE,
+    large_and_small_screens: Screens {
+        frame: (720, 240),
+        main: Screen {
+            shape: (400, 240),
+            part: (0, 0, 400, 240),
+        },
+        touch: Screen {
+            shape: (320, 240),
+            part: (400, 0, 320, 240),
+        },
     },
+    side_by_side_screens: None,
     large_and_small: &[("citra_layout_option", "side_by_side")],
     side_by_side: &[("citra_layout_option", "side_by_side")],
     one_screen: &[("citra_layout_option", "single_screen")],
+};
+
+/// Wii U's layouts on Cemu, with its option values: the TV and the GamePad's screen, both 16:9.
+/// Cemu has no layout with both at the same size, so Panthalassa draws Side by side too: from the Core's
+/// `Top Bottom`, both squeezed, where the GamePad's has the most pixels. Large and small is its
+/// `Side by Side`, the large screen in the larger part ([`CEMU_SWAP`]).
+static WII_U_LAYOUTS: ScreenLayouts = ScreenLayouts {
+    label: "Wii U layout",
+    one_screen_sub: "The TV screen alone · R3 or Tab shows the GamePad screen",
+    large_and_small_screens: Screens {
+        frame: (1280, 720),
+        main: Screen {
+            shape: (16, 9),
+            part: (0, 0, 1024, 576),
+        },
+        touch: Screen {
+            shape: (16, 9),
+            part: (1024, 576, 256, 144),
+        },
+    },
+    side_by_side_screens: Some(Screens {
+        frame: (1280, 720),
+        main: Screen {
+            shape: (16, 9),
+            part: (0, 0, 1280, 504),
+        },
+        touch: Screen {
+            shape: (16, 9),
+            part: (0, 504, 1280, 216),
+        },
+    }),
+    large_and_small: &[("cemu_screen_layout1", "Side by Side")],
+    side_by_side: &[("cemu_screen_layout1", "Top Bottom")],
+    one_screen: &[("cemu_screen_layout1", "Default Screen")],
 };
 
 /// The screen layouts of a System with two screens, or `None` for one with a single screen.
@@ -802,6 +914,7 @@ pub fn screen_layouts(system: &System) -> Option<&'static ScreenLayouts> {
     match system.id {
         "nds" => Some(&DS_LAYOUTS),
         "3ds" => Some(&THREE_DS_LAYOUTS),
+        "wiiu" => Some(&WII_U_LAYOUTS),
         _ => None,
     }
 }
@@ -2049,8 +2162,9 @@ mod tests {
         for game in &ntsc {
             assert_eq!(options_for(game), [], "{}", game.display());
         }
-        // Every other Core, DS's in its default layout too, runs with its own options alone.
-        for system in SYSTEMS.iter().filter(|s| s.id != "n64" && s.id != "3ds") {
+        // Every other Core, DS's in its default layout too, runs with its own options alone. 3DS's and
+        // Wii U's layouts have options of their own.
+        for system in SYSTEMS.iter().filter(|s| !["n64", "3ds", "wiiu"].contains(&s.id)) {
             if let Some(core) = for_system(system) {
                 let options = core.options_for(system, &pal[0], ScreenLayout::default());
                 assert_eq!(options, core.options, "{}", core.name);
@@ -2083,17 +2197,19 @@ mod tests {
     }
 
     #[test]
-    fn only_ds_and_3ds_have_screen_layouts_each_named_after_its_system() {
+    fn only_ds_3ds_and_wii_u_have_screen_layouts_each_named_after_its_system() {
         let with: Vec<_> = SYSTEMS
             .iter()
             .filter(|s| screen_layouts(s).is_some())
             .map(|s| s.id)
             .collect();
-        assert_eq!(with, ["nds", "3ds"]);
+        assert_eq!(with, ["nds", "3ds", "wiiu"]);
         for system in SYSTEMS.iter().filter(|s| screen_layouts(s).is_some()) {
-            assert_eq!(
-                screen_layouts(system).unwrap().label,
-                format!("{} layout", system.short)
+            let label = screen_layouts(system).unwrap().label;
+            // Wii U's short name is all capitals, "WII U".
+            assert!(
+                label.eq_ignore_ascii_case(&format!("{} layout", system.short)),
+                "{label}"
             );
         }
     }
@@ -2331,13 +2447,19 @@ mod tests {
             MELONDS_DS.touch,
             Some(TouchScreen {
                 swap: Swap::Button(Button::R3),
+                swap_large_and_small: Swap::Drawn,
+                swap_one_screen: Swap::Button(Button::R3),
+                mouse: true,
                 moves: &[(Button::L3, Button::R2), (Button::R2, Button::L3)],
             }),
             "melonDS DS's Next Screen Layout, and L3 and R2 swapped for its Touch Joystick and microphone"
         );
         let Some(TouchScreen {
             swap: Swap::Option { key, values },
+            swap_large_and_small: Swap::Drawn,
+            mouse: true,
             moves: [(Button::L3, Button::R3)],
+            ..
         }) = AZAHAR.touch
         else {
             panic!(
@@ -3164,13 +3286,26 @@ mod tests {
     }
 
     /// What restarting by loading again leaves out holds for every Core restarted that way: no
-    /// save memory to write first and read back, no touch controls or border cut to carry over.
+    /// save memory to write first and read back, no border cut to carry over, and swapped screens
+    /// only through an option the Core starts with, which the restart sets as it was.
     #[test]
     fn a_core_restarted_by_loading_again_has_no_state_a_restart_would_drop() {
-        for core in crate::systems::SYSTEMS.iter().filter_map(for_system) {
+        for (system, core) in SYSTEMS.iter().filter_map(|s| Some((s, for_system(s)?))) {
             if core.restart() == Restart::LoadAgain {
                 assert_ne!(core.saves, InGameSaves::SaveMemory, "{}", core.name);
-                assert!(core.touch.is_none() && !core.cuts_own_border(), "{}", core.name);
+                assert!(!core.cuts_own_border(), "{}", core.name);
+                let Some(touch) = core.touch else { continue };
+                for layout in ScreenLayout::ALL {
+                    let Swap::Option { key, values } = touch.in_layout(layout).swap else {
+                        panic!("{}: {layout:?} would lose its swap", core.name);
+                    };
+                    let options = core.options_for(system, Path::new("/Games/Game"), layout);
+                    assert!(
+                        options.contains(&(key, values[0])),
+                        "{}: {layout:?} starts unswapped: {options:?}",
+                        core.name
+                    );
+                }
             }
         }
     }
@@ -3284,6 +3419,43 @@ mod tests {
         for game in ["wiiu/A.wua", "wiiu/B.rpx", "wiiu/Folder", "wiiu/A.xci"] {
             assert_eq!(CEMU.keys_for(Path::new(game)), None, "{game}");
         }
+    }
+
+    /// Wii U's layouts as Cemu's options (M12): both screens in one frame that Panthalassa draws large and
+    /// small or at the same size, or the TV alone; each screen's part is inside the frame and the two
+    /// don't overlap. L3 and the right stick stay the Game's.
+    #[test]
+    fn each_wii_u_layout_gives_cemus_layout_option_and_where_its_screens_are() {
+        let wiiu = by_id("wiiu").unwrap();
+        let layouts = screen_layouts(wiiu).unwrap();
+        for (layout, value) in [
+            (ScreenLayout::LargeAndSmall, "Side by Side"),
+            (ScreenLayout::SideBySide, "Top Bottom"),
+            (ScreenLayout::OneScreen, "Default Screen"),
+        ] {
+            let options = CEMU.options_for(wiiu, Path::new("/Games/wiiu/Game.wua"), layout);
+            let set: Vec<_> = options
+                .iter()
+                .filter(|(k, _)| *k == "cemu_screen_layout1")
+                .collect();
+            assert_eq!(set, [&("cemu_screen_layout1", value)], "{layout:?}");
+            assert_eq!(options.len(), CEMU.options.len(), "{layout:?}: replaced in place");
+        }
+        for layout in [ScreenLayout::LargeAndSmall, ScreenLayout::SideBySide] {
+            let Screens { frame, main, touch } = layouts.drawn(layout).unwrap();
+            assert_eq!(frame, (1280, 720));
+            for (x, y, w, h) in [main.part, touch.part] {
+                assert!(x + w <= frame.0 && y + h <= frame.1, "{layout:?}");
+            }
+            let ((mx, my, mw, mh), (tx, ty, ..)) = (main.part, touch.part);
+            assert!(tx >= mx + mw || ty >= my + mh, "{layout:?}: they overlap");
+        }
+        assert_eq!(layouts.drawn(ScreenLayout::OneScreen), None);
+        assert!(CEMU.touch.unwrap().moves.is_empty());
+        assert_eq!(
+            layouts.sub(ScreenLayout::OneScreen),
+            "The TV screen alone · R3 or Tab shows the GamePad screen"
+        );
     }
 
     /// The Core's own template `keys.txt` is not the player's: it satisfies nothing, is never

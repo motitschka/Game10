@@ -108,6 +108,15 @@ shot m8-ps2-no-bios "$root/cfg.toml" "nexttab,left,left,left,left,left,confirm,c
 shot m8-3ds "$root/cfg.toml" "nexttab$(printf ',right%.0s' {1..9}),confirm,confirm,confirm" --frames 600
 shot m8-gc "$root/cfg.toml" "nexttab$(printf ',right%.0s' {1..6}),confirm,confirm,confirm" --frames 600
 shot m8-wii "$root/cfg.toml" "nexttab$(printf ',right%.0s' {1..8}),confirm,confirm,confirm" --frames 600
+# M12: Wii U running Tank Trap on Cemu, whose title the TV and the GamePad both show: the TV large
+# and the GamePad small, then Side by side and One screen, chosen in Settings → Display first (six
+# downs reach the Wii U layout row)
+tank_trap="nexttab$(printf ',right%.0s' {1..10}),confirm,right,confirm,confirm"
+wiiu_layout="settings$(printf ',down%.0s' {1..6}),right$(printf ',down%.0s' {1..6}),right"
+shot m12-wiiu "$root/cfg.toml" "$tank_trap" --frames 1200
+shot m12-wiiu-side-by-side "$root/cfg.toml" "$wiiu_layout,back,back,$tank_trap" --frames 1200
+shot m12-wiiu-one-screen "$root/cfg.toml" "$wiiu_layout,right,back,back,$tank_trap" --frames 1200
+shot m12-settings-display-wiiu "$root/cfg.toml" "$wiiu_layout,right"
 # Switch on the swigino Core (ADR 0019, ADR 0022): Space NX, then the Pause Menu with Save state and
 # Load state greyed, as swigino has no states; and its Options Menu, where Delete save data is greyed
 # and says homebrew's files are on the emulated SD card (M9).

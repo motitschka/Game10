@@ -46,7 +46,9 @@ impl Section for Display {
             .sub("Under the selected cover");
         let layouts = two_screen_systems().enumerate().map(|(i, (system, layouts))| {
             let layout = ctx.screen_layout(system);
-            let row = Row::new(layouts.label).choice(layout.label()).sub(layout.sub());
+            let row = Row::new(layouts.label)
+                .choice(layout.label())
+                .sub(layouts.sub(layout));
             if i == 0 { row.group("Screens") } else { row }
         });
         [mode, motion, per_row, playtime]
@@ -180,7 +182,7 @@ mod tests {
     }
 
     #[test]
-    fn the_screens_group_has_a_layout_row_for_ds_then_3ds_large_and_small_until_changed() {
+    fn the_screens_group_has_a_layout_row_for_each_two_screen_system_large_and_small_until_changed() {
         let rows = Display.rows(&Ctx::empty());
         let labels: Vec<_> = rows
             .iter()
@@ -195,15 +197,20 @@ mod tests {
                 ("Show Playtime", Some("Grids"), None),
                 ("DS layout", Some("Large and small"), Some("Screens")),
                 ("3DS layout", Some("Large and small"), None),
+                ("Wii U layout", Some("Large and small"), None),
             ]
         );
         assert!(rows.iter().all(|r| r.choice));
         assert_eq!(rows[3].sub, Some("Under the selected cover"));
-        assert_eq!(rows[4].sub, Some(ScreenLayout::LargeAndSmall.sub()));
+        assert_eq!(
+            rows[4].sub,
+            Some("One screen large, the other small · R3 or Tab swaps them")
+        );
     }
 
     /// Down to the DS layout row and Right, Left or Confirm cycle and save DS's layout, which the
-    /// row then shows, and leave 3DS's alone; one more Down does the same for 3DS.
+    /// row then shows, and leave 3DS's alone; one more Down does the same for 3DS, and another for
+    /// Wii U.
     #[test]
     fn cycling_a_layout_row_saves_that_systems_layout() {
         let mut nav = nav();
@@ -223,7 +230,10 @@ mod tests {
         assert_eq!(saved(ctx, "nds"), ScreenLayout::SideBySide);
         assert_eq!(saved(ctx, "3ds"), ScreenLayout::LargeAndSmall);
         assert_eq!(Display.rows(ctx)[4].value.as_deref(), Some("Side by side"));
-        assert_eq!(Display.rows(ctx)[4].sub, Some(ScreenLayout::SideBySide.sub()));
+        assert_eq!(
+            Display.rows(ctx)[4].sub,
+            Some("Both screens at the same size · R3 or Tab swaps them")
+        );
         act(&mut nav, ctx, &[Action::Confirm]);
         assert_eq!(saved(ctx, "nds"), ScreenLayout::OneScreen);
         act(&mut nav, ctx, &[Action::Right]);
@@ -233,6 +243,12 @@ mod tests {
         act(&mut nav, ctx, &[Action::Down, Action::Left]);
         assert_eq!(saved(ctx, "3ds"), ScreenLayout::OneScreen);
         assert_eq!(saved(ctx, "nds"), ScreenLayout::OneScreen);
+        act(&mut nav, ctx, &[Action::Down, Action::Left]);
+        assert_eq!(saved(ctx, "wiiu"), ScreenLayout::OneScreen);
+        let subs: Vec<_> = Display.rows(ctx)[4..].iter().map(|r| r.sub.unwrap()).collect();
+        let top = "The top screen alone · R3 or Tab shows the touch screen";
+        let tv = "The TV screen alone · R3 or Tab shows the GamePad screen";
+        assert_eq!(subs, [top, top, tv]);
         assert_eq!(ctx.window_mode, WindowMode::RememberLast, "untouched");
     }
 
