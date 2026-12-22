@@ -1,7 +1,7 @@
 # Panthalassa progress and handoff
 
-Where the build stands after milestone 6, written so a new chat can pick up M7 without this one's
-history. The specs are still the source of truth: [requirements.md](requirements.md),
+Where the build stands (2026-12-22), written so a new chat can pick up the next step of
+[plan.md](plan.md) without this one's history. The specs are still the source of truth: [requirements.md](requirements.md),
 [user-stories.md](user-stories.md), [milestones.md](milestones.md) and the [ADRs](adr/). This file
 covers what they don't: what's built, where it lives, how to check it, the decisions made along the
 way, and what's still open.
@@ -17,7 +17,11 @@ way, and what's still open.
 | M5 Artwork, Details Page, Options Menu | Done, reviewed twice, regression-checked | `m5-artwork` | Yes |
 | M6 Settings, search, First-run Setup | Done, reviewed (three reviewers, then a second round), regression-checked | `m6-settings` | Yes |
 | M8 PS2, 3DS, GameCube and Wii inside Panthalassa | Done, reviewed, regression-checked; released as 0.2.0-beta.1 (2026-11-02); the owner's manual checks are still to do | `m8-newer-systems` | Yes |
-| M7 Speedrun timer (1.1) | Specified 2026-10-21, on hold until the owner asks | | |
+| B1 Beta hardening, D1 and D2 Home and grid design | Done, reviewed | `b1-hardening`, `d2-design-fixes` | Yes |
+| M13 Switch on Panthalassa's own Core | Done; the owner's manual checks are still to do | `m13-switch-core` | Yes |
+| M9 Switch: Restart and Delete save data | Done | `m9-switch-saves` | Not yet: the owner merges |
+| B3 Release engineering | In progress | `b3-release` | Not yet |
+| M7 Speedrun timer (1.1) | Specified 2026-10-21; after 1.0 in the plan | | |
 
 Each milestone branch builds on the previous one. `main` has everything through M6 (merged on
 2026-10-26), plus the M7 spec, the license and the README: v1 is complete. M8 (ADR 0016), built on
@@ -28,7 +32,8 @@ Controller on Wii and PlayStation buttons by letter for Nintendo-lettered pads; 
 in [manual-checks.md](manual-checks.md#8-switch-2-ps5-and-the-wii-classic-controller-020-beta2).
 0.2.0-beta.3 (2026-11-03) lets the menus fill screens taller than 16:9 (FR-UI-6, ADR 0018); its manual
 checks are in [manual-checks.md](manual-checks.md#9-menus-on-a-1610-screen-020-beta3).
-Start M7 from `main`, on a new branch `m7-…`.
+Those beta releases were made under Panthalassa's earlier name and deleted from GitHub when it was renamed on
+2026-11-23; their tags stay. 0.3.0-beta.1 will be the first release named Panthalassa.
 
 ## Code map
 
@@ -52,8 +57,11 @@ Start M7 from `main`, on a new branch `m7-…`.
 
 ## How to check everything
 
-- `cargo test`: 674 unit and integration tests, no external data or network needed.
-- `cargo test -- --ignored`: 13 tests against real Cores and test ROMs in `.testdata/` (below).
+- `cargo test`: about 1000 unit and integration tests, no external data or network needed. GitHub Actions
+  run them with clippy and the format check on every push (`.github/workflows/ci.yml`).
+- `cargo test -- --ignored --skip needs_ps2_bios`: about 30 tests against real Cores and test ROMs in
+  `.testdata/` (below). Run them on an otherwise idle machine: the Switch tests give a Game 6 s to show
+  its picture, which isn't enough beside a build.
 - `cargo clippy --all-targets -- -D warnings` and `cargo fmt --check`.
 - `scripts/smoke-screens.sh [out-dir]` renders every screen and flow headless (87 shots, 20 of
   them at 1920×1200, about two minutes) into `target/smoke/`; it prints FAIL if a shot fails or a tall
@@ -212,36 +220,22 @@ The owner's `~/.config/panthalassa/secrets.toml` holds a real SteamGridDB key (m
     sticks after a restart;
   - "Show file in file manager" opens Nautilus with the file selected;
   - typing a rename with a real keyboard, including dead keys and an IME.
-- **External emulators (M2's "done when"):** each of the 8 External Systems starting with a real
-  Game. RPCS3 needs firmware, Ryubing `prod.keys`, and shadPS4 its modules.
-- **Smaller known gaps:**
-  - A cancelled Core download stuck in DNS or connect lingers in the background until its 30 s
-    timeout, then cleans up.
-  - If `~/Games` is itself a mount point, the watcher misses a remount.
-  - Two Games in the same folder with the same stem but different extensions share save files, so Delete save data on one deletes the other's too.
-  - "No match" from SteamGridDB never expires; only a rename asks again.
-  - The Artwork picker lists only the first page of results.
-- **From M5's last review:** items 1 and 2 (cover order, permanent 404s) were fixed in M6. Still open,
-  low severity:
-  - `all_favorites` doesn't filter hidden rows, and Hide unfavorites in a second UPDATE outside a
-    transaction (`db.rs`, `options.rs`).
-  - Quit is handled after that frame's watcher, launcher, `nav.tick` and `sdl::start`, so a
-    download finishing in the frame the window closes starts and at once ends a session (`app.rs`).
-  - Mouse events set `controls.kind` when collected, key and pad events later in `feed`, so a pad
-    press then a mouse move in one frame leaves controller glyphs (`app.rs`).
-  - No test checks that `sdl::start` pushes the slot-failure Message over the session.
-- **Open from M6's reviews (low severity, not fixed):**
-  - If opening the library fails at Setup's Finish, Panthalassa exits after the Config was written, so
-    the next start hits the same failure without Setup (`app.rs` `finish_setup`).
-  - After a key change or Remove key, the old Artwork service's network thread finishes its current
-    lookup (up to two more requests with the old key) while the new one starts (`artwork.rs`
-    `Workers`); a cancel flag checked before each request would stop it.
-  - Two quick F11 presses can be lost, because SDL applies fullscreen late and `toggle_fullscreen`
-    reads the current state (`gfx.rs`).
-  - Pushed screens draw the Home/Consoles tabs; the mockups show only the crumb.
-  - Opening Search from Settings when Search is lower on the stack pops back to it, which drops
-    Settings and so cancels a Core download running there (`nav.rs` `open`).
-  - Screenshot mode's stop-after-Finish (`app.rs`, the step loop's `break`) has no test; `feed`'s has.
+- **External emulators (M2's "done when"):** each of the 3 External Systems (Wii U, PS3, PS4) starting
+  with a real Game. RPCS3 needs firmware, and shadPS4 its modules.
+- **DS freezes (#42):** two Games froze on 2026-10-26; the cause isn't known
+  ([research/ds-freeze.md](research/ds-freeze.md)). The owner replays them with their own DS files.
+- **Known gaps, each an open issue deferred past 1.0** (checked against the code on 2026-12-22; what
+  the M5 and M6 reviews had left open is fixed, #44 to #52):
+  - #53: a cancelled Core download stuck in DNS or connect lingers in the background until its 30 s
+    timeouts, then cleans up.
+  - #54: if `~/Games` is itself a mount point, the watcher misses the unmount and the remount. Rescan
+    finds the Games, but later changes go unnoticed until a restart.
+  - #55: "No match" from SteamGridDB never expires; only a changed file name asks again. Neither a
+    rename in Panthalassa nor Choose artwork does.
+  - #56: the Artwork picker lists only the first page of results.
+  - #57: Settings and the Controller test draw the Home/Consoles tabs; the mockups show only the crumb.
+- **By design:** two Games in the same folder with the same stem but different extensions share save
+  files, as RetroArch's do. The delete confirmation names the other Game.
 - **M6, manual, in a real window:**
   - a fresh user account with no Config: First-run Setup to playing a homebrew Game, with real
     Flatpak detection and Core downloads (M6's "done when"; checked headless only);
@@ -294,7 +288,7 @@ review rounds), M6 34.3M (main 11.7M, 48 subagents 22.6M; three usage-limit inte
 reviewers and a second round). M2 wasn't measured separately. Measure a milestone with
 `agent-cost --project Panthalassa --since <its start time>`.
 
-## Next: M7 (Speedrun timer, after v1)
+## M7 (Speedrun timer, after 1.0)
 
 Scope is in [milestones.md](milestones.md#m7--speedrun-timer): FR-RUN-1–14, US-40–45, ADRs 0012
 and 0013, and mockups 11–16, which already exist. Points to know before starting:

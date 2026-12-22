@@ -7,9 +7,9 @@ step's Status changes in the commit that finishes it.
 
 | Step | What | Who | Status |
 |---|---|---|---|
-| 1 | M9: Switch Restart and Delete save data | Claude, then the owner merges | In progress (S1 of S3 done) |
-| 2 | B3: automatic checks, release script, app metadata, then **0.3.0-beta.1** | Claude, the owner approves the release | Not started |
-| 3 | Bug clean-up before 1.0 | Claude | Not started |
+| 1 | M9: Switch Restart and Delete save data | Claude, then the owner merges | Done on `m9-switch-saves`; the owner merges |
+| 2 | B3: automatic checks, release script, app metadata, then **0.3.0-beta.1** | Claude, the owner approves the release | In progress on `b3-release` |
+| 3 | Bug clean-up before 1.0 | Claude | Done, except that #42 needs the owner's replay |
 | 4 | B2: the 65 manual checks | The owner; Claude fixes what fails | Not started |
 | 5 | **1.0.0-rc.1**, then **1.0.0** | Claude, the owner approves each release | Not started |
 | 6 | **1.1**: M7 Speedrun timer, and the issues deferred past 1.0 | Claude | Not started |
