@@ -569,6 +569,33 @@ impl<'tc> Gfx<'tc> {
         super::set_h(self.logical_h as f32);
     }
 
+    /// Sets the logical size for this frame so that at least `w`×`h` logical pixels fit the window,
+    /// as big as they do, and returns it: more of them across or down when the window's shape
+    /// differs. For a window other than Panthalassa's own, whose [`Gfx::fit`] sets `ui::h`.
+    pub fn fit_at_least(&mut self, w: f32, h: f32) -> (f32, f32) {
+        let (window_w, window_h) = self.window_size();
+        let scale = (window_w / w).min(window_h / h);
+        if scale <= 0.0 {
+            return (w, h);
+        }
+        let size = ((window_w / scale).round(), (window_h / scale).round());
+        // Stretched by less than a pixel, as the logical size is whole.
+        let stretch = SDL_RendererLogicalPresentation::STRETCH;
+        let _ = self
+            .canvas
+            .set_logical_size(size.0 as u32, size.1 as u32, stretch);
+        size
+    }
+
+    pub fn window(&self) -> &sdl3::video::Window {
+        self.canvas.window()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_window_size(&mut self, w: u32, h: u32) {
+        self.canvas.window_mut().set_size(w, h).unwrap();
+    }
+
     /// The logical height this frame is drawn at (`ui::h`).
     pub fn h(&self) -> f32 {
         self.logical_h as f32
@@ -1215,6 +1242,18 @@ impl<'tc> Gfx<'tc> {
         self.texts.end_frame();
         self.widths.end_frame();
         self.pictures.end_frame();
+    }
+
+    /// [`Gfx::present`] without waiting for the display, whatever swap interval the process has. It
+    /// leaves this renderer's OpenGL context current, and its swap interval off.
+    pub fn present_unsynced(&mut self) {
+        // SAFETY: the renderer is alive. Flushing makes its context current; without OpenGL the
+        // setter only fails.
+        unsafe {
+            sdl3::sys::render::SDL_FlushRenderer(self.canvas.raw());
+            sdl3::sys::video::SDL_GL_SetSwapInterval(0);
+        }
+        self.present();
     }
 
     /// Writes the current frame (before `present`) as a BMP: the whole window, a running Game's

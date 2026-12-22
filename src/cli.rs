@@ -8,7 +8,7 @@ use crate::ui::input::{Action, Input, Pointer, TextInput};
 
 pub const USAGE: &str = "usage: panthalassa [--config <path>] [--data-dir <path>] \
 [--screenshot <out.bmp> [--actions <a,b,...>] [--missing-emulators <system ids>] [--frames <n>] \
-[--artwork] [--screen controller-test] [--size <W>x<H>]]\n\
+[--artwork] [--screen controller-test] [--size <W>x<H>] [--timer-window]]\n\
 --screenshot needs --config and --data-dir too, so it never touches your real Config and data";
 
 #[derive(Debug, Default, PartialEq)]
@@ -42,6 +42,8 @@ pub struct Screenshot {
     /// `--size`: the window's size in pixels, (1920, 1080) when not given; e.g. 1920x1200 to see
     /// the menus on a 16:10 screen.
     pub size: (u32, u32),
+    /// `--timer-window`: write the Timer Window of the Run going on, not Panthalassa's own window.
+    pub timer_window: bool,
 }
 
 /// The smallest and largest `--size`.
@@ -103,6 +105,7 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Options, String> 
     let mut artwork = false;
     let mut screen = None;
     let mut size = None;
+    let mut timer_window = false;
     let mut args = args.into_iter();
     while let Some(arg) = args.next() {
         let mut value = || args.next().ok_or_else(|| format!("{arg} needs a value"));
@@ -116,6 +119,7 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Options, String> 
             "--artwork" => artwork = true,
             "--screen" => screen = Some(value()?),
             "--size" => size = Some(value()?),
+            "--timer-window" => timer_window = true,
             _ => return Err(format!("unknown argument {arg:?}")),
         }
     }
@@ -127,6 +131,7 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Options, String> 
             ("--artwork", artwork),
             ("--screen", screen.is_some()),
             ("--size", size.is_some()),
+            ("--timer-window", timer_window),
         ];
         if let Some((flag, _)) = given.iter().find(|(_, given)| *given) {
             return Err(format!("{flag} only works with --screenshot"));
@@ -161,6 +166,7 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Options, String> 
             None => (1920, 1080),
             Some(s) => parse_size(&s)?,
         },
+        timer_window,
     });
     Ok(options)
 }
@@ -362,6 +368,19 @@ mod tests {
         let err = parse(shot_args("--screenshot o.bmp --screen settings")).unwrap_err();
         assert!(err.contains("controller-test"), "{err}");
         assert!(USAGE.contains("[--screen controller-test]"));
+    }
+
+    #[test]
+    fn timer_window_is_off_unless_asked_for_and_only_works_with_screenshot() {
+        let shot = |a: &str| parse(shot_args(a)).unwrap().screenshot.unwrap();
+        assert!(!shot("--screenshot o.bmp").timer_window);
+        assert!(shot("--screenshot o.bmp --timer-window --frames 2").timer_window);
+        let err = parse(args("--timer-window")).unwrap_err();
+        assert!(
+            err.contains("--timer-window") && err.contains("--screenshot"),
+            "{err}"
+        );
+        assert!(USAGE.contains("[--timer-window]"));
     }
 
     #[test]

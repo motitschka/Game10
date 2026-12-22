@@ -76,6 +76,9 @@ pub struct LiveRun {
     failed: bool,
     /// Whether the splits panel shows over the Game (FR-RUN-11).
     pub panel_shown: bool,
+    /// Whether the player closed the Timer Window, which stays closed until the next Run started
+    /// from the Speedrun Page.
+    pub window_closed: bool,
 }
 
 impl LiveRun {
@@ -96,6 +99,7 @@ impl LiveRun {
             kept: None,
             failed: false,
             panel_shown: true,
+            window_closed: false,
         })
     }
 

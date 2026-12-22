@@ -13,4 +13,5 @@ pub mod screens;
 pub mod session;
 pub mod speedrun;
 pub mod systems;
+pub mod timer_window;
 pub mod ui;

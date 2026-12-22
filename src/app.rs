@@ -12,7 +12,7 @@ use sdl3::keyboard::{KeyboardUtil, Keycode, Mod, Scancode};
 use sdl3::mouse::MouseButton;
 use sdl3::render::{WindowCanvas, create_renderer};
 use sdl3::sys::render::SDL_RendererLogicalPresentation;
-use sdl3::{GamepadSubsystem, VideoSubsystem};
+use sdl3::{EventPump, GamepadSubsystem, VideoSubsystem};
 
 use crate::artwork::Artwork;
 use crate::cli::{Options, Screenshot, ShotScreen, Step};
@@ -26,6 +26,7 @@ use crate::screens;
 use crate::session::input::{self, Mouse, Ports};
 use crate::session::sdl;
 use crate::speedrun::live::{Bindings, DOUBLE_PRESS};
+use crate::timer_window::{self, TimerWindow};
 use crate::ui::chrome::{self, TopBar};
 use crate::ui::controls::{ControlEvent, Controls, StickAxis};
 use crate::ui::cover::ShowPlaytime;
@@ -293,6 +294,7 @@ fn interactive(
     }
     let mut events = sdl.event_pump().map_err(|e| e.to_string())?;
 
+    let mut timer = TimerWindow::new(&video, gfx.gl_context().is_some());
     let mut input = InputState::new(gamepads, sdl.keyboard());
     let mut hits = Hits::default();
     let mut feeds = Vec::new();
@@ -310,10 +312,15 @@ fn interactive(
         let woken_by = if shown {
             None
         } else {
-            events.wait_event_timeout(HIDDEN_WAIT)
+            // The Timer Window goes on without it.
+            events.wait_event_timeout(if timer.is_open() {
+                timer_window::INTERVAL
+            } else {
+                HIDDEN_WAIT
+            })
         };
         for event in woken_by.into_iter().chain(events.poll_iter()) {
-            feeds.extend(input.event(event, &mut gfx));
+            feeds.extend(window_event(event, &mut input, &mut gfx, &mut timer));
         }
         // F11 toggled it, or the window manager did: saved for Remember last (US-33). Read back
         // from the window, which may take a frame or two to follow the request.
@@ -385,24 +392,20 @@ fn interactive(
         if let Some(session) = sdl::running(&mut nav) {
             session.set_shown(shown);
         }
+        timer.frame(sdl::timed(&mut nav), &ctx, Instant::now());
         if !shown {
             continue;
         }
-        let keys = events.keyboard_state();
         let pads = input.pad_states();
         // The mouse converts at this frame's logical size, should the window have changed shape.
         gfx.fit();
         gfx.set_animate(ctx.animate);
-        let state = events.mouse_state();
-        let mouse = Mouse {
-            at: Some(gfx.to_logical(state.x(), state.y())),
-            left: state.left(),
-        };
-        sdl::tick(&mut nav, &mut ctx, &mut gfx, dt, &pads, mouse, |k| {
-            keys.is_scancode_pressed(k)
-        });
-        // The mouse cursor hides while a Game plays, unless the mouse touches its screen.
-        let cursor = !sdl::playing(&mut nav) || sdl::running(&mut nav).is_some_and(|s| s.touch_screen());
+        tick_game(&mut nav, &mut ctx, &mut gfx, &timer, &events, &pads, dt);
+        // The mouse cursor hides while a Game plays, unless the mouse touches its screen or is
+        // over the Timer Window.
+        let cursor = !sdl::playing(&mut nav)
+            || timer.has_mouse()
+            || sdl::running(&mut nav).is_some_and(|s| s.touch_screen());
         if cursor != sdl.mouse().is_cursor_showing() {
             sdl.mouse().show_cursor(cursor);
         }
@@ -414,8 +417,50 @@ fn interactive(
         }
     }
     ctx.remember_fullscreen(gfx.is_fullscreen());
+    timer.close(&ctx);
     close(&mut nav, &mut ctx, &mut launcher);
     Ok(())
+}
+
+/// Hands an event of either window on. What happens to another window than Panthalassa's own, the Timer
+/// Window or one just closed, is no input: only the keys pressed in it are (FR-RUN-10).
+fn window_event(
+    event: Event,
+    input: &mut InputState,
+    gfx: &mut Gfx<'_>,
+    timer: &mut TimerWindow,
+) -> Option<Feed> {
+    let own = gfx.window().id();
+    let elsewhere = event.get_window_id().is_some_and(|id| id != 0 && id != own);
+    if elsewhere && !matches!(event, Event::KeyDown { .. } | Event::KeyUp { .. }) {
+        timer.event(&event);
+        return None;
+    }
+    input.event(event, gfx)
+}
+
+/// Runs the Game's part of a frame (see [`sdl::tick`]) with the keys held in either window, and the
+/// mouse unless it is over the Timer Window.
+fn tick_game(
+    nav: &mut Nav,
+    ctx: &mut Ctx,
+    gfx: &mut Gfx<'_>,
+    timer: &TimerWindow,
+    events: &EventPump,
+    pads: &[(usize, input::PadState)],
+    dt: f64,
+) {
+    let keys = events.keyboard_state();
+    let mouse = if timer.has_mouse() {
+        Mouse::default()
+    } else {
+        let state = events.mouse_state();
+        Mouse {
+            at: Some(gfx.to_logical(state.x(), state.y())),
+            left: state.left(),
+        }
+    };
+    sdl::tick(nav, ctx, gfx, dt, pads, mouse, |k| keys.is_scancode_pressed(k));
 }
 
 /// A frame's work besides its input and drawing: syncs the library from the watcher, takes back
@@ -624,7 +669,13 @@ fn screenshot(mut nav: Nav, mut ctx: Ctx, mut launcher: Launcher, shot: Screensh
             gfx.present();
         }
     }
-    let saved = gfx.save_bmp(&shot.out);
+    let saved = if shot.timer_window {
+        let mut timer = TimerWindow::new(&video, gfx.gl_context().is_some());
+        timer.frame(sdl::timed(&mut nav), &ctx, Instant::now());
+        timer.save_bmp(sdl::timed(&mut nav), &shot.out)
+    } else {
+        gfx.save_bmp(&shot.out)
+    };
     sdl::end(&mut nav, &mut ctx);
     saved
 }
@@ -981,7 +1032,12 @@ impl InputState {
             self.last_used = Some(*which);
         }
         let control = match event {
-            Event::Quit { .. } => return Some(Feed::Quit),
+            // SDL asks to quit only when the last window closes, so not beside a Timer Window.
+            Event::Quit { .. }
+            | Event::Window {
+                win_event: WindowEvent::CloseRequested,
+                ..
+            } => return Some(Feed::Quit),
             Event::Window {
                 win_event: WindowEvent::FocusLost,
                 ..
@@ -1757,6 +1813,7 @@ mod tests {
             artwork: false,
             screen: None,
             size: (1920, 1080),
+            timer_window: false,
         };
         screenshot(nav, ctx, launcher, shot).unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(
@@ -1769,5 +1826,167 @@ mod tests {
             "Finish opened the library"
         );
         assert!(out.exists(), "the shot is written after Finish");
+    }
+
+    /// FR-RUN-9, FR-RUN-10: a Run opens the Timer Window and a Game without one doesn't. A key
+    /// pressed in it reaches the Core, its close button closes only it, and it goes when the Game
+    /// stops.
+    #[test]
+    #[ignore = "needs /home/matei/Panthalassa/.testdata"]
+    fn the_timer_window_follows_a_run_on_a_real_core_and_its_keys_reach_the_game() {
+        use crate::ctx::Play;
+        use crate::library::db::GameRow;
+        use crate::speedrun::files;
+        use crate::ui::gfx::tests::{Shot, offscreen_canvas};
+
+        let _serial = crate::libretro::tests::serial();
+        let testdata = Path::new("/home/matei/Panthalassa/.testdata");
+        let root = tempfile::tempdir().unwrap();
+        let rel = "gba/160p Test Suite (World).gba";
+        std::fs::create_dir_all(root.path().join("gba")).unwrap();
+        std::fs::copy(testdata.join("games").join(rel), root.path().join(rel)).unwrap();
+        let mut ctx = Ctx::empty();
+        ctx.games_root = root.path().to_path_buf();
+        ctx.data_dir = testdata.join("data");
+        let game = GameRow {
+            id: 1,
+            system: "gba".into(),
+            rel_path: rel.into(),
+            title: "Suite".into(),
+            search_title: "Suite".into(),
+            date_added: 0,
+            last_played: None,
+            playtime_secs: 0,
+            favorite: false,
+            release_date: None,
+        };
+        let folder = files::folder(root.path(), "gba", Path::new(rel));
+        let path = files::create(&folder, "Suite", "Any%", &["One", "End"]).unwrap();
+        let (sdl, canvas) = offscreen_canvas(480, 320);
+        let video = sdl.video().unwrap();
+        let events = sdl.event_pump().unwrap();
+        let creator = canvas.texture_creator();
+        let mut gfx = Gfx::new(canvas, &creator, Fonts::new().unwrap());
+        let mut input = InputState::new(sdl.gamepad().unwrap(), sdl.keyboard());
+        let mut timer = TimerWindow::new(&video, false);
+        let mut nav = Nav::single(Box::new(crate::screens::Stub::new("Home")));
+
+        let normal = Play::resume(game.clone());
+        sdl::start(&normal, &mut nav, &ctx, None, None, None);
+        timer.frame(sdl::timed(&mut nav), &ctx, Instant::now());
+        assert!(sdl::playing(&mut nav) && !timer.is_open(), "not a Run");
+        sdl::end(&mut nav, &mut ctx);
+
+        let play = Play {
+            run: Some(path),
+            ..Play::resume(game)
+        };
+        sdl::start(&play, &mut nav, &ctx, None, None, None);
+        timer.frame(sdl::timed(&mut nav), &ctx, Instant::now());
+        let id = timer.id().expect("the Timer Window is open");
+        sdl::timed(&mut nav).unwrap().1.panel_shown = false;
+        let dir = tempfile::tempdir().unwrap();
+        let mut picture = |nav: &mut Nav, ctx: &mut Ctx, timer: &TimerWindow, ticks| {
+            for _ in 0..ticks {
+                tick_game(nav, ctx, &mut gfx, timer, &events, &[], 1.0 / 60.0);
+            }
+            gfx.clear(BLACK);
+            nav.base().draw(&mut gfx, ctx);
+            let shot = Shot::take(&mut gfx, dir.path());
+            let at = |i: u32| shot.at(i % shot.w, i / shot.w);
+            (0..shot.w * shot.h).map(at).collect::<Vec<_>>()
+        };
+        let menu = picture(&mut nav, &mut ctx, &timer, 240);
+        assert!(picture(&mut nav, &mut ctx, &timer, 10) == menu, "a still menu");
+        // SDL keeps one key state for all its windows; there is no public way to press a key.
+        // SAFETY: SDL's own array of all scancodes, used by this thread only.
+        let held = unsafe {
+            let keys = sdl3::sys::keyboard::SDL_GetKeyboardState(std::ptr::null_mut()).cast_mut();
+            keys.add(Scancode::Down as usize)
+        };
+        unsafe { *held = true };
+        picture(&mut nav, &mut ctx, &timer, 4);
+        unsafe { *held = false };
+        assert!(
+            picture(&mut nav, &mut ctx, &timer, 10) != menu,
+            "Down moved the cursor"
+        );
+
+        let close = Event::Window {
+            timestamp: 0,
+            window_id: id,
+            win_event: WindowEvent::CloseRequested,
+        };
+        assert_eq!(window_event(close, &mut input, &mut gfx, &mut timer), None);
+        timer.frame(sdl::timed(&mut nav), &ctx, Instant::now());
+        assert!(!timer.is_open() && sdl::playing(&mut nav), "the Run goes on");
+        timer.frame(sdl::timed(&mut nav), &ctx, Instant::now());
+        assert!(!timer.is_open(), "it stays closed");
+        sdl::end(&mut nav, &mut ctx);
+
+        sdl::start(&play, &mut nav, &ctx, None, None, None);
+        timer.frame(sdl::timed(&mut nav), &ctx, Instant::now());
+        assert!(timer.is_open(), "the next Run opens it again");
+        sdl::end(&mut nav, &mut ctx);
+        timer.frame(sdl::timed(&mut nav), &ctx, Instant::now());
+        assert!(!timer.is_open(), "the Game stopped");
+    }
+
+    /// FR-RUN-9: what happens to the Timer Window is no input for Panthalassa's own, but for its keys.
+    #[test]
+    fn the_timer_windows_events_leave_panthalassas_own_window_alone() {
+        use crate::ui::gfx::tests::offscreen_canvas;
+
+        let _serial = crate::libretro::tests::serial();
+        let (sdl, canvas) = offscreen_canvas(480, 320);
+        let creator = canvas.texture_creator();
+        let mut gfx = Gfx::new(canvas, &creator, Fonts::new().unwrap());
+        let mut input = InputState::new(sdl.gamepad().unwrap(), sdl.keyboard());
+        let mut timer = TimerWindow::new(&sdl.video().unwrap(), false);
+        let own = gfx.window().id();
+        let window = |window_id, win_event| Event::Window {
+            timestamp: 0,
+            window_id,
+            win_event,
+        };
+        let moved = |window_id| Event::MouseMotion {
+            timestamp: 0,
+            window_id,
+            which: 0,
+            mousestate: sdl3::mouse::MouseState::from_sdl_state(0),
+            x: 5.0,
+            y: 5.0,
+            xrel: 0.0,
+            yrel: 0.0,
+        };
+        let key = |window_id| Event::KeyDown {
+            timestamp: 0,
+            window_id,
+            keycode: Some(Keycode::Down),
+            scancode: Some(Scancode::Down),
+            keymod: Mod::NOMOD,
+            repeat: false,
+            which: 0,
+            raw: 0,
+        };
+        let mut feed = |event| window_event(event, &mut input, &mut gfx, &mut timer);
+        for event in [
+            WindowEvent::CloseRequested,
+            WindowEvent::FocusLost,
+            WindowEvent::Resized(9, 9),
+        ] {
+            assert_eq!(feed(window(own + 1, event)), None);
+        }
+        assert_eq!(feed(moved(own + 1)), None);
+        assert!(matches!(
+            feed(key(own + 1)),
+            Some(Feed::Key(_, Scancode::Down, _))
+        ));
+        assert_eq!(feed(window(own, WindowEvent::CloseRequested)), Some(Feed::Quit));
+        assert!(matches!(
+            feed(window(own, WindowEvent::FocusLost)),
+            Some(Feed::Control(_, ControlEvent::FocusLost))
+        ));
+        assert!(feed(moved(own)).is_some());
     }
 }
