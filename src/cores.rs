@@ -164,6 +164,9 @@ pub enum BiosFiles {
     /// Any file from `min` to `max` bytes, whatever its name: the Core itself checks that it is
     /// a real BIOS.
     Sized { min: u64, max: u64 },
+    /// `keys.txt`, matched case-insensitively, once it names a key of the player's own
+    /// ([`names_a_disc_key`]).
+    DiscKeys,
 }
 
 /// What Panthalassa tells the player about a [`BiosRule`], in its System's words.
@@ -243,6 +246,14 @@ impl BiosRule {
             BiosFiles::Sized { min, max } => files
                 .filter(|(_, len)| (min..=max).contains(len))
                 .map(|(name, _)| name)
+                .min(),
+            BiosFiles::DiscKeys => files
+                .map(|(name, _)| name)
+                .filter(|name| name.eq_ignore_ascii_case("keys.txt"))
+                .filter(|name| {
+                    fs::read(self.dir(games_root).join(name))
+                        .is_ok_and(|text| names_a_disc_key(&String::from_utf8_lossy(&text)))
+                })
                 .min(),
         }
     }
@@ -631,10 +642,10 @@ const CEMU_SWAP: Swap = Swap::Option {
 
 /// The player's own Wii U disc keys: `keys.txt` in `<Games Root>/bios/wiiu/`. Only disc images
 /// (`.wud`, `.wux`) need them. The Core writes a `keys.txt` with an example key into its own
-/// folder; that one never counts.
+/// folder; that template never counts, not even copied to the player's folder.
 pub static WIIU_KEYS: BiosRule = BiosRule {
     folder: "wiiu",
-    files: BiosFiles::Named(&["keys.txt"]),
+    files: BiosFiles::DiscKeys,
     wording: BiosWording {
         title: "Wii U keys missing",
         message: "Wii U disc images (.wud and .wux) need the disc keys dumped from your own Wii U. Put \
@@ -642,6 +653,22 @@ pub static WIIU_KEYS: BiosRule = BiosRule {
         ask_for: "your own keys.txt (for .wud and .wux),",
     },
 };
+
+/// The SHA-256 of the example key in Cemu's own `keys.txt` template, in lowercase hex digits: a hash,
+/// so that no key is in Panthalassa's source (NFR-6).
+const CEMU_EXAMPLE_KEY_SHA256: &str = "4737bf9e09c2b84246308c48dd4075307662ad3278f3331af8ab628247231645";
+
+/// Whether a `keys.txt` has a line with a key: anything before the `#` that starts a comment, except
+/// the example key of Cemu's template. Whether the key is a real one is for the Core to say.
+fn names_a_disc_key(keys_txt: &str) -> bool {
+    keys_txt.lines().any(|line| {
+        let key = line.split('#').next().unwrap_or_default();
+        // Without spaces, or the byte order mark some editors put first.
+        let key: String = key.chars().filter(char::is_ascii_alphanumeric).collect();
+        let sha256 = ring::digest::digest(&ring::digest::SHA256, key.to_lowercase().as_bytes());
+        !key.is_empty() && hex(sha256.as_ref()) != CEMU_EXAMPLE_KEY_SHA256
+    })
+}
 
 /// Dolphin's Wii Remote with a Nunchuk (`RETRO_DEVICE_WIIMOTE_NC` in its `Input.cpp`): what most
 /// Wii Games play with. The left stick is the Nunchuk's stick and the right stick points the
@@ -1187,7 +1214,7 @@ pub fn has_required_bios(games_root: &Path, core: &CoreInfo) -> bool {
 /// swigino reads them, `<system dir>/suyu/keys/` (the folder keeps suyu's name), before it loads a Game, replacing older copies so a
 /// new dump takes effect; for Cemu, the player's `keys.txt` ([`WIIU_KEYS`]) goes to
 /// `<system dir>/Cemu/keys.txt`, over the Core's template. Does nothing for any other Core, or for a
-/// key file that isn't there. The files are copied, never read or logged.
+/// key file that isn't there. The files are copied and never logged.
 pub fn stage_keys(core: &CoreInfo, games_root: &Path, system_dir: &Path) -> io::Result<()> {
     if std::ptr::eq(core, &CEMU) {
         // Named as on disk, whose case may differ from the name the Core opens.
@@ -3494,6 +3521,55 @@ mod tests {
             assert_eq!(fs::read_to_string(&staged).unwrap(), dump);
             assert_eq!(fs::read_to_string(keys.join("Keys.txt")).unwrap(), dump);
         }
+    }
+
+    /// A `keys.txt` in the player's folder counts once it has a key line: comments alone don't, as in
+    /// Cemu's template without its example key.
+    #[test]
+    fn a_wii_u_keys_file_without_a_key_line_counts_as_missing() {
+        let dir = tempfile::tempdir().unwrap();
+        let (root, system) = (dir.path().join("Games"), dir.path().join("system"));
+        let keys = WIIU_KEYS.dir(&root);
+        fs::create_dir_all(&keys).unwrap();
+        for (text, counts) in [
+            ("", false),
+            ("# this file contains keys\n# 1 key per line\r\n\n   \n", false),
+            ("\u{feff}# saved with a byte order mark\n", false),
+            ("# this file contains keys\n00ff # My Game\n", true),
+            ("00FF", true),
+        ] {
+            fs::write(keys.join("keys.txt"), text).unwrap();
+            assert_eq!(WIIU_KEYS.found(&root).is_some(), counts, "{text:?}");
+            stage_keys(&CEMU, &root, &system).unwrap();
+            assert_eq!(system.join("Cemu/keys.txt").exists(), counts, "{text:?}");
+            let _ = fs::remove_dir_all(&system);
+        }
+    }
+
+    /// The template the real Core carries, copied to the player's folder: its example key is not a key
+    /// of theirs, but a line they add is.
+    #[test]
+    #[ignore = "needs /home/matei/Panthalassa/.testdata"]
+    fn hw_cemus_own_keys_template_in_the_players_folder_counts_as_missing() {
+        let core = fs::read("/home/matei/Panthalassa/.testdata/data/cores/cemu_libretro.so").unwrap();
+        let find = |text: &[u8]| core.windows(text.len()).position(|w| w == text);
+        let from = find(b"# this file contains keys needed for decryption").expect("the template");
+        let to = find(b"# example key (can be deleted)").expect("its example key");
+        // The Core holds it as one string per line, each ended by a zero byte.
+        let template = String::from_utf8_lossy(&core[from..to]).replace('\0', "\n") + "# example key";
+        assert_eq!(
+            template.lines().filter(|l| l.starts_with('#')).count(),
+            3,
+            "comments, then the key"
+        );
+
+        let dir = tempfile::tempdir().unwrap();
+        let keys = WIIU_KEYS.dir(dir.path());
+        fs::create_dir_all(&keys).unwrap();
+        fs::write(keys.join("keys.txt"), &template).unwrap();
+        assert_eq!(WIIU_KEYS.found(dir.path()), None);
+        fs::write(keys.join("keys.txt"), format!("{template}\n00ff # My Game\n")).unwrap();
+        assert_eq!(WIIU_KEYS.found(dir.path()).as_deref(), Some("keys.txt"));
     }
 
     #[test]
