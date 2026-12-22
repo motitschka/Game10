@@ -1,0 +1,62 @@
+# The three checks every commit must pass (CLAUDE.md, "Checks"), on Arch Linux, which packages SDL3 and
+# a current Rust with clippy and rustfmt. The tests that need real Cores or test ROMs stay out: they are
+# #[ignore]d and read the local-only .testdata/. The Rust build needs none of swigino/'s submodules, so
+# they are not checked out; swigino-core.yml builds the Switch Core.
+name: CI
+
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+
+permissions:
+  contents: read
+
+# A newer push to the same branch or pull request cancels the run it supersedes.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  # Incremental build files only make the cache bigger: every run starts from a fresh checkout.
+  CARGO_INCREMENTAL: "0"
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    container: archlinux:latest
+    timeout-minutes: 30
+    steps:
+      # The README's "Build from source" packages, without Flatpak. Before the checkout, which needs git.
+      - name: Install the build tools and libraries
+        run: pacman -Syu --noconfirm --needed rust base-devel git sdl3 sdl3_ttf fontconfig adwaita-fonts
+
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Rust version, for the cache key
+        id: rust
+        run: |
+          rustc --version
+          echo "version=$(rustc --version | cut -d ' ' -f 2)" >> "$GITHUB_OUTPUT"
+
+      - name: Cache the crates and their builds
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            target
+          key: ci-rust-${{ steps.rust.outputs.version }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: ci-rust-${{ steps.rust.outputs.version }}-
+
+      - name: Format
+        run: cargo fmt --check
+
+      - name: Lint
+        run: cargo clippy --locked --all-targets -- -D warnings
+
+      - name: Test
+        run: cargo test --locked

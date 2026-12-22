@@ -4,7 +4,8 @@
 
 **An all-in-one game library for Nintendo and Sony consoles on Linux**
 
-[![Release](https://img.shields.io/github/v/release/motitschka/Panthalassa?include_prereleases&color=brightgreen&label=release)](https://github.com/motitschka/Panthalassa/releases)
+[![Release](https://img.shields.io/github/v/release/motitschka/Panthalassa?include_prereleases&filter=v*&color=brightgreen&label=release)](https://github.com/motitschka/Panthalassa/releases)
+[![CI](https://img.shields.io/github/actions/workflow/status/motitschka/Panthalassa/ci.yml?branch=main&label=CI)](https://github.com/motitschka/Panthalassa/actions/workflows/ci.yml)
 [![Downloads](https://img.shields.io/github/downloads/motitschka/Panthalassa/total?color=blue&label=downloads)](https://github.com/motitschka/Panthalassa/releases)
 [![Stars](https://img.shields.io/github/stars/motitschka/Panthalassa?style=flat&color=yellow)](https://github.com/motitschka/Panthalassa/stargazers)
 [![Visitors](https://visitor-badge.laobi.icu/badge?page_id=motitschka.Panthalassa&left_text=visitors)](https://github.com/motitschka/Panthalassa)
