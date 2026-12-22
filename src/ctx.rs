@@ -9,6 +9,7 @@ use crate::cores::{self, CoreAssets, CoreInfo, Download, ScreenLayout};
 use crate::emulators::Emulators;
 use crate::library::db::{DbError, GameRow, HomeShelves, Library};
 use crate::library::scan;
+use crate::library::switch_files::SwitchFiles;
 use crate::session::input::PadState;
 use crate::systems::{SYSTEMS, System};
 use crate::ui::cover::ShowPlaytime;
@@ -33,6 +34,8 @@ pub enum Start {
     /// From power-on, loading no state, as the player chose (FR-DET-4). The Resume State stays
     /// on disk until quitting overwrites it.
     PowerOn,
+    /// As [`Start::Resume`], but without the Switch Game's update, which its Core refused (M14).
+    WithoutUpdate,
 }
 
 impl Start {
@@ -40,7 +43,7 @@ impl Start {
     pub fn slot(self) -> Option<usize> {
         match self {
             Start::Slot(n) => Some(n),
-            Start::Resume | Start::PowerOn => None,
+            Start::Resume | Start::PowerOn | Start::WithoutUpdate => None,
         }
     }
 }
@@ -277,6 +280,14 @@ impl Ctx {
         if let Err(e) = self.library.set_last_fullscreen(fullscreen) {
             eprintln!("panthalassa: can't save the window state: {e}");
         }
+    }
+
+    /// What the files in `switch/` are, as the last scan found them (M14).
+    pub fn switch_files(&self) -> SwitchFiles {
+        self.library.switch_files().unwrap_or_else(|e| {
+            eprintln!("panthalassa: {e}");
+            SwitchFiles::default()
+        })
     }
 
     /// Scans every System folder and brings the library up to date (FR-LIB-1).

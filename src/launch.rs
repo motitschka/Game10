@@ -29,6 +29,8 @@ use crate::ui::nav::{Nav, Transition};
 /// A run shorter than this that ends with a non-zero status is a failure to start, not a play.
 pub const EARLY: Duration = Duration::from_secs(3);
 pub const FAILED_TITLE: &str = "Couldn't start the game";
+/// What Play and the Details Page say about a Switch update that is in the library on its own (M14).
+pub(crate) const LONE_UPDATE: &str = "This is an update; its Game isn't here";
 const NOT_PLAYABLE_TITLE: &str = "Not playable yet";
 
 /// What Play on a Game's Details Page does (FR-DET-1): asks to play it when its System's
@@ -46,6 +48,11 @@ pub fn confirm_play(play: Play, ctx: &mut Ctx) -> Transition {
     let Some(system) = systems::by_id(&play.game.system) else {
         return Transition::None;
     };
+    if system.id == "switch" && ctx.switch_files().is_update(&play.game.rel_path) {
+        let folder = tilde(&ctx.games_root.join("switch"), dirs::home_dir().as_deref());
+        let body = format!("Put the game it belongs to in {folder}. It then starts with this update.");
+        return Transition::Push(Box::new(Message::new(LONE_UPDATE, body)));
+    }
     if system.kind == Kind::Embedded
         && let Some(core) = cores::for_system(system)
     {

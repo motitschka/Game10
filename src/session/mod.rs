@@ -11,4 +11,5 @@ pub mod saves;
 pub mod sdl;
 pub mod states;
 pub mod switch_saves;
+pub mod switch_update;
 pub mod timing;

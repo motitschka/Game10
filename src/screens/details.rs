@@ -188,6 +188,19 @@ fn opens_in(system: &System) -> Option<String> {
     }
 }
 
+/// Which update a Switch Game starts with, or that `game` is itself an update (M14).
+fn update_line(ctx: &Ctx, game: &GameRow) -> Option<String> {
+    if game.system != "switch" {
+        return None;
+    }
+    let files = ctx.switch_files();
+    if files.is_update(&game.rel_path) {
+        return Some(launch::LONE_UPDATE.to_owned());
+    }
+    let update = Path::new(files.newest_update(&game.rel_path)?).file_name()?;
+    Some(format!("Update: {}", update.to_string_lossy()))
+}
+
 /// The line under the buttons when Play is off (FR-CAR-9).
 fn missing_line(emulator: &Emulator, system: &System) -> String {
     format!(
@@ -209,6 +222,8 @@ pub struct DetailsPage {
     save_states: Option<usize>,
     /// The Game's file or folder, as "~/Games/…".
     path: String,
+    /// The line under it, for a Switch Game with an update or an update on its own (M14).
+    update: Option<String>,
     size: Size,
     /// The Standalone Emulator, if it isn't installed: Play is then off (FR-CAR-9).
     missing: Option<&'static Emulator>,
@@ -233,6 +248,7 @@ impl DetailsPage {
             added: String::new(),
             save_states: None,
             path,
+            update: None,
             size: Size::Pending(size),
             missing: None,
             focus: Button::Play,
@@ -268,6 +284,7 @@ impl DetailsPage {
         };
         self.added = local(self.game.date_added).map_or_else(String::new, date_label);
         self.save_states = save_state_count(&ctx.games_root, &self.game, self.system);
+        self.update = update_line(ctx, &self.game);
     }
 
     /// Re-checks the Standalone Emulator, cheap enough for every call; while it is missing, focus
@@ -561,6 +578,10 @@ impl Screen for DetailsPage {
         let style = TextStyle::new(18, Weight::Regular, MUTED);
         let path = ellipsize(&path, W - M - X, |s| gfx.measure(s, style));
         gfx.text(X, 560.0, &path, style, Align::Left);
+        if let Some(update) = &self.update {
+            let update = ellipsize(update, W - M - X, |s| gfx.measure(s, style));
+            gfx.text(X, 586.0, &update, style, Align::Left);
+        }
 
         self.draw_play(gfx, ctx);
         self.draw_options(gfx, ctx);
@@ -639,6 +660,41 @@ mod tests {
 
     fn stat(page: &DetailsPage, key: &str) -> Option<String> {
         page.stats().into_iter().find(|(k, _)| *k == key).map(|(_, v)| v)
+    }
+
+    #[test]
+    fn a_switch_games_details_page_names_its_update_and_an_update_alone_says_so_and_does_not_start() {
+        use crate::library::switch_files::{SwitchFile, SwitchFiles};
+        use crate::session::switch_saves::Contents;
+
+        let (_dir, mut ctx, game) = world("switch", "switch/Zelda.nsp");
+        let file = |rel_path: &str, contents| SwitchFile {
+            rel_path: rel_path.into(),
+            size: 0,
+            modified: 0,
+            keys: String::new(),
+            contents,
+        };
+        let mut page = DetailsPage::new(game, &ctx);
+        assert_eq!(page.update, None);
+
+        let update = file("switch/U [v65536].nsp", Contents::Update(1));
+        let files = vec![update, file("switch/Zelda.nsp", Contents::Game(Some(1)))];
+        ctx.library.set_switch_files(&SwitchFiles(files)).unwrap();
+        ctx.revision += 1;
+        page.tick(&mut ctx);
+        assert_eq!(page.update.as_deref(), Some("Update: U [v65536].nsp"));
+
+        let files = vec![file("switch/Zelda.nsp", Contents::Update(1))];
+        ctx.library.set_switch_files(&SwitchFiles(files)).unwrap();
+        ctx.revision += 1;
+        page.tick(&mut ctx);
+        assert_eq!(page.update.as_deref(), Some(launch::LONE_UPDATE));
+        let Transition::Push(message) = act(&mut page, &mut ctx, Action::Confirm) else {
+            panic!("Play should say why it doesn't start");
+        };
+        assert_eq!(message.title(), launch::LONE_UPDATE);
+        assert!(ctx.play.is_none());
     }
 
     const PLAY_HINT: Hint = Hint::new(&[Action::Confirm], "Play");

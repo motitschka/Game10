@@ -17,7 +17,7 @@ Cores: [roadmap-external-systems.md](roadmap-external-systems.md),
 | M11 | PS4 inside Panthalassa | Not started | `m11-ps4` |
 | M12 | Wii U inside Panthalassa | Not started | `m12-wiiu` |
 | M13 | Switch: a Core of our own | Merged into `main` (2026-11-23); manual checks left | `m13-switch-core` |
-| M14 | Switch: update files | U1 of U3 done; proposed, default yes in [plan.md](plan.md) | `m14-switch-updates` |
+| M14 | Switch: update files | U2 of U3 done; proposed, default yes in [plan.md](plan.md) | `m14-switch-updates` |
 
 The owner's order for the new Systems is PS3, then PS4, then Wii U. M9 doesn't depend on them, and
 they don't depend on it. M10 to M12 don't depend on each other either: what they share, Embedded
@@ -485,5 +485,15 @@ already takes one update path (`SUYU_LIBRETRO_UPDATE_PATH`). Proposed; default y
   there; alone, it stays listed as before. Without keys an add-on stays listed too, and an update
   whose Game has no ID in its name. The newest update is the one with the highest `[v…]` in its name;
   files without one come after those, by time. Checked with made-up files and keys only.
-- **Left for U2:** nothing uses `SwitchFiles::newest_update` and `SwitchFiles::is_update` yet, so an
-  update is only left out, not played, until then.
+- **U2 done (2026-12-22).** `session::switch_update` holds the one environment variable swigino reads
+  the update from: `main` registers it before any thread starts, and only its text changes after that.
+  `LoadAgain::load` sets it for the first load and for Restart game and empties it right after, so no
+  other Game and no Standalone Emulator gets it. swigino refuses the whole load when the update doesn't
+  fit; Panthalassa then names the file and offers "Play without update" (`Start::WithoutUpdate`). Checked with
+  a fake Core, and with Space NX on swigino, which refuses an update for a `.nro`; no real update yet.
+- **Found on the way, not from M14:** `cargo test hw_swigino -- --ignored` sometimes aborts with "Rust
+  cannot catch foreign exceptions", a C++ exception out of swigino, when several of its tests run in one
+  process. The code before U2 does it too (1 of 2 runs). Not looked into.
+- **Left for U3:** the docs, and a smoke shot of the Details Page with its Update line in
+  `scripts/smoke-screens.sh`. Only the owner can confirm that real updates carry the 0x800 bit in their
+  Program NCA headers, and that real DLC holds only Meta and PublicData NCAs.

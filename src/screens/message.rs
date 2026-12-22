@@ -11,7 +11,7 @@ use crate::ui::{self, Rect, W};
 
 pub const PANEL_W: f32 = 960.0;
 const PAD: f32 = 56.0;
-const LINE_H: f32 = 34.0;
+pub const LINE_H: f32 = 34.0;
 const BUTTON_W: f32 = 200.0;
 const BUTTON_H: f32 = 64.0;
 

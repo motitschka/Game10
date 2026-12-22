@@ -475,11 +475,22 @@ pub(crate) const FAKE_MESSAGE: &str = "The fake Core needs a BIOS.";
 /// Builds the fake Core (`fake_core.c`) into `dir` with the system C compiler (`$CC`, else `cc`)
 /// and returns its path. It needs no test data, so tests using it run by default.
 pub(crate) fn fake_core(dir: &Path) -> PathBuf {
+    build_fake_core(dir, &[])
+}
+
+/// The fake Core that stands in for swigino: it loads Games, and logs the update each came with.
+pub(crate) fn fake_switch_core(dir: &Path) -> PathBuf {
+    build_fake_core(dir, &["-DFAKE_SWITCH"])
+}
+
+fn build_fake_core(dir: &Path, flags: &[&str]) -> PathBuf {
     let (source, library) = (dir.join("fake_core.c"), dir.join("fake_libretro.so"));
     std::fs::write(&source, include_str!("fake_core.c")).unwrap();
     let cc = std::env::var_os("CC").unwrap_or_else(|| "cc".into());
     let built = std::process::Command::new(&cc)
-        .args(["-shared", "-fPIC", "-o"])
+        .args(["-shared", "-fPIC"])
+        .args(flags)
+        .arg("-o")
         .args([&library, &source])
         .status()
         .unwrap_or_else(|e| panic!("can't run {}: {e}", cc.to_string_lossy()));

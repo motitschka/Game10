@@ -1,4 +1,4 @@
-//! A modal that asks before a destructive action: a question, a line under it, and Cancel and the
+//! A modal that asks before a destructive action: a question, its text under it, and Cancel and the
 //! action as buttons, with Cancel focused. Laid out like a [`Message`](super::message::Message).
 //!
 //! [`Confirm::hold`] makes a hold-mode dialog instead, for Delete save data (the owner's call:
@@ -7,8 +7,8 @@
 //! than tapped; Cancel still acts at once, by Confirm or Back.
 
 use crate::ctx::Ctx;
-use crate::screens::message::{PANEL_W, dim, panel};
-use crate::ui::cover::focus_ring;
+use crate::screens::message::{LINE_H, PANEL_W, dim, panel};
+use crate::ui::cover::{ellipsize, focus_ring};
 use crate::ui::gfx::{Align, Gfx, TextStyle};
 use crate::ui::input::{Action, Input, Pointer};
 use crate::ui::nav::{Hint, Screen, Transition};
@@ -18,6 +18,7 @@ use crate::ui::{Rect, hit};
 
 const PAD: f32 = 56.0;
 const TITLE_H: f32 = 42.0;
+/// The least width of a button; a longer label widens its own.
 const BUTTON_W: f32 = 200.0;
 const BUTTON_H: f32 = 64.0;
 const BUTTON_GAP: f32 = 16.0;
@@ -172,7 +173,9 @@ impl Screen for Confirm {
         let title = TextStyle::new(34, Weight::Bold, TEXT);
         let body = TextStyle::new(22, Weight::Regular, MUTED);
         let lines = gfx.wrap(&self.title, title, PANEL_W - 2.0 * PAD);
-        let h = PAD + lines.len() as f32 * TITLE_H + 24.0 + 34.0 + 48.0 + BUTTON_H + PAD;
+        let text = gfx.wrap(&self.body, body, PANEL_W - 2.0 * PAD);
+        let h =
+            PAD + lines.len() as f32 * TITLE_H + 24.0 + text.len() as f32 * LINE_H + 48.0 + BUTTON_H + PAD;
         let p = panel(gfx, h);
         let x = p.x + PAD;
         let mut y = p.y + PAD - 8.0;
@@ -180,7 +183,13 @@ impl Screen for Confirm {
             y += TITLE_H;
             gfx.text(x, y, line, title, Align::Left);
         }
-        gfx.text(x, y + 24.0 + 34.0, &self.body, body, Align::Left);
+        y += 24.0;
+        for line in &text {
+            y += LINE_H;
+            // A file name has no spaces to break it at.
+            let line = ellipsize(line, PANEL_W - 2.0 * PAD, |s| gfx.measure(s, body));
+            gfx.text(x, y, &line, body, Align::Left);
+        }
         self.hits.clear();
         let top = p.y + p.h - PAD - BUTTON_H;
         let mut right = p.x + p.w - PAD;
@@ -189,7 +198,10 @@ impl Screen for Confirm {
             _ => 0.0,
         };
         for (yes, label) in [(true, self.yes), (false, "Cancel")] {
-            let r = Rect::new(right - BUTTON_W, top, BUTTON_W, BUTTON_H);
+            let ink = if yes { DANGER } else { TEXT };
+            let style = TextStyle::new(22, Weight::Bold, ink);
+            let w = BUTTON_W.max(gfx.measure(label, style) + 48.0);
+            let r = Rect::new(right - w, top, w, BUTTON_H);
             if yes == self.yes_focused {
                 focus_ring(gfx, r, 14.0);
             }
@@ -199,8 +211,6 @@ impl Screen for Confirm {
                 gfx.fill_round_rect(r, 14.0, DANGER.alpha(0.35));
                 gfx.clip(None);
             }
-            let ink = if yes { DANGER } else { TEXT };
-            let style = TextStyle::new(22, Weight::Bold, ink);
             gfx.text(
                 r.x + r.w / 2.0,
                 r.y + r.h / 2.0 + 8.0,
@@ -209,7 +219,7 @@ impl Screen for Confirm {
                 Align::Centre,
             );
             self.hits.push((r, yes));
-            right -= BUTTON_W + BUTTON_GAP;
+            right -= w + BUTTON_GAP;
         }
     }
 

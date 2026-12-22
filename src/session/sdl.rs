@@ -22,12 +22,14 @@ use super::glx::GlxGl;
 use super::input::{self, FaceLetters, HeldOver, Mouse, PadState, PauseTrigger, TouchControls};
 use super::saves::{self, Tracker};
 use super::states::{self, SLOTS, StatePaths};
+use super::switch_update;
 use super::timing::{self, AUDIO_MAX, PlayTimer, Scheduler};
 use crate::cores::{self, CoreInfo, GlKind, WiiController};
 use crate::ctx::{self, Ctx, Play, Start};
 use crate::launch::{self, FAILED_TITLE};
 use crate::library::db::GameRow;
-use crate::libretro::{Core, CoreDirs, CoreSetup, Frame, GlHost, PortDevice, Stick};
+use crate::libretro::{Core, CoreDirs, CoreError, CoreSetup, Frame, GlHost, PortDevice, Stick};
+use crate::screens::confirm::Confirm;
 use crate::screens::message::Message;
 use crate::screens::pause::{PauseMenu, Request, SlotInfo};
 use crate::systems::{self, System};
@@ -260,6 +262,8 @@ fn port_device(ctx: &Ctx, system: &System, core: &CoreInfo, game: &GameRow) -> P
 pub struct StartError {
     pub title: &'static str,
     pub message: String,
+    /// The Core was given the Game's update and refused to load, so it may start without it (M14).
+    pub refused_update: bool,
 }
 
 impl StartError {
@@ -268,6 +272,7 @@ impl StartError {
         StartError {
             title: FAILED_TITLE,
             message,
+            refused_update: false,
         }
     }
 }
@@ -284,6 +289,8 @@ impl Display for StartError {
 struct LoadAgain {
     core_path: PathBuf,
     game_path: PathBuf,
+    /// The update a Switch Game starts with (M14).
+    update: Option<PathBuf>,
     dirs: CoreDirs,
     options: Vec<(&'static str, &'static str)>,
     device: PortDevice,
@@ -295,6 +302,23 @@ struct LoadAgain {
 }
 
 impl LoadAgain {
+    /// Loads the Core with the Game and its update, if it has one. The update is taken out of the
+    /// environment right after, so no other Game and no program Panthalassa starts gets it.
+    fn load(&self, gl: Option<Box<dyn GlHost>>) -> Result<Core, CoreError> {
+        if !switch_update::set(self.update.as_deref()) {
+            return Err(CoreError::BadPath(self.update.clone().unwrap_or_default()));
+        }
+        let core = Core::load(
+            &self.core_path,
+            &self.game_path,
+            self.dirs.clone(),
+            self.setup(),
+            gl,
+        );
+        switch_update::set(None);
+        core
+    }
+
     fn setup(&self) -> CoreSetup<'_> {
         CoreSetup {
             options: &self.options,
@@ -336,6 +360,7 @@ impl Session {
             return Err(StartError {
                 title: rule.wording.title,
                 message: launch::missing_bios_message(&ctx.games_root, rule),
+                refused_update: false,
             });
         }
         let gl = open_gl(core_info, frontend, None, system.name)?;
@@ -357,12 +382,16 @@ impl Session {
         saves::give_first_save(core_info.saves, root, system.id, rel_path)
             .map_err(|e| StartError::generic(fail(&format!("Can't write its memory card: {e}"))))?;
         let game_path = root.join(&game.rel_path);
+        let update = (system.id == "switch" && play.start != Start::WithoutUpdate)
+            .then(|| Some(root.join(ctx.switch_files().newest_update(&game.rel_path)?)))
+            .flatten();
         // This load and a restart's take the same values, so that a restarted Game plays the same.
         let load = LoadAgain {
             core_path: cores::installed_path(&ctx.data_dir, core_info),
             dirs,
             options: core_options(ctx, system, core_info, &game_path),
             game_path,
+            update,
             device: port_device(ctx, system, core_info, game),
             reread_timing: core_info.rereads_timing(),
             address_window: core_info.needs_address_window(),
@@ -371,14 +400,15 @@ impl Session {
         };
         // When the Core says why (a missing BIOS, an encrypted dump), that is the reason shown
         // (FR-EMB-14).
-        let loaded = Core::load(
-            &load.core_path,
-            &load.game_path,
-            load.dirs.clone(),
-            load.setup(),
-            gl,
-        );
-        let mut core = loaded.map_err(|e| {
+        let mut core = load.load(gl).map_err(|e| {
+            if let Some(update) = &load.update
+                && matches!(e, CoreError::LoadGame(..) | CoreError::BadPath(_))
+            {
+                return StartError {
+                    refused_update: true,
+                    ..StartError::generic(refused_update(core_info.name, &game.title, update, &e))
+                };
+            }
             StartError::generic(match e.core_message() {
                 Some(said) => format!("{} couldn't start {}.\n{said}", core_info.name, game.title),
                 None => fail(&e),
@@ -673,14 +703,7 @@ impl Session {
         );
         // Only one Core may be loaded at a time, so this one goes first.
         drop(self.core.take());
-        let core = Core::load(
-            &again.core_path,
-            &again.game_path,
-            again.dirs.clone(),
-            again.setup(),
-            None,
-        )
-        .map_err(|e| {
+        let core = again.load(None).map_err(|e| {
             let why = e.core_message().map_or_else(|| e.to_string(), str::to_owned);
             format!("{} couldn't start {} again: {why}", again.core_name, self.title)
         })?;
@@ -812,6 +835,7 @@ fn open_gl(
             message: format!(
                 "{system_name} games need OpenGL, which this computer's graphics driver doesn't provide."
             ),
+            refused_update: false,
         }),
         (GlKind::Sdl, None) => Ok(None),
         (GlKind::Glx, frontend) => GlxGl::open(display, frontend)
@@ -897,8 +921,31 @@ pub fn start(
                 nav.push(Box::new(Message::new(SLOT_FAILED_TITLE, text)));
             }
         }
+        Err(e) if e.refused_update => {
+            let play = Play {
+                game: play.game.clone(),
+                start: Start::WithoutUpdate,
+            };
+            nav.push(Box::new(Confirm::new(
+                e.title,
+                e.message,
+                "Play without update",
+                move |ctx| ctx.play = Some(play),
+            )));
+        }
         Err(e) => nav.push(Box::new(Message::new(e.title, e.message))),
     }
+}
+
+/// The message when the Core `core` refused to load `title` with `update`. Its file has a line of its
+/// own, as such names are long.
+fn refused_update(core: &str, title: &str, update: &Path, e: &CoreError) -> String {
+    let file = update.file_name().unwrap_or_default().to_string_lossy();
+    let said = e.core_message().map_or_else(String::new, |s| format!("\n{s}"));
+    format!(
+        "{core} couldn't start {title} with its update:\n{file}\nThe file may be damaged, or not the \
+         right one for this game.{said}"
+    )
 }
 
 /// The running session, if a Game runs on `nav`, with or without the Pause Menu over it.
@@ -1802,6 +1849,162 @@ mod tests {
             }
             Ok(_) => panic!("the fake Core loads no Game"),
         }
+    }
+
+    /// `switch/Game.nsp` with the update `switch/U.nsp` and `switch/Other.nsp` without one, on the
+    /// fake Core that stands in for swigino. Both Games' rows, and what each load of a Game was given.
+    fn update_world() -> (TempDir, Ctx, [GameRow; 2], impl Fn(&str) -> Vec<String>) {
+        use crate::library::FoundGame;
+        use crate::library::db::SortOrder;
+
+        switch_update::register();
+        let dir = TempDir::new().unwrap();
+        let mut ctx = Ctx::empty();
+        ctx.games_root = dir.path().join("Games");
+        ctx.data_dir = dir.path().join("data");
+        let core = cores::installed_path(&ctx.data_dir, &cores::SWIGINO);
+        fs::create_dir_all(core.parent().unwrap()).unwrap();
+        fs::rename(crate::libretro::tests::fake_switch_core(dir.path()), core).unwrap();
+        fs::create_dir_all(ctx.games_root.join("switch")).unwrap();
+        let found = ["Game", "Other"].map(|title| FoundGame {
+            system: "switch",
+            rel_path: format!("switch/{title}.nsp"),
+            title: title.into(),
+        });
+        ctx.library.sync_system("switch", &found, 0).unwrap();
+        know_update(&mut ctx, "switch/Game.nsp", "switch/U.nsp");
+        fs::write(ctx.games_root.join("switch/U.nsp"), "").unwrap();
+        let games = ctx.library.system_games("switch", SortOrder::AZ).unwrap();
+        let root = ctx.games_root.clone();
+        let loads = move |title: &str| {
+            let log = fs::read_to_string(root.join(format!("switch/{title}.nsp.log"))).unwrap_or_default();
+            log.lines().map(str::to_owned).collect()
+        };
+        (dir, ctx, games.try_into().unwrap(), loads)
+    }
+
+    /// Has the library know the file at `update` as an update of the Game at `game`.
+    fn know_update(ctx: &mut Ctx, game: &str, update: &str) {
+        use crate::library::switch_files::{SwitchFile, SwitchFiles};
+        use crate::session::switch_saves::Contents;
+
+        let file = |rel_path: &str, contents| SwitchFile {
+            rel_path: rel_path.into(),
+            size: 0,
+            modified: 0,
+            keys: String::new(),
+            contents,
+        };
+        let mut files = vec![
+            file(game, Contents::Game(Some(1))),
+            file(update, Contents::Update(1)),
+        ];
+        files.sort_by(|a, b| a.rel_path.cmp(&b.rel_path));
+        ctx.library.set_switch_files(&SwitchFiles(files)).unwrap();
+    }
+
+    /// M14: a Game's Core gets its newest update, again at Restart game; the next Game's gets none,
+    /// and nothing is left for the programs Panthalassa starts.
+    #[test]
+    fn a_switch_game_starts_and_restarts_with_its_update_and_the_next_game_gets_none() {
+        let _serial = serial();
+        let (_dir, ctx, [game, other], loads) = update_world();
+        let left = switch_update::tests::seen_by_a_core;
+        let update = ctx.games_root.join("switch/U.nsp").to_str().unwrap().to_owned();
+        let begin = |game: GameRow, start| {
+            Session::start(&Play { game, start }, &ctx, None, None, None).unwrap_or_else(|e| panic!("{e}"))
+        };
+
+        let mut session = begin(game.clone(), Start::Resume);
+        assert_eq!(left(), Path::new(""), "nothing for a program started meanwhile");
+        session.restart().unwrap();
+        drop(session);
+        assert_eq!(loads("Game"), [update.clone(), update.clone()]);
+        assert_eq!(left(), Path::new(""));
+        drop(begin(other, Start::Resume));
+        assert_eq!(loads("Other"), [""]);
+
+        let mut session = begin(game, Start::WithoutUpdate);
+        session.restart().unwrap();
+        assert_eq!(
+            loads("Game"),
+            [&update, &update, "", ""],
+            "without, at a restart too"
+        );
+    }
+
+    /// M14: the Core refuses an update that doesn't fit, and the player may play without it.
+    #[test]
+    fn a_refused_update_is_named_and_the_game_can_start_without_it() {
+        use crate::screens::Stub;
+        use crate::ui::input::Action;
+        use crate::ui::nav::Hits;
+
+        let _serial = serial();
+        let (_dir, mut ctx, [game, _], loads) = update_world();
+        let update = ctx.games_root.join("switch/U.nsp");
+        fs::remove_file(&update).unwrap();
+        let play = Play::resume(game.clone());
+        let Err(e) = Session::start(&play, &ctx, None, None, None) else {
+            panic!("the fake Core can't open the update");
+        };
+        assert!(e.refused_update);
+        assert!(
+            e.message.contains("Game with its update:\nU.nsp\n"),
+            "{}",
+            e.message
+        );
+        assert_eq!(switch_update::tests::seen_by_a_core(), Path::new(""));
+
+        let mut nav = Nav::single(Box::new(Stub::new("Home")));
+        start(&play, &mut nav, &ctx, None, None, None);
+        assert!(running(&mut nav).is_none());
+        for action in [Action::Right, Action::Confirm] {
+            nav.handle(Input::Action(action), &Hits::default(), &mut ctx);
+        }
+        let again = ctx.play.take().expect("Play without update asks to play");
+        assert_eq!((again.game.id, again.start), (game.id, Start::WithoutUpdate));
+        start(&again, &mut nav, &ctx, None, None, None);
+        assert!(running(&mut nav).is_some());
+        let update = update.to_str().unwrap();
+        assert_eq!(loads("Game"), [update, update, ""]);
+    }
+
+    /// M14: a path too long to pass on is refused like an update that doesn't fit, never cut.
+    #[test]
+    fn an_update_with_too_long_a_path_is_refused_before_the_core_loads() {
+        let _serial = serial();
+        let (_dir, mut ctx, [game, _], loads) = update_world();
+        know_update(
+            &mut ctx,
+            "switch/Game.nsp",
+            &format!("switch/{}.nsp", "x".repeat(5000)),
+        );
+        let refused = Session::start(&Play::resume(game), &ctx, None, None, None);
+        assert!(refused.is_err_and(|e| e.refused_update));
+        assert!(loads("Game").is_empty());
+    }
+
+    /// Space NX on swigino starts with no update; given one, swigino refuses the whole load, as only a
+    /// packed Game takes an update, and Play without update then starts it (M14).
+    #[test]
+    #[ignore = "needs /home/matei/Panthalassa/.testdata"]
+    fn hw_swigino_starts_without_an_update_and_refuses_one_that_does_not_fit() {
+        let _serial = serial();
+        switch_update::register();
+        let (_root, _data, mut ctx, game) = space_nx_world();
+        let play = Play::resume(game);
+        let begin = |play: &Play, ctx: &Ctx| Session::start(play, ctx, None, None, Some(60.0));
+        drop(begin(&play, &ctx).unwrap_or_else(|e| panic!("{e}")));
+
+        know_update(&mut ctx, &play.game.rel_path, "switch/U.nsp");
+        fs::write(ctx.games_root.join("switch/U.nsp"), "not an update").unwrap();
+        assert!(begin(&play, &ctx).is_err_and(|e| e.refused_update));
+        let without = Play {
+            start: Start::WithoutUpdate,
+            ..play
+        };
+        drop(begin(&without, &ctx).unwrap_or_else(|e| panic!("{e}")));
     }
 
     /// A DS Game starts melonDS DS in the layout chosen for DS in Settings → Display, Large and small
