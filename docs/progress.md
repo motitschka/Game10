@@ -21,7 +21,7 @@ way, and what's still open.
 | M13 Switch on Panthalassa's own Core | Done; the owner's manual checks are still to do | `m13-switch-core` | Yes |
 | M9 Switch: Restart and Delete save data | Done | `m9-switch-saves` | Not yet: the owner merges |
 | B3 Release engineering | Done, reviewed; 0.3.0-beta.1 is prepared | `b3-release` (holds M9 too) | Not yet: the owner merges |
-| M7 Speedrun timer (1.1) | Specified 2026-10-21; after 1.0 in the plan | | |
+| M7 Speedrun timer (1.1) | Built 2026-12-22, not merged; goes into `main` after 1.0 | `m7-run` | No |
 
 Each milestone branch builds on the previous one. `main` has everything through M6 (merged on
 2026-10-26), plus the M7 spec, the license and the README: v1 is complete. M8 (ADR 0016), built on
@@ -290,18 +290,12 @@ reviewers and a second round). M2 wasn't measured separately. Measure a mileston
 
 ## M7 (Speedrun timer, after 1.0)
 
-Scope is in [milestones.md](milestones.md#m7--speedrun-timer): FR-RUN-1–14, US-40–45, ADRs 0012
-and 0013, and mockups 11–16, which already exist. Points to know before starting:
+Built, not merged: it waits on its branch until 1.0 is out. Scope and what is still open are in
+[milestones.md](milestones.md#m7--speedrun-timer); the decisions are ADRs 0012 and 0013. The owner's
+checks are section 13 of [manual-checks.md](manual-checks.md).
 
-- **First:** regression-check `main`, and branch `m7-…` from it.
-- **Categories are LiveSplit `.lss` files** under `<Games Root>/splits/<system>/`, picked up live like
-  Games, so the watcher (`library/watch.rs`) and the Games Root folders from First-run Setup and
-  Settings → Games Root location need a `splits/` folder too.
-- **Settings → Speedrun controls** is a new Settings section: add it as a `Section` in
-  `src/screens/settings/` (see `controls.rs` for choice rows); the menu settings live in the
-  library database (`Library::button_style()` is the model).
-- **The Splits editor** types names with the on-screen keyboard (`ui/text_entry.rs`), as Rename,
-  Search and the key fields do.
-- **Controller split input** while an External emulator has focus, and the Timer Window, are new
-  ground: the Controller test's raw pad snapshot (`ctx.controllers`) and `raw_controller` hook are
-  the closest existing pieces.
+- `src/speedrun/` holds the `.lss` files, the timer and the split keys; `src/timer_window.rs` the second
+  window; `src/screens/` the Speedrun Page, the Splits editor and the splits panel.
+- A Run saves to `saves/<system>/speedrun/`. Most Cores keep the first save folder they are given, so a
+  Run after normal play loads a private copy of the Core. PS2 can't, and asks for a restart of Panthalassa.
+- An attempt is lost if a Core crashes during the Run.

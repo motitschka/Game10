@@ -18,7 +18,7 @@ const HEADER_H: f32 = 96.0;
 const FOOTER_H: f32 = 328.0;
 /// The last line of an external Run's footer (FR-RUN-14), which is this much taller for it.
 const KEYS_NOTE: &str = "Keys need this window focused. The controller always splits.";
-const KEYS_NOTE_H: f32 = 20.0;
+const KEYS_NOTE_H: f32 = 28.0;
 
 /// The compact panel's row height, its height above and below its rows, and the most rows it has:
 /// few, as it covers the Game.
@@ -129,7 +129,7 @@ pub fn draw(gfx: &mut Gfx<'_>, r: Rect, row_h: f32, game: &str, run: &LiveRun, n
     let split = TextStyle::new(16, Weight::Medium, MUTED);
     gfx.text(x, t + 306.0, "Split", split, Align::Left);
     if run.external {
-        gfx.text(left, t + 328.0, KEYS_NOTE, keys_note(), Align::Left);
+        gfx.text(left, t + 338.0, KEYS_NOTE, keys_note(), Align::Left);
     }
 }
 
