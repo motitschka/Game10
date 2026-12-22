@@ -7,7 +7,7 @@ use std::ffi::CStr;
 use std::fmt::Display;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use sdl3::AudioSubsystem;
 use sdl3::audio::{AudioFormat, AudioSpec, AudioStreamOwner};
@@ -30,6 +30,7 @@ use crate::library::db::GameRow;
 use crate::libretro::{Core, CoreDirs, CoreSetup, Frame, GlHost, PortDevice, Stick};
 use crate::screens::message::Message;
 use crate::screens::pause::{PauseMenu, Request, SlotInfo};
+use crate::speedrun::live::LiveRun;
 use crate::systems::{self, System};
 use crate::ui::Rect;
 use crate::ui::cover::playtime_label;
@@ -87,6 +88,9 @@ pub struct Session {
     by_letter: bool,
     /// How fast the Game really ran, logged when the session ends.
     pace: Pace,
+    /// The Run being done, or ready to: the timer, with its own saves and no Resume State
+    /// (FR-RUN-10, FR-RUN-12).
+    run: Option<LiveRun>,
     /// Set once, by [`Session::start`]: the message to show the player when they chose a Save
     /// State slot that couldn't be loaded, so the Game started fresh instead (FR-DET-4).
     start_message: Option<String>,
@@ -200,6 +204,10 @@ pub fn pad_state(gamepad: &Gamepad) -> PadState {
         if gamepad.button(button) {
             state.press(button);
         }
+    }
+    // Share or Capture, which no Core has a button for: only the speedrun timer reads it.
+    if gamepad.button(PadButton::Misc1) {
+        state.press(PadButton::Misc1);
     }
     state.left_x = gamepad.axis(Axis::LeftX);
     state.left_y = gamepad.axis(Axis::LeftY);
@@ -326,13 +334,23 @@ impl Session {
                 message: launch::missing_bios_message(&ctx.games_root, rule),
             });
         }
+        let run = play.run.clone().map(LiveRun::new).transpose();
+        let run = run.map_err(|message| StartError {
+            title: RUN_FAILED_TITLE,
+            message,
+        })?;
         let gl = open_gl(core_info, frontend, None, system.name)?;
         let fail = |e: &dyn Display| format!("{} couldn't start {}: {e}.", core_info.name, game.title);
         let root = &ctx.games_root;
         let dirs = CoreDirs {
             system: cores::system_dir(core_info, &ctx.data_dir, root),
-            save: saves::save_dir(root, system.id),
+            // Whatever a Core writes itself, it writes in this folder too.
+            save: match &run {
+                Some(_) => saves::save_dir(root, system.id).join(saves::run_folder(root, system.id)),
+                None => saves::save_dir(root, system.id),
+            },
         };
+        let save_dir = dirs.save.clone();
         for dir in [&dirs.system, &dirs.save] {
             fs::create_dir_all(dir)
                 .map_err(|e| StartError::generic(fail(&format!("Can't create {}: {e}", dir.display()))))?;
@@ -342,7 +360,7 @@ impl Session {
             .map_err(|e| StartError::generic(fail(&format!("Can't copy the Switch keys: {e}"))))?;
         // Before the Core loads, or it makes its own (an unformatted PS2 memory card).
         let rel_path = Path::new(&game.rel_path);
-        saves::give_first_save(core_info.saves, root, system.id, rel_path)
+        saves::give_first_save(core_info.saves, &save_dir, rel_path)
             .map_err(|e| StartError::generic(fail(&format!("Can't write its memory card: {e}"))))?;
         let core_path = cores::installed_path(&ctx.data_dir, core_info);
         let game_path = root.join(&game.rel_path);
@@ -374,7 +392,7 @@ impl Session {
             })
         })?;
 
-        let srm = saves::srm_path(root, system.id, Path::new(&game.rel_path));
+        let srm = saves::srm_in(&save_dir, system.id, rel_path);
         let save = core.save_ram().map(|ram| {
             if let Err(e) = saves::load(&srm, ram) {
                 eprintln!("panthalassa: can't read {}: {e}", srm.display());
@@ -382,11 +400,14 @@ impl Session {
             let tracker = Tracker::new(ram);
             (srm, tracker)
         });
-        let states = StatePaths::new(root, system.id, Path::new(&game.rel_path));
+        let (states, from) = match &run {
+            Some(_) => (StatePaths::for_run(root, system.id, rel_path), Start::PowerOn),
+            None => (StatePaths::new(root, system.id, rel_path), play.start),
+        };
         // Continue where the player quit (FR-EMB-6), or from the Save State or power-on they chose
         // (FR-DET-4). A Core without states always starts from power-on.
         let start_message = if core_info.has_states() {
-            load_start_state(&states, play.start, |state| {
+            load_start_state(&states, from, |state| {
                 core.unserialize(state).map_err(|e| e.to_string())
             })
         } else {
@@ -430,6 +451,7 @@ impl Session {
             load_again,
             by_letter: input::faces_by_letter(system),
             pace: Pace::default(),
+            run,
             start_message,
         })
     }
@@ -537,6 +559,8 @@ impl Session {
         mouse: Mouse,
         down: impl Fn(Scancode) -> bool,
     ) -> bool {
+        let for_game = self.run.as_ref().map(|run| run.for_game(pads));
+        let pads = for_game.as_deref().unwrap_or(pads);
         let keyboard = input::keyboard_buttons(&down);
         let esc = down(Scancode::Escape);
         let (mut input, paused) = input::frame_input_with(
@@ -650,6 +674,7 @@ impl Session {
     /// the message to show when the Core couldn't load again; the session has no Core then and
     /// must end.
     fn restart(&mut self) -> Result<(), String> {
+        self.end_run();
         let Some(again) = &self.load_again else {
             self.core_mut().reset();
             return Ok(());
@@ -694,9 +719,16 @@ impl Session {
         self.core.as_mut().expect(NO_CORE)
     }
 
+    /// Ends the Run on the timer, if one is going, and records it.
+    fn end_run(&mut self) {
+        if let Some(run) = &mut self.run {
+            run.end(Instant::now());
+        }
+    }
+
     /// Writes the Resume State the next launch continues from (FR-EMB-6).
     fn write_resume(&mut self) {
-        if !self.has_states {
+        if !self.has_states || self.run.is_some() {
             return;
         }
         let Some(core) = &mut self.core else { return };
@@ -723,6 +755,7 @@ impl Session {
                     .map_or("not synced".to_owned(), |r| format!("{r:.2} Hz")),
             );
         }
+        self.end_run();
         self.write_resume();
         if let Some((path, tracker)) = &mut self.save
             && let Some(core) = &mut self.core
@@ -832,6 +865,12 @@ fn start_state(states: &StatePaths, slot: Option<usize>) -> PathBuf {
 /// The title of the message pushed when Restart game couldn't load the Core again.
 const RESTART_FAILED_TITLE: &str = "Couldn't restart the Game";
 
+/// The title of the message shown when a Run's Category can't be used.
+const RUN_FAILED_TITLE: &str = "Couldn't start the Run";
+
+/// The title of the message pushed when the session's last Run couldn't be recorded.
+const RUN_LOST_TITLE: &str = "Couldn't save the Run";
+
 /// The title of the message pushed when a chosen Save State slot couldn't be loaded.
 const SLOT_FAILED_TITLE: &str = "Couldn't load the save";
 
@@ -920,6 +959,10 @@ pub fn tick(
     let paused = nav.modal().is_some();
     let Some(session) = running(nav) else { return };
     session.set_paused(paused);
+    // Also in the Pause Menu: the timer runs on there (FR-RUN-4).
+    if let Some(run) = &mut session.run {
+        run.poll(pads, &down, Instant::now(), SystemTime::now());
+    }
     if !paused {
         if session.tick(gfx, dt, pads, mouse, down) {
             on_pause(nav);
@@ -937,7 +980,10 @@ pub fn tick(
             }
         }
         Some(Request::Load(n)) => match running(nav).expect("found above").load_slot(n) {
-            Ok(()) => nav.pop(),
+            Ok(()) => {
+                running(nav).expect("found above").end_run();
+                nav.pop();
+            }
             Err(e) => {
                 eprintln!("panthalassa: can't load slot {n}: {e}");
                 if let Some(menu) = nav.top().pause_menu() {
@@ -978,10 +1024,15 @@ pub fn on_pause(nav: &mut Nav) {
 pub fn end(nav: &mut Nav, ctx: &mut Ctx) {
     if let Some(session) = running(nav) {
         session.end(ctx, ctx::now());
+        let lost = session.run.as_ref().is_some_and(LiveRun::failed);
         while nav.modal().is_some() {
             nav.pop();
         }
         nav.pop();
+        if lost {
+            let text = "Its Category's file couldn't be written, so this Run isn't in the history.";
+            nav.push(Box::new(Message::new(RUN_LOST_TITLE, text.to_owned())));
+        }
     }
 }
 
@@ -1146,6 +1197,7 @@ mod tests {
         let from = Play {
             game: game.clone(),
             start: Start::Slot(1),
+            run: None,
         };
         let mut session = Session::start(&from, &ctx, None, None, None).unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(run(&mut session, 2), from_slot, "the launch starts from slot 1");
@@ -1260,6 +1312,7 @@ mod tests {
         let play = Play {
             game,
             start: Start::Slot(2),
+            run: None,
         };
         (ctx, play)
     }
@@ -1567,6 +1620,124 @@ mod tests {
         );
     }
 
+    /// A Run from its start to its end (FR-RUN-10 to FR-RUN-12): from power-on, with saves of its
+    /// own, recorded once each time it ends, and nothing of the normal progress read or written.
+    #[test]
+    #[ignore = "needs /home/matei/Panthalassa/.testdata"]
+    fn a_run_is_recorded_once_however_it_ends_and_leaves_normal_progress_alone() {
+        use crate::screens::Stub;
+        use crate::speedrun::live::Control;
+        use crate::speedrun::{Phase, files};
+
+        let _serial = serial();
+        let root = TempDir::new().unwrap();
+        let rel = "gba/160p Test Suite (World).gba";
+        fs::create_dir_all(root.path().join("gba")).unwrap();
+        fs::copy(Path::new(TESTDATA).join("games").join(rel), root.path().join(rel)).unwrap();
+        let mut ctx = Ctx::empty();
+        ctx.games_root = root.path().to_path_buf();
+        ctx.data_dir = Path::new(TESTDATA).join("data");
+        let game = GameRow {
+            system: "gba".into(),
+            rel_path: rel.into(),
+            ..ps2_game("x.iso")
+        };
+        let normal = [
+            "saves/gba/160p Test Suite (World).srm",
+            "states/gba/160p Test Suite (World).slot1.state",
+            "states/gba/160p Test Suite (World).resume.state",
+        ]
+        .map(|path| root.path().join(path));
+        for path in &normal {
+            saves::write(path, b"normal progress").unwrap();
+        }
+        let folder = files::folder(root.path(), "gba", Path::new(rel));
+        let path = files::create(&folder, "Suite", "Any%", &["One", "End"]).unwrap();
+        let attempts = || files::load(&path).unwrap().attempt_count();
+        let play = Play {
+            run: Some(path.clone()),
+            ..Play::resume(game)
+        };
+
+        let mut nav = Nav::single(Box::new(Stub::new("Home")));
+        let none = |_: Scancode| false;
+        let split = |k: Scancode| k == Scancode::Kp1;
+        let esc = |k: Scancode| k == Scancode::Escape;
+        let tick = |nav: &mut Nav, ctx: &mut Ctx, down: &dyn Fn(Scancode) -> bool| {
+            tick(nav, ctx, &mut NoPicture, 0.02, &[], Mouse::default(), down)
+        };
+        let ask = |nav: &mut Nav, ctx: &mut Ctx, request: Request| {
+            tick(nav, ctx, &none);
+            tick(nav, ctx, &esc);
+            tick(nav, ctx, &none);
+            nav.top().pause_menu().expect("Esc pauses").ask(request);
+            tick(nav, ctx, &none);
+        };
+        let timer = |nav: &mut Nav| running(nav).unwrap().run.as_ref().unwrap().timer().clone();
+
+        start(&play, &mut nav, &ctx, None, None, None);
+        let ram = running(&mut nav)
+            .expect("a Game runs")
+            .core_mut()
+            .save_ram()
+            .unwrap();
+        assert!(
+            !ram.starts_with(b"normal progress"),
+            "a Run has its own In-game Save"
+        );
+        ram[..3].copy_from_slice(b"run");
+        tick(&mut nav, &mut ctx, &none);
+        tick(&mut nav, &mut ctx, &split);
+        assert_eq!(timer(&mut nav).phase(), Phase::Running);
+
+        // The timer runs on in the Pause Menu.
+        tick(&mut nav, &mut ctx, &esc);
+        let paused = timer(&mut nav).time(Instant::now());
+        tick(&mut nav, &mut ctx, &none);
+        assert!(nav.top().pause_menu().is_some());
+        assert!(timer(&mut nav).time(Instant::now()) > paused);
+        nav.pop();
+        tick(&mut nav, &mut ctx, &none);
+
+        ask(&mut nav, &mut ctx, Request::Save(1));
+        nav.pop();
+        tick(&mut nav, &mut ctx, &none);
+        assert_eq!(attempts(), 0, "saving a state leaves the Run going");
+        let again = |nav: &mut Nav| {
+            let run = running(nav).unwrap().run.as_mut().unwrap();
+            assert_eq!(run.timer().phase(), Phase::Ready);
+            run.apply(Control::Split, Instant::now(), SystemTime::now());
+        };
+        ask(&mut nav, &mut ctx, Request::Load(1));
+        assert!(nav.top().pause_menu().is_none());
+        assert_eq!(attempts(), 1);
+        again(&mut nav);
+        ask(&mut nav, &mut ctx, Request::Restart);
+        assert_eq!(attempts(), 2);
+        again(&mut nav);
+        ask(&mut nav, &mut ctx, Request::Quit);
+        assert_eq!(attempts(), 3);
+        assert!(running(&mut nav).is_none());
+        end(&mut nav, &mut ctx);
+        assert_eq!(attempts(), 3);
+
+        for path in &normal {
+            assert_eq!(fs::read(path).unwrap(), b"normal progress", "{}", path.display());
+        }
+        let own = root.path().join("saves/gba/speedrun/160p Test Suite (World).srm");
+        assert!(fs::read(own).unwrap().starts_with(b"run"));
+        let states = root.path().join("states/gba/speedrun");
+        assert!(states.join("160p Test Suite (World).slot1.state").exists());
+        assert!(!states.join("160p Test Suite (World).resume.state").exists());
+
+        // The next Run finds the In-game Save of the last.
+        start(&play, &mut nav, &ctx, None, None, None);
+        let ram = running(&mut nav).unwrap().core_mut().save_ram().unwrap();
+        assert!(ram.starts_with(b"run"));
+        end(&mut nav, &mut ctx);
+        assert_eq!(attempts(), 3, "no Run was started");
+    }
+
     /// New frames go nowhere.
     struct NoPicture;
 
@@ -1783,6 +1954,7 @@ mod tests {
         let play = Play {
             game,
             start: Start::PowerOn,
+            run: None,
         };
         match Session::start(&play, &ctx, None, None, None) {
             Err(e) => {
@@ -2189,6 +2361,7 @@ mod tests {
         let from_slot = Play {
             game,
             start: Start::Slot(1),
+            run: None,
         };
         let mut session = Session::start(&from_slot, &ctx, gfx.gl_context(), None, Some(60.0))
             .unwrap_or_else(|e| panic!("{e}"));
@@ -2963,6 +3136,7 @@ mod tests {
         let from_slot = Play {
             game,
             start: Start::Slot(1),
+            run: None,
         };
         let mut session = Session::start(&from_slot, &ctx, gfx.gl_context(), None, Some(60.0))
             .unwrap_or_else(|e| panic!("{e}"));
@@ -3247,6 +3421,7 @@ mod tests {
         let from_slot = Play {
             game: game.clone(),
             start: Start::Slot(1),
+            run: None,
         };
         let mut session = Session::start(&from_slot, ctx, gfx.gl_context(), None, Some(60.0))
             .unwrap_or_else(|e| panic!("{e}"));
@@ -3615,6 +3790,7 @@ mod tests {
                 release_date: None,
             },
             start: Start::PowerOn,
+            run: None,
         };
         match Session::start(&play, &ctx, None, None, None) {
             Err(e) => {

@@ -8,6 +8,7 @@
 mod best;
 mod category;
 pub mod files;
+pub mod live;
 mod time;
 mod timer;
 mod xml;

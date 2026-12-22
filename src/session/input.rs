@@ -102,6 +102,10 @@ impl PadState {
         self.buttons |= 1 << button as u32;
     }
 
+    pub fn release(&mut self, button: Pad) {
+        self.buttons &= !(1 << button as u32);
+    }
+
     pub fn is_pressed(&self, button: Pad) -> bool {
         self.buttons & 1 << button as u32 != 0
     }

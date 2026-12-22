@@ -18,6 +18,17 @@ pub fn save_dir(games_root: &Path, system: &str) -> PathBuf {
     games_root.join("saves").join(system)
 }
 
+/// The folder in `saves/<system>/` and `states/<system>/` for what is written during a Run, so it
+/// never overwrites normal progress (FR-RUN-12): `speedrun`. When the System's Games have a
+/// subfolder of that name, whose normal saves go there, another name is taken.
+pub fn run_folder(games_root: &Path, system: &str) -> String {
+    let mut name = "speedrun".to_owned();
+    while games_root.join(system).join(&name).exists() {
+        name.push_str("-runs");
+    }
+    name
+}
+
 /// The folder in `system_dir` (`saves/<system>/` or `states/<system>/`) for the Game at
 /// `rel_path`: the Game's own subfolder inside its System's folder, mirrored, so Games with the
 /// same file stem in different subfolders keep separate files. Files are named by stem alone, so
@@ -30,10 +41,15 @@ pub fn game_dir(system_dir: &Path, system: &str, rel_path: &Path) -> PathBuf {
 
 /// The In-game Save file of the Game at `rel_path`.
 pub fn srm_path(games_root: &Path, system: &str, rel_path: &Path) -> PathBuf {
+    srm_in(&save_dir(games_root, system), system, rel_path)
+}
+
+/// [`srm_path`] in another save folder than the System's usual one.
+pub fn srm_in(save_dir: &Path, system: &str, rel_path: &Path) -> PathBuf {
     let stem = rel_path.file_stem().unwrap_or(rel_path.as_os_str());
     let mut name = stem.to_owned();
     name.push(".srm");
-    game_dir(&save_dir(games_root, system), system, rel_path).join(name)
+    game_dir(save_dir, system, rel_path).join(name)
 }
 
 /// The file holding the In-game Save of the Game at `rel_path`, whose Core keeps its saves the
@@ -49,12 +65,16 @@ pub fn in_game_save_path(
         InGameSaves::SaveMemory => Some(srm_path(games_root, system, rel_path)),
         InGameSaves::Shared | InGameSaves::PerApplication => None,
         InGameSaves::PerGame { extension } => {
-            let mut name = per_game_stem(rel_path);
-            name.push(".");
-            name.push(extension);
-            Some(save_dir(games_root, system).join(name))
+            Some(per_game_file(&save_dir(games_root, system), rel_path, extension))
         }
     }
+}
+
+fn per_game_file(save_dir: &Path, rel_path: &Path, extension: &str) -> PathBuf {
+    let mut name = per_game_stem(rel_path);
+    name.push(".");
+    name.push(extension);
+    save_dir.join(name)
 }
 
 /// The stem a [`InGameSaves::PerGame`] Core names its save file after: the Game file's stem
@@ -64,22 +84,15 @@ pub fn per_game_stem(rel_path: &Path) -> std::ffi::OsString {
     rel_path.file_stem().unwrap_or(rel_path.as_os_str()).to_owned()
 }
 
-/// Gives the Game at `rel_path` a new save file before its first start where its Core would
+/// Gives the Game at `rel_path` a new save file in `save_dir` before its first start where its Core would
 /// otherwise make one a Game can't use: LRPS2's memory card (`.ps2`), which LRPS2 makes
 /// unformatted and some Games hang on (see [`super::ps2_card`]). A file already there, the
 /// player's saves, is left as it is. Returns whether it wrote one.
-pub fn give_first_save(
-    kept: InGameSaves,
-    games_root: &Path,
-    system: &str,
-    rel_path: &Path,
-) -> io::Result<bool> {
+pub fn give_first_save(kept: InGameSaves, save_dir: &Path, rel_path: &Path) -> io::Result<bool> {
     let InGameSaves::PerGame { extension: "ps2" } = kept else {
         return Ok(false);
     };
-    let Some(path) = in_game_save_path(kept, games_root, system, rel_path) else {
-        return Ok(false);
-    };
+    let path = per_game_file(save_dir, rel_path, "ps2");
     if fs::symlink_metadata(&path).is_ok() {
         return Ok(false);
     }
@@ -179,7 +192,7 @@ mod tests {
         let root = tempfile::TempDir::new().unwrap();
         let kept = InGameSaves::PerGame { extension: "ps2" };
         let rel = Path::new("ps2/Game (Europe).iso");
-        assert!(give_first_save(kept, root.path(), "ps2", rel).unwrap());
+        assert!(give_first_save(kept, &save_dir(root.path(), "ps2"), rel).unwrap());
         let card = fs::read(root.path().join("saves/ps2/Game (Europe).ps2")).unwrap();
         assert_eq!(card, super::super::ps2_card::formatted());
         assert!(!tmp_path(&root.path().join("saves/ps2/Game (Europe).ps2")).exists());
@@ -192,7 +205,7 @@ mod tests {
         fs::create_dir_all(card.parent().unwrap()).unwrap();
         fs::write(&card, b"the player's saves").unwrap();
         let kept = InGameSaves::PerGame { extension: "ps2" };
-        assert!(!give_first_save(kept, root.path(), "ps2", Path::new("ps2/Game.iso")).unwrap());
+        assert!(!give_first_save(kept, &save_dir(root.path(), "ps2"), Path::new("ps2/Game.iso")).unwrap());
         assert_eq!(fs::read(&card).unwrap(), b"the player's saves");
     }
 
@@ -205,7 +218,7 @@ mod tests {
             InGameSaves::PerApplication,
             InGameSaves::PerGame { extension: "sav" },
         ] {
-            assert!(!give_first_save(kept, root.path(), "x", Path::new("x/Game.bin")).unwrap());
+            assert!(!give_first_save(kept, &save_dir(root.path(), "x"), Path::new("x/Game.bin")).unwrap());
         }
         assert!(!root.path().join("saves").exists());
     }
@@ -248,6 +261,14 @@ mod tests {
             in_game_save_path(InGameSaves::PerGame { extension: "ps2" }, root, "ps2", rel),
             Some(PathBuf::from("/g/saves/ps2/Game (Europe).ps2"))
         );
+    }
+
+    #[test]
+    fn a_runs_folder_is_never_one_a_games_normal_saves_go_in() {
+        let root = tempfile::tempdir().unwrap();
+        assert_eq!(run_folder(root.path(), "snes"), "speedrun");
+        fs::create_dir_all(root.path().join("snes/speedrun")).unwrap();
+        assert_eq!(run_folder(root.path(), "snes"), "speedrun-runs");
     }
 
     #[test]

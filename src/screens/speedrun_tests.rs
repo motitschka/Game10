@@ -86,7 +86,7 @@ fn a_controller_alone_adds_renames_and_deletes_a_category() {
 
     act(&mut page, &mut ctx, Action::Down);
     assert_eq!(page.selected, 1);
-    for dir in [Action::Up, Action::Up, Action::Right] {
+    for dir in [Action::Up, Action::Up, Action::Right, Action::Right] {
         act(&mut page, &mut ctx, dir);
     }
     assert_eq!((page.focus, page.selected), (Focus::Button(Button::Rename), 0));
@@ -303,4 +303,41 @@ fn the_page_leaves_once_its_game_is_hidden() {
     ctx.library.set_hidden(page.game.id, true).unwrap();
     ctx.revision += 1;
     assert!(matches!(page.tick(&mut ctx), Transition::Pop));
+}
+
+#[test]
+fn confirm_on_a_category_starts_its_run_on_an_embedded_system_only() {
+    let root = tempfile::tempdir().unwrap();
+    let mut ctx = Ctx::empty();
+    ctx.games_root = root.path().join("games");
+    ctx.data_dir = root.path().join("data");
+    let snes = systems::by_id("snes").unwrap();
+    let core = cores::installed_path(&ctx.data_dir, cores::for_system(snes).unwrap());
+    fs::create_dir_all(core.parent().unwrap()).unwrap();
+    fs::write(&core, "").unwrap();
+    for (system, rel, embedded) in [("snes", "snes/Alpha.sfc", true), ("ps3", "ps3/Alpha", false)] {
+        let game = GameRow {
+            id: 1,
+            system: system.into(),
+            rel_path: rel.into(),
+            title: "Alpha".into(),
+            search_title: "Alpha".into(),
+            date_added: 0,
+            last_played: None,
+            playtime_secs: 0,
+            favorite: false,
+            release_date: None,
+        };
+        let folder = files::folder(&ctx.games_root, system, Path::new(rel));
+        let path = files::create(&folder, "Alpha", "Any%", &["End"]).unwrap();
+        let mut page = SpeedrunPage::new(game.clone(), &ctx);
+        assert_eq!(page.buttons().contains(&Button::Start), embedded);
+        act(&mut page, &mut ctx, Action::Confirm);
+        let play = Play {
+            game,
+            start: Start::PowerOn,
+            run: Some(path),
+        };
+        assert_eq!(ctx.play.take(), embedded.then_some(play));
+    }
 }

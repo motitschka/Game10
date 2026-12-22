@@ -618,6 +618,7 @@ impl OptionsMenu {
         let play = Play {
             game: self.game.clone(),
             start,
+            run: None,
         };
         match launch::confirm_play(play, ctx) {
             Transition::None => Transition::Pop,
@@ -1764,6 +1765,7 @@ mod tests {
         let want = Play {
             game: games[0].clone(),
             start: Start::Slot(2),
+            run: None,
         };
         assert_eq!(ctx.play.take(), Some(want.clone()));
 
@@ -1835,6 +1837,7 @@ mod tests {
         let want = Play {
             game: games[0].clone(),
             start: Start::PowerOn,
+            run: None,
         };
         assert_eq!(ctx.play.take(), Some(want));
     }

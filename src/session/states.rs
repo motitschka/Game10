@@ -25,9 +25,23 @@ pub struct StatePaths {
 impl StatePaths {
     /// The paths for the Game at `rel_path` of `system`.
     pub fn new(games_root: &Path, system: &str, rel_path: &Path) -> StatePaths {
+        StatePaths::within(&games_root.join("states").join(system), system, rel_path)
+    }
+
+    /// The paths during a Run, which has slots of its own ([`saves::run_folder`]).
+    pub fn for_run(games_root: &Path, system: &str, rel_path: &Path) -> StatePaths {
+        let folder = saves::run_folder(games_root, system);
+        StatePaths::within(
+            &games_root.join("states").join(system).join(folder),
+            system,
+            rel_path,
+        )
+    }
+
+    fn within(system_dir: &Path, system: &str, rel_path: &Path) -> StatePaths {
         let stem = rel_path.file_stem().unwrap_or(rel_path.as_os_str());
         StatePaths {
-            dir: saves::game_dir(&games_root.join("states").join(system), system, rel_path),
+            dir: saves::game_dir(system_dir, system, rel_path),
             stem: stem.to_string_lossy().into_owned(),
         }
     }

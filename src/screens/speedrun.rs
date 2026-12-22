@@ -17,7 +17,9 @@ use super::confirm::Confirm;
 use super::details::date_label;
 use super::message::Message;
 use super::options::draw_name_panel;
-use crate::ctx::Ctx;
+use crate::cores;
+use crate::ctx::{Ctx, Play, Start};
+use crate::launch;
 use crate::library::db::GameRow;
 use crate::session::sdl::local_time;
 use crate::speedrun::files::{self, Listed};
@@ -82,6 +84,7 @@ fn history_rows() -> usize {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Button {
+    Start,
     New,
     Rename,
     Delete,
@@ -90,6 +93,7 @@ enum Button {
 impl Button {
     fn label(self) -> &'static str {
         match self {
+            Button::Start => "Start run",
             Button::New => "New category",
             Button::Rename => "Rename",
             Button::Delete => "Delete",
@@ -98,6 +102,7 @@ impl Button {
 
     fn width(self) -> f32 {
         match self {
+            Button::Start => 176.0,
             Button::New => 250.0,
             Button::Rename => 146.0,
             Button::Delete => 134.0,
@@ -108,7 +113,7 @@ impl Button {
     fn shortcut(self) -> Option<Action> {
         match self {
             Button::New => Some(Action::Options),
-            Button::Rename | Button::Delete => None,
+            Button::Start | Button::Rename | Button::Delete => None,
         }
     }
 }
@@ -376,6 +381,9 @@ impl SpeedrunPage {
     /// [`Self::press`]. Until then the page doesn't offer them.
     fn buttons(&self) -> Vec<Button> {
         let mut buttons = vec![Button::New];
+        if self.can_run() {
+            buttons.insert(0, Button::Start);
+        }
         if self.detail().is_some() {
             buttons.push(Button::Rename);
         }
@@ -404,8 +412,30 @@ impl SpeedrunPage {
         shown.map(rect).collect()
     }
 
-    fn press(&self, button: Button, ctx: &Ctx) -> Transition {
+    /// Whether the selected Category can be run: its file is readable and the Game runs in
+    /// Panthalassa's own window.
+    fn can_run(&self) -> bool {
+        let embedded = self
+            .system
+            .is_some_and(|system| cores::for_system(system).is_some());
+        embedded && self.detail().is_some()
+    }
+
+    fn start_run(&self, ctx: &mut Ctx) -> Transition {
+        let Some(entry) = self.current().filter(|_| self.can_run()) else {
+            return Transition::None;
+        };
+        let play = Play {
+            game: self.game.clone(),
+            start: Start::PowerOn,
+            run: Some(entry.path.clone()),
+        };
+        launch::confirm_play(play, ctx)
+    }
+
+    fn press(&self, button: Button, ctx: &mut Ctx) -> Transition {
         match button {
+            Button::Start => self.start_run(ctx),
             Button::New => Transition::Push(Box::new(self.new_category(ctx))),
             Button::Rename => push(self.rename(ctx)),
             Button::Delete => push(self.delete()),
@@ -756,9 +786,11 @@ impl Screen for SpeedrunPage {
         match input {
             Input::Action(Action::Back) => return Transition::Pop,
             Input::Action(Action::Confirm) => {
-                if let Focus::Button(button) = self.focus {
-                    return self.press(button, ctx);
-                }
+                return match self.focus {
+                    Focus::Button(button) => self.press(button, ctx),
+                    Focus::List => self.start_run(ctx),
+                    _ => Transition::None,
+                };
             }
             Input::Action(dir @ (Action::Up | Action::Down | Action::Left | Action::Right)) => {
                 self.move_focus(dir);
@@ -833,6 +865,8 @@ impl Screen for SpeedrunPage {
         let mut hints = Vec::new();
         if let Focus::Button(button) = self.focus {
             hints.push(Hint::new(&[Action::Confirm], button.label()));
+        } else if self.focus == Focus::List && self.can_run() {
+            hints.push(Hint::new(&[Action::Confirm], Button::Start.label()));
         }
         hints.push(Hint::new(&[Action::Back], "Back"));
         hints.push(Hint::new(&[Action::Options], Button::New.label()));

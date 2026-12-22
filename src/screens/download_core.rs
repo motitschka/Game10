@@ -327,6 +327,7 @@ mod tests {
         let play = Play {
             game: g,
             start: Start::Slot(2),
+            run: None,
         };
         let Transition::Push(mut screen) = confirm_play(play.clone(), &mut ctx) else {
             panic!("the Core download should start");

@@ -779,6 +779,7 @@ mod tests {
         let from_slot = Play {
             game: snes,
             start: Start::Slot(2),
+            run: None,
         };
         assert!(matches!(
             confirm_play(from_slot.clone(), &mut w.ctx),

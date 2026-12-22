@@ -177,6 +177,12 @@ impl PauseMenu {
         self.slot
     }
 
+    /// Asks for `request`, as choosing it in the menu does.
+    #[cfg(test)]
+    pub fn ask(&mut self, request: Request) {
+        self.request = Some(request);
+    }
+
     /// The request the player made, for the session to carry out.
     pub fn take_request(&mut self) -> Option<Request> {
         self.request.take()

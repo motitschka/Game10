@@ -1,0 +1,385 @@
+//! A Category being run: its timer, the controls that drive it (FR-RUN-5) and when its Runs are
+//! written to its file. It knows nothing about how the Game itself runs. Time is passed in.
+
+use std::fs;
+use std::path::PathBuf;
+use std::time::{Duration, Instant, SystemTime};
+
+use sdl3::gamepad::Button as Pad;
+use sdl3::keyboard::Scancode;
+
+use super::files;
+use super::timer::{Comparison, Phase, Timer};
+use crate::session::input::PadState;
+use crate::session::saves;
+
+/// A second press of Split this soon after the last one is taken for a bounce and ignored.
+const DOUBLE_PRESS: Duration = Duration::from_millis(300);
+
+/// What the runner can do to the timer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Control {
+    Split,
+    Undo,
+    Skip,
+    Reset,
+}
+
+/// Which keys and which controller button are the timer's: the one place they are listed.
+#[derive(Debug, Clone, Copy)]
+pub struct Bindings {
+    pub keys: [(Scancode, Control); 4],
+    /// Splits, and never reaches the Game during a Run.
+    pub pad_split: Pad,
+}
+
+impl Default for Bindings {
+    fn default() -> Bindings {
+        Bindings {
+            keys: [
+                (Scancode::Kp1, Control::Split),
+                (Scancode::Kp8, Control::Undo),
+                (Scancode::Kp2, Control::Skip),
+                (Scancode::Kp3, Control::Reset),
+            ],
+            // SDL's name for the Share button of Xbox pads and the Capture button of Nintendo's.
+            pad_split: Pad::Misc1,
+        }
+    }
+}
+
+/// The Category's file around a finished Run written to it, so Undo split can take that back.
+#[derive(Debug)]
+struct Kept {
+    before: Vec<u8>,
+    after: Vec<u8>,
+}
+
+#[derive(Debug)]
+pub struct LiveRun {
+    path: PathBuf,
+    category: String,
+    /// The attempts recorded before this Run.
+    attempts: u32,
+    timer: Timer,
+    bindings: Bindings,
+    /// The controls held in the last frame; `None` before the first, whose presses don't count.
+    held: Option<Vec<Control>>,
+    last_split: Option<Instant>,
+    /// Set while the finished Run on the timer is in the file already.
+    kept: Option<Kept>,
+    failed: bool,
+    /// Whether the splits panel shows over the Game (FR-RUN-11).
+    pub panel_shown: bool,
+}
+
+impl LiveRun {
+    /// Gets the Category at `path` ready to run. `Err` is the message to show.
+    pub fn new(path: PathBuf) -> Result<LiveRun, String> {
+        let category = files::load(&path).map_err(|e| format!("Can't read {}: {e}", path.display()))?;
+        let timer = Timer::new(&category, Comparison::default())
+            .ok_or_else(|| format!("{} has no Splits.", category.name()))?;
+        Ok(LiveRun {
+            path,
+            category: category.name().to_owned(),
+            attempts: category.attempt_count(),
+            timer,
+            bindings: Bindings::default(),
+            held: None,
+            last_split: None,
+            kept: None,
+            failed: false,
+            panel_shown: true,
+        })
+    }
+
+    pub fn timer(&self) -> &Timer {
+        &self.timer
+    }
+
+    pub fn category(&self) -> &str {
+        &self.category
+    }
+
+    /// The number of the Run on the timer, or of the next one.
+    pub fn attempt(&self) -> u32 {
+        self.attempts + 1
+    }
+
+    /// Whether the last Run to end couldn't be written to the Category's file.
+    pub fn failed(&self) -> bool {
+        self.failed
+    }
+
+    pub fn compare_with(&mut self, comparison: Comparison) {
+        self.timer.comparison = comparison;
+    }
+
+    /// Carries out the controls pressed since the last frame.
+    pub fn poll(
+        &mut self,
+        pads: &[(usize, PadState)],
+        down: impl Fn(Scancode) -> bool,
+        now: Instant,
+        date: SystemTime,
+    ) {
+        let keys = self.bindings.keys.iter().filter(|(key, _)| down(*key));
+        let mut held: Vec<Control> = keys.map(|(_, control)| *control).collect();
+        if pads
+            .iter()
+            .any(|(_, pad)| pad.is_pressed(self.bindings.pad_split))
+        {
+            held.push(Control::Split);
+        }
+        let before = self.held.replace(held.clone()).unwrap_or_else(|| held.clone());
+        held.dedup();
+        for control in held.into_iter().filter(|control| !before.contains(control)) {
+            self.apply(control, now, date);
+        }
+    }
+
+    /// `pads` as the Game may see them: without the Split button.
+    pub fn for_game(&self, pads: &[(usize, PadState)]) -> Vec<(usize, PadState)> {
+        let mut pads = pads.to_vec();
+        for (_, pad) in &mut pads {
+            pad.release(self.bindings.pad_split);
+        }
+        pads
+    }
+
+    pub fn apply(&mut self, control: Control, now: Instant, date: SystemTime) {
+        match control {
+            Control::Split => {
+                let bounce = |last| now.saturating_duration_since(last) < DOUBLE_PRESS;
+                if self.last_split.is_some_and(bounce) {
+                    return;
+                }
+                self.last_split = Some(now);
+                let running = self.timer.phase() == Phase::Running;
+                self.timer.split(now, date);
+                if running && self.timer.phase() == Phase::Finished {
+                    self.keep(now);
+                }
+            }
+            Control::Undo => {
+                if self.take_back() {
+                    self.timer.undo();
+                }
+            }
+            Control::Skip => self.timer.skip(),
+            Control::Reset => self.end(now),
+        }
+    }
+
+    /// Writes the Run that just finished at once, so a crash can't lose it. The timer keeps it
+    /// until it is reset. When this fails, [`LiveRun::end`] tries again.
+    fn keep(&mut self, now: Instant) {
+        let Some(run) = self.timer.clone().reset(now) else {
+            return;
+        };
+        let written = fs::read(&self.path)
+            .map_err(Into::into)
+            .and_then(|before| files::record(&self.path, &run).map(|category| (before, category)));
+        match written {
+            Ok((before, category)) => {
+                let after = category.to_lss().into_bytes();
+                self.kept = Some(Kept { before, after });
+            }
+            Err(e) => eprintln!("panthalassa: can't write the Run to {}: {e}", self.path.display()),
+        }
+        self.failed = self.kept.is_none();
+    }
+
+    /// Takes a finished Run out of the file again, as it is going on. Returns whether the Run on
+    /// the timer isn't in the file now: when something else changed the file since, or it can't be
+    /// written, the Run stays in it, and stays finished.
+    fn take_back(&mut self) -> bool {
+        let Some(kept) = &self.kept else { return true };
+        let same = fs::read(&self.path).is_ok_and(|now| now == kept.after);
+        if !same || saves::write(&self.path, &kept.before).is_err() {
+            eprintln!("panthalassa: can't take the Run out of {}", self.path.display());
+            return false;
+        }
+        self.kept = None;
+        true
+    }
+
+    /// Ends the Run on the timer, if one is going: writes it to the Category's file, unless it is
+    /// there already, and gets ready for the next one.
+    pub fn end(&mut self, now: Instant) {
+        self.last_split = None;
+        let Some(run) = self.timer.reset(now) else { return };
+        if self.kept.take().is_none() {
+            let recorded = files::record(&self.path, &run);
+            self.failed = recorded.is_err();
+            if let Err(e) = recorded {
+                eprintln!("panthalassa: can't write the Run to {}: {e}", self.path.display());
+            }
+        }
+        // Without a readable file the timer goes on with the Splits it has.
+        if let Ok(category) = files::load(&self.path)
+            && let Some(timer) = Timer::new(&category, self.timer.comparison)
+        {
+            self.timer = timer;
+            self.category = category.name().to_owned();
+            self.attempts = category.attempt_count();
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::TimeSpan;
+    use super::*;
+    use std::time::UNIX_EPOCH;
+
+    struct Bench {
+        _root: tempfile::TempDir,
+        path: PathBuf,
+        run: LiveRun,
+        zero: Instant,
+    }
+
+    impl Bench {
+        fn new() -> Bench {
+            let root = tempfile::tempdir().unwrap();
+            let path = files::create(root.path(), "Alpha", "Any%", &["One", "Two", "End"]).unwrap();
+            let mut run = LiveRun::new(path.clone()).unwrap();
+            let zero = Instant::now();
+            run.poll(&[], |_| false, zero, UNIX_EPOCH);
+            Bench {
+                _root: root,
+                path,
+                run,
+                zero,
+            }
+        }
+
+        fn at(&self, millis: u64) -> Instant {
+            self.zero + Duration::from_millis(millis)
+        }
+
+        /// Presses `key` at `millis` and lets it go.
+        fn key(&mut self, key: Scancode, millis: u64) {
+            let now = self.at(millis);
+            self.run.poll(&[], |k| k == key, now, UNIX_EPOCH);
+            self.run.poll(&[], |k| k == key, now, UNIX_EPOCH); // Held: only one press.
+            self.run.poll(&[], |_| false, now, UNIX_EPOCH);
+        }
+
+        fn times(&self) -> Vec<Option<TimeSpan>> {
+            self.run.timer.rows().iter().map(|row| row.time).collect()
+        }
+
+        /// The attempts in the file, and its Personal Best in milliseconds.
+        fn file(&self) -> (u32, Option<TimeSpan>) {
+            let category = files::load(&self.path).unwrap();
+            (category.attempt_count(), category.personal_best())
+        }
+    }
+
+    const fn ms(millis: i64) -> Option<TimeSpan> {
+        Some(TimeSpan::from_millis(millis))
+    }
+
+    #[test]
+    fn the_numpad_splits_undoes_skips_and_resets() {
+        let mut bench = Bench::new();
+        bench.key(Scancode::Kp1, 0);
+        bench.key(Scancode::Kp1, 1000);
+        assert_eq!(bench.times(), [ms(1000), None, None]);
+        bench.key(Scancode::Kp8, 1500);
+        assert_eq!(bench.times(), [None; 3]);
+        bench.key(Scancode::Kp2, 2000);
+        bench.key(Scancode::Kp1, 3000);
+        assert_eq!(bench.times(), [None, ms(3000), None]);
+        assert_eq!(bench.file(), (0, None));
+        bench.key(Scancode::Kp3, 4000);
+        assert_eq!((bench.run.timer.phase(), bench.run.attempt()), (Phase::Ready, 2));
+        bench.key(Scancode::Kp3, 5000); // Nothing to reset.
+        assert_eq!(bench.file(), (1, None));
+    }
+
+    #[test]
+    fn the_controllers_split_button_splits_and_is_kept_from_the_game() {
+        let mut bench = Bench::new();
+        let mut pad = PadState::default();
+        pad.press(Pad::Misc1);
+        pad.press(Pad::South);
+        for (pads, millis) in [(vec![(1, pad)], 0), (vec![], 500), (vec![(1, pad)], 1000)] {
+            let now = bench.at(millis);
+            bench.run.poll(&pads, |_| false, now, UNIX_EPOCH);
+        }
+        assert_eq!(bench.times()[0], ms(1000));
+        let seen = bench.run.for_game(&[(1, pad)])[0].1;
+        assert!(seen.is_pressed(Pad::South) && !seen.is_pressed(Pad::Misc1));
+    }
+
+    #[test]
+    fn a_control_held_as_the_game_starts_and_a_bouncing_split_do_nothing() {
+        let mut bench = Bench::new();
+        bench.run.held = None;
+        bench.key(Scancode::Kp1, 0);
+        assert_eq!(bench.run.timer.phase(), Phase::Ready);
+        bench.key(Scancode::Kp1, 1000);
+        bench.key(Scancode::Kp1, 1299);
+        assert_eq!(bench.times()[0], None);
+        bench.key(Scancode::Kp1, 1300);
+        assert_eq!(bench.times()[0], ms(300));
+    }
+
+    fn finish(bench: &mut Bench) {
+        for millis in [0, 1000, 2000, 3000] {
+            bench.key(Scancode::Kp1, millis);
+        }
+    }
+
+    #[test]
+    fn a_finished_run_is_in_the_file_at_once_and_only_once() {
+        let mut bench = Bench::new();
+        finish(&mut bench);
+        assert_eq!(bench.file(), (1, ms(3000)));
+        assert_eq!(bench.run.attempt(), 1, "still on the timer");
+        bench.run.end(bench.at(9000));
+        bench.run.end(bench.at(9000));
+        assert_eq!(bench.file(), (1, ms(3000)));
+        assert_eq!(bench.run.timer.personal_best(), ms(3000));
+    }
+
+    #[test]
+    fn undoing_the_last_split_takes_the_run_out_of_the_file() {
+        let mut bench = Bench::new();
+        let untouched = fs::read(&bench.path).unwrap();
+        finish(&mut bench);
+        bench.key(Scancode::Kp8, 3500);
+        assert_eq!(fs::read(&bench.path).unwrap(), untouched);
+        bench.key(Scancode::Kp1, 4000);
+        assert_eq!(bench.file(), (1, ms(4000)));
+    }
+
+    #[test]
+    fn a_finished_run_stays_when_its_file_changed_since() {
+        let mut bench = Bench::new();
+        finish(&mut bench);
+        let mut category = files::load(&bench.path).unwrap();
+        category.rename("100%");
+        files::save(&bench.path, &category).unwrap();
+        bench.key(Scancode::Kp8, 3500);
+        assert_eq!(bench.run.timer.phase(), Phase::Finished);
+        bench.run.end(bench.at(4000));
+        assert_eq!((bench.file(), bench.run.category()), ((1, ms(3000)), "100%"));
+    }
+
+    #[test]
+    fn a_run_that_cannot_be_written_says_so_until_one_can() {
+        let mut bench = Bench::new();
+        let file = fs::read(&bench.path).unwrap();
+        fs::remove_file(&bench.path).unwrap();
+        finish(&mut bench);
+        assert!(bench.run.failed());
+        fs::write(&bench.path, file).unwrap();
+        bench.key(Scancode::Kp3, 4000);
+        assert!(!bench.run.failed());
+        assert_eq!(bench.file(), (1, ms(3000)));
+    }
+}

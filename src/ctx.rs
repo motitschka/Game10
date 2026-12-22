@@ -21,6 +21,8 @@ use crate::ui::input::{ButtonStyle, InputKind};
 pub struct Play {
     pub game: GameRow,
     pub start: Start,
+    /// The Category file to do a Run of (FR-RUN-10), always from power-on: `start` is not used.
+    pub run: Option<PathBuf>,
 }
 
 /// Where a Game starts. Its In-game Save is loaded either way.
@@ -51,6 +53,7 @@ impl Play {
         Play {
             game,
             start: Start::Resume,
+            run: None,
         }
     }
 }
