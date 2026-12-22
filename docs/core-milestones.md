@@ -15,7 +15,7 @@ Cores: [roadmap-external-systems.md](roadmap-external-systems.md),
 | M9 | Switch: Restart and Delete save data | Merged into `main` (2026-12-22); manual checks left | `m9-switch-saves` |
 | M10 | PS3 inside Panthalassa | Not started | `m10-ps3` |
 | M11 | PS4 inside Panthalassa | Not started | `m11-ps4` |
-| M12 | Wii U inside Panthalassa | W1 and W2 done; W3 left | `m12-wiiu` |
+| M12 | Wii U inside Panthalassa | W1 and W2 done; W3: code done, docs, mockups and smoke shots left | `m12-wiiu` |
 | M13 | Switch: a Core of our own | Merged into `main` (2026-11-23); manual checks left | `m13-switch-core` |
 
 The owner's order for the new Systems is PS3, then PS4, then Wii U. M9 doesn't depend on them, and
@@ -346,6 +346,11 @@ touch weren't tried.
     a move. Between touches Panthalassa now answers with a pointer let go at 0, 0, which Cemu takes for a
     lifted finger, and no arrow shows (`MouseTouch::Touches`; DS and 3DS are as before).
   - The right stick and L3 stay the Game's: no stick cursor on Wii U.
+- **W3, the code (2026-12-22):** Cemu is gone from `src/emulators.rs` and the tests, which use PS3 or PS4 as
+  the example of an External System; ADR 0024. A `keys.txt` in the player's folder counts only once it has a
+  key line that isn't the example key of Cemu's template (`BiosFiles::DiscKeys`; the example key is known by
+  its SHA-256, so no key is in the source). Left: requirements, README, changelog, roadmap, manual checks,
+  mockups, smoke shots.
 - Settings → Cores has one line per Core now and holds fifteen; a sixteenth needs a new layout.
 - The emulator mockups (03, 09, 10, 18, 26, 27) still show Wii U with Cemu as its Standalone Emulator,
   and the README still lists it so: both are W3's.

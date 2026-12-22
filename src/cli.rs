@@ -448,12 +448,12 @@ mod tests {
     fn no_missing_emulators_flag_leaves_everything_installed() {
         let options = parse(shot_args("--screenshot o.bmp")).unwrap();
         let emulators = options.screenshot.unwrap().missing_emulators;
-        assert_eq!(emulators.missing(systems::by_id("wiiu").unwrap()), None);
+        assert_eq!(emulators.missing(systems::by_id("ps3").unwrap()), None);
     }
 
     #[test]
     fn missing_emulators_without_screenshot_is_an_error() {
-        let err = parse(args("--missing-emulators wiiu")).unwrap_err();
+        let err = parse(args("--missing-emulators ps3")).unwrap_err();
         assert!(err.contains("--screenshot"), "{err}");
     }
 

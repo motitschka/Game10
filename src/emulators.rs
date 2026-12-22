@@ -26,13 +26,6 @@ pub struct Emulator {
 /// Stands for the Game's file in [`Emulator::args`].
 pub const PATH: &str = "{path}";
 
-pub static CEMU: Emulator = Emulator {
-    name: "Cemu",
-    flatpak_id: "info.cemu.Cemu",
-    args: &["-f", "-g", PATH],
-    folder_file: &[&["code", "*.rpx"]],
-    stays_open: false,
-};
 pub static RPCS3: Emulator = Emulator {
     name: "RPCS3",
     flatpak_id: "net.rpcs3.RPCS3",
@@ -163,18 +156,18 @@ mod tests {
 
     #[test]
     fn install_command_names_the_flathub_id() {
-        assert_eq!(CEMU.install_command(), "flatpak install flathub info.cemu.Cemu");
+        assert_eq!(RPCS3.install_command(), "flatpak install flathub net.rpcs3.RPCS3");
     }
 
     #[test]
     fn a_missing_flatpak_marks_only_its_systems() {
-        let list = "net.shadps4.shadPS4\n\ninfo.cemu.Cemu\n";
+        let list = "net.shadps4.shadPS4\n\norg.gnome.Calculator\n";
         let emulators = Emulators::from_installed(parse_flatpak_list(list));
-        assert_eq!(emulators.missing(by_id("wiiu").unwrap()), None);
         assert_eq!(emulators.missing(by_id("ps4").unwrap()), None);
         assert_eq!(emulators.missing(by_id("ps3").unwrap()), Some(&RPCS3));
-        // Switch plays inside Panthalassa (ADR 0019): it never misses an emulator.
+        // Switch (ADR 0019) and Wii U (ADR 0024) play inside Panthalassa: they never miss an emulator.
         assert_eq!(emulators.missing(by_id("switch").unwrap()), None);
+        assert_eq!(emulators.missing(by_id("wiiu").unwrap()), None);
     }
 
     #[test]
