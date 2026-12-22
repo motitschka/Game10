@@ -27,7 +27,7 @@ mkdir -p "$root/empty"
 # A Games Root whose SNES Console Page has enough empty dummy Games to fill rows of covers.
 mkdir -p "$root/grid/snes"
 for i in $(seq -w 1 20); do : > "$root/grid/snes/Game $i.sfc"; done
-# A Games Root for the Speedrun Page: a Game with three Categories and a file that can't be read, and
+# A Games Root for the Speedrun Page: a Game with four Categories and a file that can't be read, and
 # one without any. The times are made up.
 splits="$root/speedrun/splits/snes/Super Mario World (USA)"
 mkdir -p "$root/speedrun/snes" "$splits"
@@ -59,6 +59,7 @@ lss "11 Exit" 143 "09/28/2026=29:10.02 10/01/2026=28:02.77 10/03/2026=27:35.19 1
     > "$splits/11 Exit.lss"
 lss "96 Exit" 3 "" "Yoshi's Island" "Finish" > "$splits/96 Exit.lss"
 lss "0 Exit" 61 "10/02/2026=01:02.84" "Finish=01:02.84=01:02.84" > "$splits/0 Exit.lss"
+lss "All Castles" 0 "" "Split "{1..12} > "$splits/All Castles.lss"
 echo "<Run" > "$splits/Broken.lss"
 printf 'games_root = "%s/speedrun"\n' "$root" > "$root/speedrun.toml"
 printf 'games_root = "%s/games"\n' "$root" > "$root/cfg.toml"
@@ -162,10 +163,16 @@ shot m7-details "$root/speedrun.toml" "$details"
 shot m7-speedrun "$root/speedrun.toml" "$details,sort,down"
 shot m7-speedrun-no-runs "$root/speedrun.toml" "$details,sort,down,down"
 shot m7-speedrun-history "$root/speedrun.toml" "$details,sort,down,right,down,down"
-shot m7-speedrun-broken "$root/speedrun.toml" "$details,sort,down,down,down"
+shot m7-speedrun-broken "$root/speedrun.toml" "$details,sort,down,down,down,down"
 shot m7-speedrun-empty "$root/speedrun.toml" "nexttab,right,right,confirm,right,confirm,sort"
 shot m7-speedrun-new "$root/speedrun.toml" "$details,sort,options,confirm"
-shot m7-speedrun-delete "$root/speedrun.toml" "$details,sort,up,right,right,confirm"
+shot m7-speedrun-delete "$root/speedrun.toml" "$details,sort,up,right,right,right,confirm"
+# The Splits editor: the third Split selected, a long list scrolled to its end, naming a new Split, and
+# removing one with times
+shot m7-splits "$root/speedrun.toml" "$details,sort,down,sort,down,down"
+shot m7-splits-long "$root/speedrun.toml" "$details,sort,down,down,down,sort$(printf ',down%.0s' {1..11})"
+shot m7-splits-add "$root/speedrun.toml" "$details,sort,down,sort,down,down,sort,confirm"
+shot m7-splits-remove "$root/speedrun.toml" "$details,sort,down,sort,down,down,options"
 shot m5-favorite-replace "$root/cfg.toml" "$(printf ',options,confirm,right%.0s' {1..5}),options,confirm,down"
 shot m5-load-state "$root/cfg.toml" "nexttab,right,right,confirm,confirm,options,down,confirm"
 # Choose artwork: offline, without --artwork, the picker says it needs a SteamGridDB API key. This
@@ -295,6 +302,8 @@ shot tall-rename "$root/cfg.toml" \
     "options,down,down,down,down,confirm$(printf ',options%.0s' {1..40}),down,down,confirm,$(printf 'right,%.0s' {1..7})confirm,up,left,confirm,sort,up" \
     "${tall[@]}"                                                                         # m5-rename
 shot tall-controller-test "$root/cfg.toml" "" --screen controller-test "${tall[@]}"     # m6-controller-test
+shot tall-speedrun "$root/speedrun.toml" "$details,sort,down" "${tall[@]}"              # m7-speedrun
+shot tall-splits "$root/speedrun.toml" "$details,sort,down,sort,down,down" "${tall[@]}" # m7-splits
 shot tall-settings-reset "$root/cfg.toml" "settings,right,down,down,down,confirm" "${tall[@]}" # m6-settings-reset
 shot tall-settings-key "$root/cfg.toml" "settings,down,right,confirm,text:abcdef0123456789" \
     "${tall[@]}"                                                                         # m6-settings-key
