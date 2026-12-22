@@ -171,3 +171,19 @@ The Switch controller in PlayStation Games is checked in section 5.
 - [ ] An N64 Game that draws a black border of its own (e.g. Banjo-Kazooie) on that screen: a few
       seconds after its picture appears, the picture grows once to fill the whole height, not
       stretched, and stays that size through fades and black loading screens (ADR 0021).
+
+## 13. The Timer Window of a Run (M7)
+
+- [ ] Start a Run from the Speedrun Page: the Timer Window opens beside Panthalassa's own window, and whether
+      Panthalassa's window keeps the focus or the desktop gives it to the new one, the Game takes keys at
+      once. (FR-RUN-9)
+- [ ] Click the Timer Window, then play with the keyboard: the Game, Split and the other timer keys all
+      still work, and no key stays held after switching between the windows. (FR-RUN-10)
+- [ ] With the Timer Window focused, a controller still plays the Game and its Split button splits.
+- [ ] A Run of an N64, GameCube or PS2 Game with both windows open, also on a second screen with another
+      refresh rate: full speed, no stutter, and the sound doesn't crackle. Cover or minimise the Timer
+      Window too: the Game keeps its speed.
+- [ ] Resize the Timer Window, end the Run and start another: it opens at that size. On X11 it also opens
+      where it was; on Wayland the desktop chooses the place.
+- [ ] Close the Timer Window during a Run: the Game and its timer go on. Close Panthalassa's own window with
+      the Timer Window open: both go, and the Run is in the history once.

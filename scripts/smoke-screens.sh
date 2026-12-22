@@ -199,6 +199,9 @@ snes_run="$details,sort,confirm,wait:120,$run"
 run_files
 shot m7-run "$root/run.toml" "$snes_run"
 shot m7-run-wide "$root/run.toml" "nexttab,left,left,left,left,confirm,confirm,sort,confirm,wait:900,$run"
+# The Timer Window of the same Run
+run_files
+shot m7-timer-window "$root/run.toml" "$snes_run" --timer-window
 run_files
 shot m7-run-pause "$root/run.toml" "$snes_run,back,down"
 # Settings → Speedrun controls, and waiting for a new Split button
