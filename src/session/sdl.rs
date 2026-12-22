@@ -27,7 +27,7 @@ use crate::cores::{self, CoreInfo, GlKind, WiiController};
 use crate::ctx::{self, Ctx, Play, Start};
 use crate::launch::{self, FAILED_TITLE};
 use crate::library::db::GameRow;
-use crate::libretro::{Core, CoreDirs, CoreSetup, Frame, GlHost, PortDevice, Stick};
+use crate::libretro::{self, Core, CoreDirs, CoreSetup, Frame, GlHost, PortDevice, Stick};
 use crate::screens::message::Message;
 use crate::screens::pause::{PauseMenu, RUN_CONTROLS, Request, RunInfo, SlotInfo};
 use crate::screens::splits_panel;
@@ -296,6 +296,7 @@ struct LoadAgain {
     reread_timing: bool,
     address_window: bool,
     boot_before_unload: bool,
+    private_copy: Option<PathBuf>,
     /// The Core's name and the Display Title, for the message when it can't load again.
     core_name: &'static str,
 }
@@ -308,6 +309,7 @@ impl LoadAgain {
             reread_timing: self.reread_timing,
             address_window: self.address_window,
             boot_before_unload: self.boot_before_unload,
+            private_copy: self.private_copy.as_deref(),
         }
     }
 }
@@ -381,8 +383,12 @@ impl Session {
             .map_err(|e| StartError::generic(fail(&format!("Can't write its memory card: {e}"))))?;
         let game_path = root.join(&game.rel_path);
         // This load and a restart's take the same values, so that a restarted Game plays the same.
+        let core_path = cores::installed_path(&ctx.data_dir, core_info);
+        // The data dir holds the installed Cores, so libraries can be loaded from it.
+        let private_copy =
+            libretro::first_had_another_save_folder(&core_path, &dirs.save).then(|| ctx.data_dir.clone());
         let load = LoadAgain {
-            core_path: cores::installed_path(&ctx.data_dir, core_info),
+            core_path,
             dirs,
             options: core_options(ctx, system, core_info, &game_path),
             game_path,
@@ -390,6 +396,7 @@ impl Session {
             reread_timing: core_info.rereads_timing(),
             address_window: core_info.needs_address_window(),
             boot_before_unload: core_info.boots_before_unload(),
+            private_copy,
             core_name: core_info.name,
         };
         // When the Core says why (a missing BIOS, an encrypted dump), that is the reason shown
@@ -1873,6 +1880,208 @@ mod tests {
         assert!(ram.starts_with(b"run"));
         end(&mut nav, &mut ctx);
         assert_eq!(attempts(), 3, "no Run was started");
+    }
+
+    /// Without room for the private copy that keeps a Run's saves apart (here: nothing to copy), the
+    /// Game doesn't start and the player is told. The library first loaded, which might still write to
+    /// the normal saves, would open again even now that its file is gone.
+    #[test]
+    fn a_run_whose_core_cant_be_copied_does_not_start() {
+        use crate::speedrun::files;
+
+        let _serial = serial();
+        let (root, data) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+        let mut ctx = Ctx::empty();
+        ctx.games_root = root.path().to_path_buf();
+        ctx.data_dir = data.path().to_path_buf();
+        let core = cores::installed_path(data.path(), &cores::MESEN);
+        fs::create_dir_all(core.parent().unwrap()).unwrap();
+        crate::libretro::tests::write_library(&core);
+        let game = GameRow {
+            system: "nes".into(),
+            rel_path: "nes/Alpha.nes".into(),
+            ..ps2_game("x.iso")
+        };
+        let path = files::create(root.path(), "Alpha", "Any%", &["End"]).unwrap();
+        let normal = Play::resume(game.clone());
+        let run = Play {
+            run: Some(path),
+            ..Play::resume(game)
+        };
+        let failure = |play: &Play| match Session::start(play, &ctx, None, None, None) {
+            Err(e) => e.message,
+            Ok(_) => panic!("libgcc is no Core"),
+        };
+
+        assert!(failure(&normal).contains("is not a libretro Core"));
+        assert!(
+            failure(&run).contains("is not a libretro Core"),
+            "its copy opens too"
+        );
+        fs::remove_file(&core).unwrap();
+        assert!(failure(&normal).contains("is not a libretro Core"));
+        let told = failure(&run);
+        assert!(told.contains("Can't copy the Core"), "{told}");
+        let left = fs::read_dir(data.path()).unwrap().flatten();
+        assert!(
+            !left
+                .into_iter()
+                .any(|e| e.path().extension().is_some_and(|e| e == "so"))
+        );
+    }
+
+    /// Everything under `dir`, files with their contents' hash, but for the Runs' folder.
+    fn files_in(dir: &Path) -> std::collections::BTreeMap<PathBuf, u64> {
+        use std::hash::{DefaultHasher, Hash, Hasher};
+        let mut found = std::collections::BTreeMap::new();
+        for entry in fs::read_dir(dir).into_iter().flatten().flatten() {
+            let path = entry.path();
+            if entry.file_type().unwrap().is_dir() {
+                if entry.file_name() != "speedrun" {
+                    found.extend(files_in(&path));
+                    found.insert(path, 0);
+                }
+            } else {
+                let mut h = DefaultHasher::new();
+                fs::read(&path).unwrap().hash(&mut h);
+                found.insert(path, h.finish());
+            }
+        }
+        found
+    }
+
+    /// Plays `game` normally, in a Run and normally again in this process (FR-RUN-12): its Core shows
+    /// a picture and writes its files each time, and only in the folder that belongs to it.
+    fn assert_a_run_keeps_its_saves_apart(gfx: &mut Gfx<'_>, ctx: &Ctx, game: &GameRow) {
+        use crate::speedrun::files;
+
+        let root = &ctx.games_root;
+        let normal_dir = saves::save_dir(root, &game.system);
+        let run_dir = normal_dir.join("speedrun");
+        let splits = files::folder(root, &game.system, Path::new(&game.rel_path));
+        let category = files::create(&splits, "Alpha", "Any%", &["End"]).unwrap();
+        let shot = root.join("shot.bmp");
+        let mut play = |run: Option<PathBuf>, when: &str| {
+            let play = Play {
+                game: game.clone(),
+                start: Start::PowerOn,
+                run,
+            };
+            let mut session = Session::start(&play, ctx, gfx.gl_context(), None, Some(60.0))
+                .unwrap_or_else(|e| panic!("{} {when}: {e}", game.system));
+            until_it_draws(|| {
+                assert!(!session.tick(gfx, 1.0 / 60.0, &[], Mouse::default(), |_| false));
+                session.core().frame().is_black()
+            });
+            assert_a_picture(&shown(&mut session, gfx, ctx, &shot), when);
+            drop(session);
+        };
+
+        play(None, "normal");
+        let normal = files_in(&normal_dir);
+        assert!(!normal.is_empty(), "{} writes files of its own", game.system);
+        assert!(!run_dir.exists(), "normal play left the Runs' folder alone");
+        play(Some(category), "in a Run");
+        assert_eq!(files_in(&normal_dir), normal, "a Run changed the normal saves");
+        let run = files_in(&run_dir);
+        let names = |files: &std::collections::BTreeMap<PathBuf, u64>, dir: &Path| -> Vec<PathBuf> {
+            let inside = files.keys().map(|path| path.strip_prefix(dir).unwrap());
+            // PPSSPP makes a folder PSP, unless the one it is given has that name.
+            let inside = inside.map(|path| path.strip_prefix("PSP").unwrap_or(path));
+            let inside = inside.filter(|path| *path != Path::new(""));
+            inside.map(Path::to_path_buf).collect()
+        };
+        let own = names(&normal, &normal_dir);
+        assert_eq!(
+            names(&run, &run_dir),
+            own,
+            "a Run writes all its files in its own folder"
+        );
+
+        // Gone, the normal files show where the Core writes them next.
+        for path in normal.keys().filter(|path| path.parent() == Some(&normal_dir)) {
+            if path.is_dir() {
+                fs::remove_dir_all(path).unwrap();
+            } else {
+                fs::remove_file(path).unwrap();
+            }
+        }
+        play(None, "normal again");
+        assert!(
+            !files_in(&normal_dir).is_empty(),
+            "normal play writes in its folder"
+        );
+        assert_eq!(files_in(&run_dir), run, "normal play changed a Run's saves");
+    }
+
+    /// Azahar keeps the save folder it is first given for as long as its library stays loaded, which
+    /// is until Panthalassa quits.
+    #[test]
+    #[ignore = "needs /home/matei/Panthalassa/.testdata"]
+    fn hw_azahar_keeps_the_saves_of_a_run_apart_from_normal_play() {
+        use crate::ui::text::Fonts;
+
+        let _serial = serial();
+        let (_root, _data, ctx, game) = three_ds_world();
+        let (_sdl, canvas) = offscreen_renderer();
+        let creator = canvas.texture_creator();
+        let mut gfx = Gfx::new(canvas, &creator, Fonts::new().unwrap());
+        assert_a_run_keeps_its_saves_apart(&mut gfx, &ctx, &game);
+    }
+
+    /// The same for other Cores that write files of their own. Dolphin's Wii side and swigino keep
+    /// them apart too, but take half a minute to play three times each.
+    #[test]
+    #[ignore = "needs /home/matei/Panthalassa/.testdata"]
+    fn hw_other_cores_keep_the_saves_of_a_run_apart_from_normal_play() {
+        use crate::ui::text::Fonts;
+
+        let _serial = serial();
+        let (_sdl, canvas) = offscreen_renderer();
+        let creator = canvas.texture_creator();
+        let mut gfx = Gfx::new(canvas, &creator, Fonts::new().unwrap());
+        for system in ["gc", "psp", "nds"] {
+            let (_root, _data, ctx, game) = match system {
+                "psp" => copied_world("psp", "CMFileManager", "psp/CMFileManager/EBOOT.PBP"),
+                "nds" => copied_world(
+                    "nds",
+                    "Homebrew Menu (World).nds",
+                    "nds/Homebrew Menu (World).nds",
+                ),
+                _ => dolphin_world(system),
+            };
+            assert_a_run_keeps_its_saves_apart(&mut gfx, &ctx, &game);
+        }
+    }
+
+    /// A Games Root holding `item`, a file or a folder of files, from `.testdata`'s `system` Games,
+    /// a data dir with the test data's Cores and system files, and the row of the Game at `rel_path`.
+    fn copied_world(system: &str, item: &str, rel_path: &str) -> (TempDir, TempDir, Ctx, GameRow) {
+        let (root, data) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+        let from = Path::new(TESTDATA).join("games").join(system).join(item);
+        let to = root.path().join(system).join(item);
+        if from.is_dir() {
+            fs::create_dir_all(&to).unwrap();
+            for entry in fs::read_dir(&from).unwrap().flatten() {
+                fs::copy(entry.path(), to.join(entry.file_name())).unwrap();
+            }
+        } else {
+            fs::create_dir_all(to.parent().unwrap()).unwrap();
+            fs::copy(&from, &to).unwrap();
+        }
+        for dir in ["cores", "system"] {
+            std::os::unix::fs::symlink(Path::new(TESTDATA).join("data").join(dir), data.path().join(dir))
+                .unwrap();
+        }
+        let mut ctx = Ctx::empty();
+        ctx.games_root = root.path().to_path_buf();
+        ctx.data_dir = data.path().to_path_buf();
+        let game = GameRow {
+            system: system.into(),
+            rel_path: rel_path.into(),
+            ..ps2_game("x.iso")
+        };
+        (root, data, ctx, game)
     }
 
     /// The Pause Menu's items during a Run, chosen with a controller (FR-RUN-11): each does its

@@ -7,12 +7,14 @@ use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
+use tempfile::TempDir;
+
 use super::ffi::{
     self, Api, AudioSampleBatchFn, EnvironmentFn, InputStateFn, RetroGameInfo, RetroSystemAvInfo,
     RetroSystemInfo, VideoRefreshFn,
 };
 use super::tests::serial;
-use super::{Button, Claim, Core, CoreDirs, CoreSetup, InputState};
+use super::{Button, Claim, Core, CoreDirs, CoreError, CoreSetup, InputState};
 
 /// The callbacks the host handed the fake Core.
 static AUDIO_BATCH: Mutex<Option<AudioSampleBatchFn>> = Mutex::new(None);
@@ -532,4 +534,82 @@ fn a_game_that_never_draws_is_unloaded_when_its_time_to_boot_is_up() {
     core.ran = super::BOOT_FRAMES - 2;
     drop(core);
     assert_eq!(calls(), ["run", "run", "unload"]);
+}
+
+#[test]
+fn each_private_copy_of_a_core_has_its_own_name_and_none_is_left_behind() {
+    let _serial = serial();
+    let (cores, copies) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+    let installed = cores.path().join("x_libretro.so");
+    std::fs::write(&installed, "not a library").unwrap();
+    let names = [(); 2].map(|()| {
+        let copy = super::copy_core(&installed, copies.path()).unwrap();
+        assert_eq!(std::fs::read(&copy).unwrap(), b"not a library");
+        copy.to_path_buf()
+    });
+    assert_ne!(names[0], names[1]);
+
+    let load = |dir: &std::path::Path| {
+        let dirs = CoreDirs {
+            system: copies.path().to_path_buf(),
+            save: copies.path().to_path_buf(),
+        };
+        let setup = CoreSetup {
+            private_copy: Some(dir),
+            ..Default::default()
+        };
+        Core::load(&installed, &copies.path().join("game"), dirs, setup, None).err()
+    };
+    let failed = load(copies.path());
+    assert!(
+        matches!(&failed, Some(CoreError::Open(path, _)) if *path == installed),
+        "{failed:?}"
+    );
+    let failed = load(&copies.path().join("missing"));
+    assert!(
+        matches!(&failed, Some(CoreError::Copy(path, _)) if *path == installed),
+        "{failed:?}"
+    );
+    assert_eq!(std::fs::read_dir(copies.path()).unwrap().count(), 0);
+    assert_eq!(std::fs::read_dir(cores.path()).unwrap().count(), 1);
+}
+
+/// A Core that goes on using the save folder it was first given (Azahar) must get a private copy for
+/// every other one: the first load decides, and one from a copy doesn't count.
+#[test]
+fn a_cores_first_save_folder_is_remembered() {
+    let _serial = serial();
+    let dir = TempDir::new().unwrap();
+    let installed = dir.path().join("x_libretro.so");
+    super::tests::write_library(&installed);
+    let linked = dir.path().join("linked.so");
+    std::os::unix::fs::symlink(&installed, &linked).unwrap();
+    let (normal, run) = (Path::new("/saves/3ds"), Path::new("/saves/3ds/speedrun"));
+    let load = |save: &Path, private_copy| {
+        let dirs = CoreDirs {
+            system: "/nonexistent/system".into(),
+            save: save.into(),
+        };
+        let setup = CoreSetup {
+            private_copy,
+            ..Default::default()
+        };
+        // It opens, which is all that counts.
+        let failed = Core::load(&installed, Path::new("/nonexistent/game"), dirs, setup, None).err();
+        assert!(matches!(failed, Some(CoreError::NotACore(..))), "{failed:?}");
+    };
+    let others = || [normal, run].map(|save| super::first_had_another_save_folder(&installed, save));
+
+    assert_eq!(others(), [false, false], "never loaded");
+    load(run, Some(dir.path()));
+    assert_eq!(others(), [false, false], "only a copy was loaded");
+    load(normal, None);
+    assert_eq!(others(), [false, true]);
+    load(run, Some(dir.path()));
+    load(run, None);
+    assert_eq!(others(), [false, true], "the first load decides");
+    assert!(
+        super::first_had_another_save_folder(&linked, run),
+        "the same file"
+    );
 }

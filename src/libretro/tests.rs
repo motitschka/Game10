@@ -205,6 +205,18 @@ fn libretro_only_one_core_at_a_time() {
     }
 }
 
+/// Writes a library to `path` that opens but is no Core: a copy of libgcc, which every Rust program
+/// has loaded.
+pub(crate) fn write_library(path: &Path) {
+    let maps = std::fs::read_to_string("/proc/self/maps").unwrap();
+    let libgcc = maps
+        .lines()
+        .filter_map(|line| line.find('/').map(|at| &line[at..]))
+        .find(|file| file.contains("/libgcc_s"))
+        .expect("libgcc is loaded");
+    std::fs::copy(libgcc, path).unwrap();
+}
+
 /// melonDS DS with its own options, Large and small's (FR-DS-1, ADR 0020): one frame with both
 /// screens side by side at their own size, the top screen on the left and no gap, which Panthalassa
 /// draws large and small. It reads the pointer: a press at the centre of the touch screen, the
