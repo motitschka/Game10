@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### New
+- **Switch update files are no longer Games of their own.** Put an update (`.nsp` or `.xci`) in
+  `~/Games/switch/`, and its Game starts with the newest one; the Details Page names it. If the Core
+  refuses the update, you can play without it. DLC isn't supported.
+
 ### Fixed
 - **A PS2 Game started after Games of other Systems** could make Panthalassa crash. The PS2 Core takes
   686 MB of address space, more than the room Panthalassa kept for it. Panthalassa now measures the Core it

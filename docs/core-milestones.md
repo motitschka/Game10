@@ -17,7 +17,7 @@ Cores: [roadmap-external-systems.md](roadmap-external-systems.md),
 | M11 | PS4 inside Panthalassa | Not started | `m11-ps4` |
 | M12 | Wii U inside Panthalassa | Not started | `m12-wiiu` |
 | M13 | Switch: a Core of our own | Merged into `main` (2026-11-23); manual checks left | `m13-switch-core` |
-| M14 | Switch: update files | U2 of U3 done; proposed, default yes in [plan.md](plan.md) | `m14-switch-updates` |
+| M14 | Switch: update files | Done, not merged; manual checks left; proposed, default yes in [plan.md](plan.md) | `m14-switch-updates` |
 
 The owner's order for the new Systems is PS3, then PS4, then Wii U. M9 doesn't depend on them, and
 they don't depend on it. M10 to M12 don't depend on each other either: what they share, Embedded
@@ -494,6 +494,7 @@ already takes one update path (`SUYU_LIBRETRO_UPDATE_PATH`). Proposed; default y
 - **Found on the way, not from M14:** `cargo test hw_swigino -- --ignored` sometimes aborts with "Rust
   cannot catch foreign exceptions", a C++ exception out of swigino, when several of its tests run in one
   process. The code before U2 does it too (1 of 2 runs). Not looked into.
-- **Left for U3:** the docs, and a smoke shot of the Details Page with its Update line in
-  `scripts/smoke-screens.sh`. Only the owner can confirm that real updates carry the 0x800 bit in their
+- **U3 done (2026-12-22).** FR-NEW-6, manual checks (section 10, after 1.0), README, CHANGELOG and the
+  smoke shot `m14-switch-update`.
+- **Left:** the manual checks. Only the owner can confirm that real updates carry the 0x800 bit in their
   Program NCA headers, and that real DLC holds only Meta and PublicData NCAs.

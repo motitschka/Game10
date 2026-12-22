@@ -120,6 +120,20 @@ The Switch controller in PlayStation Games is checked in section 5.
 - [ ] An In-game Save made in a Switch Game is there after quitting and starting it again, and lives
       under `~/Games/saves/switch/suyu/nand/`. Nothing appears in `~/.local/share/suyu`.
 
+Switch update files (M14) come after 1.0. Check them with your own keys, one of your own Games and its
+update.
+
+- [ ] With the update next to the Game in `~/Games/switch/`, only the Game is in the library, and its
+      Details Page says "Update:" with the update's file name.
+- [ ] Play runs the Game as the updated version (its title screen or menu shows the new version number),
+      also after Restart game, and your In-game Save is still there.
+- [ ] With the update moved out of the folder, the Game starts as the old version again.
+- [ ] An update that doesn't fit (made for another version of the Game, or a damaged copy) shows a
+      dialog naming the file, and "Play without update" starts the Game.
+- [ ] Another Game's update is never used for this Game; without its own Game it stays listed and says
+      "This is an update; its Game isn't here".
+- [ ] A DLC file in the folder disappears from the library.
+
 ## 11. Home and grid design (D1)
 
 - [ ] Home on your 1920×1200 screen, and in a 1920×1080 window: exactly two whole Shelves show; the

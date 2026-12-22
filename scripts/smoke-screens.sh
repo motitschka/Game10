@@ -27,7 +27,12 @@ mkdir -p "$root/empty"
 # A Games Root whose SNES Console Page has enough empty dummy Games to fill rows of covers.
 mkdir -p "$root/grid/snes"
 for i in $(seq -w 1 20); do : > "$root/grid/snes/Game $i.sfc"; done
+# A Games Root with a Switch Game and its update, told apart by their names, as there are no keys.
+mkdir -p "$root/update/switch"
+: > "$root/update/switch/Zelda [0100ABCD00010000].nsp"
+: > "$root/update/switch/Zelda Update [0100ABCD00010800][v65536].nsp"
 printf 'games_root = "%s/games"\n' "$root" > "$root/cfg.toml"
+printf 'games_root = "%s/update"\n' "$root" > "$root/update.toml"
 printf 'games_root = "%s/empty"\n' "$root" > "$root/empty.toml"
 printf 'games_root = "%s/grid"\n' "$root" > "$root/grid.toml"
 
@@ -113,6 +118,8 @@ shot m8-wii "$root/cfg.toml" "nexttab$(printf ',right%.0s' {1..8}),confirm,confi
 # and says homebrew's files are on the emulated SD card (M9).
 shot m9-switch-options "$root/cfg.toml" "nexttab$(printf ',right%.0s' {1..11}),confirm,confirm,options"
 shot m10-switch-pause "$root/cfg.toml" "nexttab$(printf ',right%.0s' {1..11}),confirm,confirm,confirm,wait:300,back" --frames 30
+# M14: the Details Page of a Switch Game with an update names the update; the update isn't listed
+shot m14-switch-update "$root/update.toml" "nexttab$(printf ',right%.0s' {1..11}),confirm,confirm"
 # A Wii Game's Options Menu with its Controller row switched to the Classic Controller (m8-wii left
 # a Resume State, so Delete save data is enabled and three downs reach the row)
 shot m8-options-wii "$root/cfg.toml" "nexttab$(printf ',right%.0s' {1..8}),confirm,confirm,options,down,down,down,right"

@@ -394,6 +394,12 @@ After Setup, or once it's done:
 - **Switch keys (for `.nsp` and `.xci`).** Switch Games are encrypted: dump `prod.keys` (and
   `title.keys`, if you have it) from your own Switch and put them in the Games Root's `bios/switch/`
   folder. Panthalassa copies them to the swigino Core before each start. Homebrew (`.nro`) needs no keys.
+- **Switch updates.** Put a Game's update (`.nsp` or `.xci`) in the Games Root's `switch/` folder, next
+  to the Game. It isn't listed as a Game of its own: the Game starts with its newest update, and its
+  Details Page names the file. If the Core refuses the update, you can play without it. With your keys,
+  Panthalassa reads what a file holds. Without them, it only goes by the file name: an ID ending in 800 in
+  brackets, such as `[0100ABCD00010800]`, means an update. The Game's own file name then needs its
+  ID too (`[0100ABCD00010000]`).
 - **Emulators that need files from your own console**, set up inside the emulator itself rather than in
   the Games Root: the PS3 firmware for RPCS3, and the PS4 modules for shadPS4.
 
@@ -606,6 +612,9 @@ Oldest release on screen, once per Game.
 - Switch: Delete save data removes that Game's In-game Save, for every user of the emulated Switch. It
   needs your `prod.keys` to tell which save is the Game's. Homebrew (`.nro`) keeps its files on the
   emulated SD card (`~/Games/saves/switch/`), where Panthalassa can't tell whose they are and deletes none.
+- Switch DLC isn't supported. With your `prod.keys`, a file that holds only DLC isn't listed, and
+  Panthalassa shows nothing about it. Without keys, only the file name says what a file is, so a DLC file is
+  listed like a Game.
 - Embedded Systems render with OpenGL only, not Vulkan, so some PS2, 3DS, GameCube and Wii Games may
   run slower than in their standalone emulators.
 - PS2: after loading a Save State on a screen that doesn't change by itself, such as a still menu, the
