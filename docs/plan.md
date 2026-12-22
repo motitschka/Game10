@@ -14,7 +14,7 @@ step's Status changes in the commit that finishes it.
 | 5 | **1.0.0-rc.1**, then **1.0.0** | Claude, the owner approves each release | Not started |
 | 6 | **1.1**: M7 Speedrun timer, and the issues deferred past 1.0 | Claude | Started early on `m7-run` and `v11-artwork`; into `main` only after 1.0 |
 | 7 | **1.2**: M10 PS3, and Switch Game updates (M14, proposed) | Claude, needs the owner's PS3 firmware file | Not started |
-| 8 | **1.3**: M12 Wii U | Claude | Started early on `m12-wiiu`; into `main` only after 1.0 |
+| 8 | **1.3**: M12 Wii U | Claude | Done on `m12-wiiu` except the owner's checks; into `main` only after 1.0 |
 | 9 | M11 PS4 | Waits for decision A below | Blocked |
 
 Steps 3 and 4 overlap: the owner can start checking as soon as 0.3.0-beta.1 is out. Everything from
@@ -67,7 +67,7 @@ fails, Claude opens the issue and fixes it, and only that check is repeated.
 | 2 Controls and window | 5, 6, 9 | 11 | Controllers of each button style, a keyboard |
 | 3 Home and artwork | 4, 11 | 17 | The SteamGridDB key |
 | 4 Real Games | 2, 7, 8, 12 | 22 | Real Games, PS1 and PS2 BIOS, two controllers |
-| 5 Switch and external emulators | 3, the rest of 10 | 12 | `prod.keys` and a Switch Game; Cemu, RPCS3 and shadPS4 with a Game each |
+| 5 Switch and external emulators | 3, the rest of 10 | 12 | `prod.keys` and a Switch Game; RPCS3 and shadPS4 with a Game each, and Cemu too, as `main` starts Wii U Games in it until M12 is merged |
 
 Claude tries two of sitting 5's checks first: building the Core on a fresh checkout, and loading the
 published Core on Fedora or Ubuntu, in a container.
@@ -98,8 +98,10 @@ small issues deferred past 1.0 go into the same release: #53, #54, #55, #56 and 
 
 ## Step 8: 1.3, Wii U (M12)
 
-M12 as written. The Core already ran homebrew in Panthalassa in a spike, and nothing is needed from the
-owner before the final check.
+M12 is built on `m12-wiiu`: Wii U Games play inside Panthalassa on the Cemu Core (ADR 0024), so far tried
+with homebrew only. After 1.0, two things are left: the owner's checks with a real Game
+([manual-checks.md](manual-checks.md), section 13 and the two Wii U checks in section 7), and the merge
+into `main`.
 
 ## Step 9: PS4 (M11)
 

@@ -7,13 +7,13 @@ buildbot, the libretro core-info files and docs, and a read of Panthalassa's fro
 what nobody has run with Panthalassa yet.
 
 The phases still open are now milestones in [core-milestones.md](core-milestones.md), which is where their
-work is tracked: PS3 is M10, PS4 M11 and Wii U M12.
+work is tracked: PS3 is M10, PS4 M11 and Wii U M12. Wii U is done on M12's branch (ADR 0024).
 
 ## Where each System stands
 
 | System | Standalone Emulator today | Core on the buildbot | Renders with | Save States | Verdict |
 |---|---|---|---|---|---|
-| Wii U | Cemu | **Yes**: `cemu_libretro.so` (Cemu 2.6, MPL-2.0; 10 MB zip, 25 MB unzipped) | OpenGL 4.5 core **or** Vulkan | Never (Cemu can't serialize) | Can be embedded now |
+| Wii U | None since M12 (Cemu before) | **Yes**: `cemu_libretro.so` (Cemu 2.6, MPL-2.0; 10 MB zip, 25 MB unzipped) | OpenGL 4.5 core **or** Vulkan | Never (Cemu can't serialize) | Embedded in M12 (ADR 0024) |
 | PS3 | RPCS3 | **Yes**: `rpcs3_libretro.so` (RPCS3 0.0.38, GPLv2; 32 MB zip, 93 MB unzipped) | Vulkan on its own device, frames handed over in memory; **or** OpenGL 4.5 in the frontend's context | No | Can be embedded now |
 | Switch | Ryubing | No (none for Ryubing, Eden or Citron) | n/a | n/a | Needs a port |
 | PS4 | shadPS4 | No | Vulkan only | n/a | Needs a port |
@@ -78,6 +78,12 @@ for homebrew, so its tests follow the `needs_ps2_bios_…` pattern: `needs_ps3_b
 ---
 
 ## Phase 1: Wii U inside Panthalassa (medium, M8-sized for one System)
+
+**Status (2026-12-22): done** on branch `m12-wiiu`, see ADR 0024 and M12 in
+[core-milestones.md](core-milestones.md), which says what was built. Where it differs from the plan
+below: homebrew `.rpx` files are Games too, the player's `keys.txt` is in
+`<Games Root>/bios/wiiu/` and is copied, not linked, and Panthalassa checks for it before Play. A real Game
+and the owner's checks are still to come.
 
 Wii U goes first: its Core is smaller, homebrew needs no BIOS, and its two-screen handling reuses what
 DS and 3DS already have.

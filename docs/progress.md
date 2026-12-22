@@ -21,6 +21,7 @@ way, and what's still open.
 | M13 Switch on Panthalassa's own Core | Done; the owner's manual checks are still to do | `m13-switch-core` | Yes |
 | M9 Switch: Restart and Delete save data | Done | `m9-switch-saves` | Yes |
 | B3 Release engineering | Done, reviewed; released as 0.3.0-beta.1 (2026-12-22) | `b3-release` (held M9 too) | Yes |
+| M12 Wii U inside Panthalassa (1.3) | Done; the owner's manual checks are still to do | `m12-wiiu` | No, after 1.0 |
 | M7 Speedrun timer (1.1) | Specified 2026-10-21; after 1.0 in the plan | | |
 
 Each milestone branch builds on the previous one. `main` has everything through M6 (merged on
@@ -74,7 +75,7 @@ Screenshot mode drives the real app headless: `cargo run -- --screenshot out.bmp
 `down`, `left`, `right`, `confirm`, `back`, `options`, `sort`, `prevtab`, `nexttab`, `start`, `search`,
 `settings`, `paste`, `click:X:Y`, `text:<chars>` (types them; no commas) and `wait:N`. A `text:` or
 `click:` step switches the input kind to the keyboard, any other step to the controller. While a Game runs, `back` is Esc. `--size WxH` sets the window (default 1920x1080; the `tall-` shots use 1920x1200, and `click:X:Y` is then in
-logical coordinates up to the canvas height). `--missing-emulators wiiu,ps3` simulates missing
+logical coordinates up to the canvas height). `--missing-emulators ps3,ps4` simulates missing
 Standalone Emulators. `--artwork` turns real Artwork on (key from `secrets.toml` next to `--config`,
 cache under `--data-dir`); without it screenshot mode stays offline with placeholders. **Use a fresh
 `--data-dir` per run**: the Carousel remembers its position in the library database, so a reused one
@@ -103,7 +104,7 @@ The owner's `~/.config/panthalassa/secrets.toml` holds a real SteamGridDB key (m
 
 - **Library:** a Game's identity is its path relative to the Games Root. Absent Games keep their
   rows, so Playtime survives a re-add. Recently added's See all lists every Game, newest first.
-  Wii U also accepts `.wua`/`.wud`/`.wux` files (FR-LIB-4 updated). PSP `EBOOT.PBP` takes its
+  Wii U also accepts `.wua`/`.wud`/`.wux`/`.rpx` files (FR-LIB-4 updated). PSP `EBOOT.PBP` takes its
   folder's name as its Display Title.
 - **UI:** everything is drawn by hand on SDL_Renderer (OpenGL backend) at a logical 1920 wide and
   1080 to 1440 tall: the menus follow the window's shape (`ui::h()`, set each frame by `Gfx::fit`;
@@ -220,7 +221,7 @@ The owner's `~/.config/panthalassa/secrets.toml` holds a real SteamGridDB key (m
     sticks after a restart;
   - "Show file in file manager" opens Nautilus with the file selected;
   - typing a rename with a real keyboard, including dead keys and an IME.
-- **External emulators (M2's "done when"):** each of the 3 External Systems (Wii U, PS3, PS4) starting
+- **External emulators (M2's "done when"):** each of the 2 External Systems (PS3, PS4) starting
   with a real Game. RPCS3 needs firmware, and shadPS4 its modules.
 - **DS freezes (#42):** two Games froze on 2026-10-26; the cause isn't known
   ([research/ds-freeze.md](research/ds-freeze.md)). The owner replays them with their own DS files.

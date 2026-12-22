@@ -27,7 +27,7 @@ The story in brackets stays open on GitHub until its checks pass.
 
 ## 3. External emulators
 
-- [ ] Each of the 3 External Systems (Wii U, PS3, PS4) starts its emulator with a real Game (RPCS3 needs firmware,
+- [ ] Each of the 2 External Systems (PS3, PS4) starts its emulator with a real Game (RPCS3 needs firmware,
       shadPS4 its modules). (US-30)
 - [ ] When the emulator exits, GNOME brings Panthalassa back to the front and Playtime goes up. (US-30)
 - [ ] Removing an emulator's Flatpak shows the badge and notice; reinstalling it and pressing Check
@@ -176,3 +176,22 @@ The Switch controller in PlayStation Games is checked in section 5.
 - [ ] An N64 Game that draws a black border of its own (e.g. Banjo-Kazooie) on that screen: a few
       seconds after its picture appears, the picture grows once to fill the whole height, not
       stretched, and stays that size through fades and black loading screens (ADR 0021).
+
+## 13. Wii U inside Panthalassa (M12, ADR 0024)
+
+M12 goes into `main` after 1.0, so 1.0 doesn't wait for these checks, nor for the two Wii U checks in
+section 7 (the layouts and touch).
+
+- [ ] One of your own Wii U Games (`.wua`, or a game folder) starts, plays with the controller, and makes
+      sound that doesn't crackle; note the frame rate.
+- [ ] A `.wud` or `.wux` of your own: without `keys.txt`, Play shows "Wii U keys missing" naming
+      `~/Games/bios/wiiu/`; with only Cemu's own template there, it shows the same; with your own
+      `keys.txt` there, the Game starts.
+- [ ] An In-game Save is there after quitting and starting the Game again, and lives under
+      `~/Games/saves/wiiu/Cemu/mlc01/`. Delete save data in the Options Menu says the Cemu Core keeps it.
+- [ ] Restart game starts the Game again from the beginning, and it plays on with sound; an In-game Save
+      made before is still there.
+- [ ] Starting a real Game, or restarting it, five times: note how much memory Panthalassa uses after each
+      start (about 310 MB more each time with homebrew), and that quitting Panthalassa frees it.
+- [ ] With Cemu installed and a save made in it: after playing in Panthalassa, Cemu is still installed, still
+      starts, and still has its save. Setup doesn't offer Cemu.

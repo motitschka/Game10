@@ -215,7 +215,7 @@ Two people use Panthalassa:
 
 ## Epic 8: Playing external games
 
-**US-30 Launch newer consoles.** As a player, I want GameCube, Wii, Wii U, 3DS, Switch, PS2, PS3 and PS4 games to open in their emulator from Panthalassa.
+**US-30 Launch newer consoles.** As a player, I want PS3 and PS4 games to open in their emulator from Panthalassa.
 - Play starts the right Standalone Emulator fullscreen, with the Game loaded.
 - When I quit the emulator with its own controls, Panthalassa is in front again, with Playtime updated.
 - *Covers FR-EXT-1, FR-EXT-2, FR-EXT-3, FR-LIB-8*
