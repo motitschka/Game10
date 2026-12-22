@@ -358,8 +358,6 @@ impl Session {
             title: RUN_FAILED_TITLE,
             message,
         })?;
-        let gl = open_gl(core_info, frontend, None, system.name)?;
-        let fail = |e: &dyn Display| format!("{} couldn't start {}: {e}.", core_info.name, game.title);
         let root = &ctx.games_root;
         let dirs = CoreDirs {
             system: cores::system_dir(core_info, &ctx.data_dir, root),
@@ -369,6 +367,13 @@ impl Session {
                 None => saves::save_dir(root, system.id),
             },
         };
+        // This load and a restart's take the same values, so that a restarted Game plays the same.
+        let core_path = cores::installed_path(&ctx.data_dir, core_info);
+        let copied = needs_copy(core_info, system, &core_path, &dirs.save, run.is_some())?;
+        // The data dir holds the installed Cores, so libraries can be loaded from it.
+        let private_copy = copied.then(|| ctx.data_dir.clone());
+        let gl = open_gl(core_info, frontend, None, system.name)?;
+        let fail = |e: &dyn Display| format!("{} couldn't start {}: {e}.", core_info.name, game.title);
         let save_dir = dirs.save.clone();
         for dir in [&dirs.system, &dirs.save] {
             fs::create_dir_all(dir)
@@ -382,11 +387,6 @@ impl Session {
         saves::give_first_save(core_info.saves, &save_dir, rel_path)
             .map_err(|e| StartError::generic(fail(&format!("Can't write its memory card: {e}"))))?;
         let game_path = root.join(&game.rel_path);
-        // This load and a restart's take the same values, so that a restarted Game plays the same.
-        let core_path = cores::installed_path(&ctx.data_dir, core_info);
-        // The data dir holds the installed Cores, so libraries can be loaded from it.
-        let private_copy =
-            libretro::first_had_another_save_folder(&core_path, &dirs.save).then(|| ctx.data_dir.clone());
         let load = LoadAgain {
             core_path,
             dirs,
@@ -969,6 +969,34 @@ const NO_GL_TITLE: &str = "OpenGL isn't available";
 /// (FR-DET-4), else the Resume State (FR-EMB-6).
 fn start_state(states: &StatePaths, slot: Option<usize>) -> PathBuf {
     slot.map_or_else(|| states.resume(), |n| states.slot(n))
+}
+
+/// Whether the Core at `core_path` must be loaded from a [private copy](CoreSetup::private_copy) to
+/// use the save folder `save` (FR-RUN-12). A second LRPS2 can't work in one process: its image takes
+/// 686 MB and must share an address window with its maps, which has room for one image only, and
+/// without that it aborts Panthalassa. So for it, `Err` says to restart Panthalassa instead.
+fn needs_copy(
+    core_info: &cores::CoreInfo,
+    system: &System,
+    core_path: &Path,
+    save: &Path,
+    run: bool,
+) -> Result<bool, StartError> {
+    let another = libretro::first_had_another_save_folder(core_path, save);
+    if !(another && core_info.needs_address_window()) {
+        return Ok(another);
+    }
+    // Normal play is refused after a Run, or once the Games Root moved.
+    let (title, what) = if run {
+        (RUN_FAILED_TITLE, "start a Run")
+    } else {
+        (FAILED_TITLE, "play this Game")
+    };
+    let message = format!(
+        "Restart Panthalassa to {what}: {} keeps the save folder it first used until Panthalassa is closed.",
+        system.short
+    );
+    Err(StartError { title, message })
 }
 
 /// The title of the message pushed when Restart game couldn't load the Core again.
@@ -1934,6 +1962,76 @@ mod tests {
                 .into_iter()
                 .any(|e| e.path().extension().is_some_and(|e| e == "so"))
         );
+    }
+
+    /// LRPS2 can't be loaded twice in one process, so it is never loaded with another save folder
+    /// (FR-RUN-12): a Run after normal play, and the other way round, is refused before anything
+    /// happens. The same kind starts again, here up to the OpenGL its Core needs.
+    #[test]
+    fn ps2_starts_no_run_after_normal_play_nor_the_other_way_round() {
+        use crate::screens::Stub;
+        use crate::speedrun::files;
+
+        let _serial = serial();
+        for run_first in [false, true] {
+            let (root, data) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+            let mut ctx = Ctx::empty();
+            ctx.games_root = root.path().to_path_buf();
+            ctx.data_dir = data.path().to_path_buf();
+            let bios = cores::PS2_BIOS.dir(root.path());
+            fs::create_dir_all(&bios).unwrap();
+            let bios = fs::File::create(bios.join("ps2.bin")).unwrap();
+            bios.set_len(4 * 1024 * 1024).unwrap();
+            let game = ps2_game("Game.iso");
+            let category = files::create(root.path(), "Alpha", "Any%", &["End"]).unwrap();
+            let resume = StatePaths::new(root.path(), "ps2", Path::new(&game.rel_path)).resume();
+            fs::create_dir_all(resume.parent().unwrap()).unwrap();
+            fs::write(&resume, "state").unwrap();
+            let normal = Play::resume(game.clone());
+            let run = Play {
+                run: Some(category),
+                ..Play::resume(game)
+            };
+
+            // The first load, of a library that is no Core.
+            let core = cores::installed_path(data.path(), &cores::LRPS2);
+            fs::create_dir_all(core.parent().unwrap()).unwrap();
+            crate::libretro::tests::write_library(&core);
+            let normal_dir = saves::save_dir(root.path(), "ps2");
+            let run_dir = normal_dir.join(saves::run_folder(root.path(), "ps2"));
+            let dirs = CoreDirs {
+                system: root.path().to_path_buf(),
+                save: if run_first { run_dir } else { normal_dir },
+            };
+            assert!(Core::load(&core, Path::new("/nonexistent"), dirs, CoreSetup::default(), None).is_err());
+
+            let (same, other) = if run_first {
+                (&run, &normal)
+            } else {
+                (&normal, &run)
+            };
+            let failure = |play: &Play| match Session::start(play, &ctx, None, None, None) {
+                Err(e) => (e.title, e.message),
+                Ok(_) => panic!("libgcc is no Core"),
+            };
+            assert_eq!(failure(same).0, "OpenGL isn't available", "not refused");
+            let before = files_in(root.path());
+            let (title, what) = if run_first {
+                (FAILED_TITLE, "play this Game")
+            } else {
+                (RUN_FAILED_TITLE, "start a Run")
+            };
+            let told = format!(
+                "Restart Panthalassa to {what}: PS2 keeps the save folder it first used until Panthalassa is closed."
+            );
+            assert_eq!(failure(other), (title, told));
+            let mut nav = Nav::single(Box::new(Stub::new("Home")));
+            start(other, &mut nav, &ctx, None, None, None);
+            assert_eq!(nav.top().title(), title, "a message");
+            assert!(running(&mut nav).is_none(), "no timer and no Playtime");
+            // The Category's attempts and the Resume State among them.
+            assert_eq!(files_in(root.path()), before);
+        }
     }
 
     /// Everything under `dir`, files with their contents' hash, but for the Runs' folder.
