@@ -6,6 +6,8 @@ license = "GPL-3.0-or-later"
 publish = false
 
 [dependencies]
+# AES-128 for the XTS that decrypts a Switch NCA header (switch_saves).
+aes = "0.8"
 dirs = "7"
 image = { version = "0.25.10", default-features = false, features = ["png", "jpeg"] }
 libloading = "0.9.0"
