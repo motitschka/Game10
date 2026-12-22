@@ -185,7 +185,8 @@ pub fn game_file(folder_file: &[&[&str]], game_path: &Path, home: Option<&Path>)
 }
 
 /// Follows `components` down from `dir`, matching names case-insensitively; a `*.ext` component
-/// matches the first file with that extension in name order.
+/// matches the first file with that extension in name order, passing over hidden ones (macOS writes
+/// a `._Game.rpx` beside `Game.rpx`).
 fn find(dir: &Path, components: &[&str]) -> Option<PathBuf> {
     let (first, rest) = components.split_first()?;
     let mut names: Vec<OsString> = fs::read_dir(dir)
@@ -196,7 +197,7 @@ fn find(dir: &Path, components: &[&str]) -> Option<PathBuf> {
     let matches = |name: &OsString| {
         let name = name.to_string_lossy().to_lowercase();
         match first.strip_prefix('*') {
-            Some(ext) => name.ends_with(&ext.to_lowercase()),
+            Some(ext) => !name.starts_with('.') && name.ends_with(&ext.to_lowercase()),
             None => name == first.to_lowercase(),
         }
     };
@@ -486,6 +487,18 @@ mod tests {
         let wua = dir.path().join("Mario.wua");
         touch(&wua);
         assert_eq!(game_file(cores::CEMU.folder_file(), &wua, None), Ok(wua));
+    }
+
+    #[test]
+    fn a_wii_u_folder_never_passes_a_hidden_rpx() {
+        let dir = tempfile::tempdir().unwrap();
+        touch(&dir.path().join("code/._Game.rpx"));
+        assert!(game_file(cores::CEMU.folder_file(), dir.path(), None).is_err());
+        touch(&dir.path().join("code/Game.rpx"));
+        assert_eq!(
+            game_file(cores::CEMU.folder_file(), dir.path(), None),
+            Ok(dir.path().join("code/Game.rpx"))
+        );
     }
 
     #[test]
