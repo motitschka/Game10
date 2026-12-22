@@ -81,6 +81,13 @@ pub struct Split {
 }
 
 impl Split {
+    /// Whether it has a time of any kind, which removing it would lose.
+    pub fn has_times(&self) -> bool {
+        let comparisons = self.comparisons.iter().map(|(_, times)| times);
+        let mut times = comparisons.chain(self.history.values()).chain([&self.best]);
+        times.any(|times| times.iter().any(Option::is_some))
+    }
+
     /// The Segment's real time in an attempt: `Some(None)` when skipped, `None` when not reached.
     pub(super) fn history_time(&self, id: i32) -> Option<Option<TimeSpan>> {
         self.history.get(&id).map(|times| times[0])

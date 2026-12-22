@@ -17,6 +17,7 @@ use super::confirm::Confirm;
 use super::details::date_label;
 use super::message::Message;
 use super::options::draw_name_panel;
+use super::splits_editor::SplitsEditor;
 use crate::cores;
 use crate::ctx::{Ctx, Play, Start};
 use crate::launch;
@@ -85,6 +86,7 @@ fn history_rows() -> usize {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Button {
     Start,
+    EditSplits,
     New,
     Rename,
     Delete,
@@ -94,6 +96,7 @@ impl Button {
     fn label(self) -> &'static str {
         match self {
             Button::Start => "Start run",
+            Button::EditSplits => "Edit splits",
             Button::New => "New category",
             Button::Rename => "Rename",
             Button::Delete => "Delete",
@@ -103,6 +106,7 @@ impl Button {
     fn width(self) -> f32 {
         match self {
             Button::Start => 176.0,
+            Button::EditSplits => 212.0,
             Button::New => 250.0,
             Button::Rename => 146.0,
             Button::Delete => 134.0,
@@ -112,6 +116,7 @@ impl Button {
     /// The controller button or key that presses it from anywhere on the page.
     fn shortcut(self) -> Option<Action> {
         match self {
+            Button::EditSplits => Some(Action::Sort),
             Button::New => Some(Action::Options),
             Button::Start | Button::Rename | Button::Delete => None,
         }
@@ -191,11 +196,11 @@ fn day(time: SystemTime) -> Option<String> {
     local_time(i64::try_from(since.as_nanos()).ok()?).map(date_label)
 }
 
-fn count(n: usize, what: &str) -> String {
+pub(super) fn count(n: usize, what: &str) -> String {
     format!("{n} {what}{}", if n == 1 { "" } else { "s" })
 }
 
-fn time_or_dash(time: Option<TimeSpan>) -> String {
+pub(super) fn time_or_dash(time: Option<TimeSpan>) -> String {
     time.map_or_else(|| "—".to_owned(), |time| time.to_string())
 }
 
@@ -240,13 +245,13 @@ fn stamp(folder: &Path) -> Stamp {
 }
 
 /// What a dialog over the page did, left for the page to follow.
-struct Done {
+pub(super) struct Done {
     /// The Category to select, if it is still there.
-    path: PathBuf,
-    error: Option<String>,
+    pub path: PathBuf,
+    pub error: Option<String>,
 }
 
-type Outbox = Rc<RefCell<Option<Done>>>;
+pub(super) type Outbox = Rc<RefCell<Option<Done>>>;
 
 pub struct SpeedrunPage {
     game: GameRow,
@@ -375,15 +380,16 @@ impl SpeedrunPage {
         self.current()?.detail.as_ref().ok()
     }
 
-    /// The buttons for the selected Category, in order. **Start run and Edit splits are added here**,
-    /// before New category and only for a Category that can be read ([`Self::detail`]), each with a
-    /// [`Button`], its [`Button::shortcut`] (Confirm on the list, and X) and an arm in
-    /// [`Self::press`]. Until then the page doesn't offer them.
+    /// The buttons for the selected Category, in order. One whose file can't be read can only be deleted.
     fn buttons(&self) -> Vec<Button> {
-        let mut buttons = vec![Button::New];
+        let mut buttons = Vec::new();
         if self.can_run() {
-            buttons.insert(0, Button::Start);
+            buttons.push(Button::Start);
         }
+        if self.detail().is_some() {
+            buttons.push(Button::EditSplits);
+        }
+        buttons.push(Button::New);
         if self.detail().is_some() {
             buttons.push(Button::Rename);
         }
@@ -436,9 +442,24 @@ impl SpeedrunPage {
     fn press(&self, button: Button, ctx: &mut Ctx) -> Transition {
         match button {
             Button::Start => self.start_run(ctx),
+            Button::EditSplits => self.edit_splits(),
             Button::New => Transition::Push(Box::new(self.new_category(ctx))),
             Button::Rename => push(self.rename(ctx)),
             Button::Delete => push(self.delete()),
+        }
+    }
+
+    fn edit_splits(&self) -> Transition {
+        let Some(entry) = self.current() else {
+            return Transition::None;
+        };
+        let (path, done) = (entry.path.clone(), self.done.clone());
+        match SplitsEditor::open(self.game.clone(), entry.name.clone(), path, done) {
+            Ok(editor) => Transition::Push(Box::new(editor)),
+            Err(e) => {
+                let body = format!("The Category can't be read: {e}");
+                Transition::Push(Box::new(Message::new("That didn't work", body)))
+            }
         }
     }
 
@@ -748,20 +769,35 @@ fn push(screen: Option<impl Screen + 'static>) -> Transition {
 }
 
 /// Text cut to `w` with an ellipsis.
-fn put(gfx: &mut Gfx<'_>, x: f32, y: f32, text: &str, style: TextStyle, w: f32) {
+pub(super) fn put(gfx: &mut Gfx<'_>, x: f32, y: f32, text: &str, style: TextStyle, w: f32) {
     let text = ellipsize(text, w, |s| gfx.measure(s, style));
     gfx.text(x, y, &text, style, Align::Left);
 }
 
+/// The background and the head of the page, also of the Splits editor: the Game's cover, with an
+/// eyebrow, a title and a line under it.
+pub(super) fn draw_head(gfx: &mut Gfx<'_>, ctx: &Ctx, game: &GameRow, [eyebrow, title, sub]: [&str; 3]) {
+    let colour = systems::by_id(&game.system).map_or(0x5B6477, |s| s.colour);
+    chrome::background_tinted(gfx, Colour::hex(colour), 0.35);
+    let art = ctx.artwork.cover(&ctx.library, game);
+    cover::draw(gfx, COVER, game, &art, false, false);
+    let style = TextStyle::new(15, Weight::Bold, ACCENT);
+    gfx.text(HEAD_X, 168.0, eyebrow, style, Align::Left);
+    let style = TextStyle::new(48, Weight::ExtraBold, TEXT);
+    put(gfx, HEAD_X - 2.0, 224.0, title, style, W - M - HEAD_X);
+    let style = TextStyle::new(20, Weight::Medium, MUTED);
+    put(gfx, HEAD_X, 260.0, sub, style, W - M - HEAD_X);
+}
+
 /// The rows of a column that show: `rows` from `top` on, of `n`.
-struct Shown {
-    top: usize,
-    rows: usize,
-    n: usize,
+pub(super) struct Shown {
+    pub top: usize,
+    pub rows: usize,
+    pub n: usize,
 }
 
 /// A column's heading, with which rows show when they don't all fit.
-fn heading(gfx: &mut Gfx<'_>, x: f32, y: f32, label: &str, ink: Colour, shown: Shown) {
+pub(super) fn heading(gfx: &mut Gfx<'_>, x: f32, y: f32, label: &str, ink: Colour, shown: Shown) {
     let Shown { top, rows, n } = shown;
     let style = TextStyle::new(13, Weight::Bold, ink);
     let w = gfx.text(x, y, label, style, Align::Left);
@@ -840,22 +876,13 @@ impl Screen for SpeedrunPage {
     }
 
     fn draw(&mut self, gfx: &mut Gfx<'_>, ctx: &Ctx) {
-        let colour = Colour::hex(self.system.map_or(0x5B6477, |s| s.colour));
-        chrome::background_tinted(gfx, colour, 0.35);
-        let art = ctx.artwork.cover(&ctx.library, &self.game);
-        cover::draw(gfx, COVER, &self.game, &art, false, false);
-        let eyebrow = TextStyle::new(15, Weight::Bold, ACCENT);
-        gfx.text(HEAD_X, 168.0, "SPEEDRUN", eyebrow, Align::Left);
-        let title = TextStyle::new(48, Weight::ExtraBold, TEXT);
-        put(gfx, HEAD_X - 2.0, 224.0, &self.game.title, title, W - M - HEAD_X);
         let system = self.system.map_or("?", |s| s.short);
         let categories = match self.entries.len() {
             1 => "1 Category".to_owned(),
             n => format!("{n} Categories"),
         };
-        let sub = TextStyle::new(20, Weight::Medium, MUTED);
         let line = format!("{system}  ·  {categories}");
-        gfx.text(HEAD_X, 260.0, &line, sub, Align::Left);
+        draw_head(gfx, ctx, &self.game, ["SPEEDRUN", &self.game.title, &line]);
         self.draw_buttons(gfx, ctx);
         self.draw_list(gfx);
         self.draw_panel(gfx);
@@ -869,6 +896,9 @@ impl Screen for SpeedrunPage {
             hints.push(Hint::new(&[Action::Confirm], Button::Start.label()));
         }
         hints.push(Hint::new(&[Action::Back], "Back"));
+        if self.detail().is_some() {
+            hints.push(Hint::new(&[Action::Sort], Button::EditSplits.label()));
+        }
         hints.push(Hint::new(&[Action::Options], Button::New.label()));
         hints
     }

@@ -18,6 +18,7 @@ mod search;
 mod settings;
 mod setup;
 pub mod speedrun;
+mod splits_editor;
 mod stub;
 
 use std::path::Path;

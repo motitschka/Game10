@@ -672,11 +672,15 @@ fn draw(gfx: &mut Gfx<'_>, nav: &mut Nav, ctx: &Ctx, view: &View, clock: &str) -
     let labels = nav.tab_labels();
     let library = nav.has_library();
     let pill = nav.base().search_pill();
+    let shows_tabs = pill && !nav.base().takes_tabs();
     let search = library && pill;
     let shows_clock = nav.base().clock();
     let bar = TopBar {
         // The Search screen's field takes the tabs' place too.
-        tabs: labels.as_deref().filter(|_| pill).map(|l| (l, nav.active_tab())),
+        tabs: labels
+            .as_deref()
+            .filter(|_| shows_tabs)
+            .map(|l| (l, nav.active_tab())),
         back: nav.back_title(),
         clock: shows_clock.then_some(clock),
         search,

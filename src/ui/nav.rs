@@ -85,6 +85,11 @@ pub trait Screen {
     fn clock(&self) -> bool {
         true
     }
+    /// Whether [`Action::PrevTab`] and [`Action::NextTab`] act in it while it is the top screen,
+    /// instead of switching tabs. The top bar then draws no tabs over it.
+    fn takes_tabs(&self) -> bool {
+        false
+    }
     /// While the top screen returns true, controller buttons and sticks don't become menu
     /// [`Input`]s; keyboard and mouse still do.
     fn raw_controller(&self) -> bool {
@@ -289,6 +294,9 @@ impl Nav {
                 return self.open(requested(input, hits).unwrap(), input, ctx);
             }
             _ if modal => return self.apply(input, ctx),
+            Input::Action(Action::PrevTab | Action::NextTab) if self.top().takes_tabs() => {
+                return self.apply(input, ctx);
+            }
             Input::Action(Action::PrevTab) if tabs > 1 => {
                 self.switch_to((self.active + tabs - 1) % tabs, ctx)
             }
