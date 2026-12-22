@@ -70,7 +70,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --latest=false \
             --title "swigino Core ${GITHUB_REF_NAME#swigino-}" \
             --notes "The Switch Core Panthalassa downloads, built from swigino/ at ${GITHUB_SHA}. Never contains keys, firmware or Games." \
             swigino_libretro.so.zip swigino_libretro.so.zip.sha256
