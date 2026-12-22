@@ -226,10 +226,11 @@ The owner's `~/.config/panthalassa/secrets.toml` holds a real SteamGridDB key (m
   with a real Game. RPCS3 needs firmware, and shadPS4 its modules.
 - **DS freezes (#42):** two Games froze on 2026-10-26; the cause isn't known
   ([research/ds-freeze.md](research/ds-freeze.md)). The owner replays them with their own DS files.
-- **Known gaps, each an open issue deferred past 1.0** (checked against the code on 2026-12-22; what
-  the M5 and M6 reviews had left open is fixed, #44 to #52):
-  - #53: a cancelled Core download stuck in DNS or connect lingers in the background until its 30 s
-    timeouts, then cleans up.
+- **Known gap, accepted (#53):** a cancelled Core download stuck in DNS or connect lingers in the
+  background until its 30 s timeouts, then ends. It holds no temp file yet and blocks nothing. ureq 3
+  can't cancel either step: that would take its `unversioned` resolver and connector API, which
+  doesn't follow semver, and shorter timeouts would fail slow connections. The other gaps deferred
+  past 1.0 (#54 to #57) are fixed.
 - **Untested on a real mount (#54):** the watcher compares the Games Root's device and inode every 2 s,
   so it follows `~/Games` being unmounted and mounted again. The test swaps folders instead, as
   mounting needs root. An unmount and remount of the same drive within those 2 s would still be missed.
