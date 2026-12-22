@@ -6,6 +6,8 @@
 - **A PS2 Game started after Games of other Systems** could make Panthalassa crash. The PS2 Core takes
   686 MB of address space, more than the room Panthalassa kept for it. Panthalassa now measures the Core it
   loads.
+- **Starting several Switch Games in one sitting,** or restarting one, could make Panthalassa crash. The more
+  Games you had started, the likelier it was.
 - **Switch Games started only once if your key files are read-only:** the next start failed with "Can't
   copy the keys".
 

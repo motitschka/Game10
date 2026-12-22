@@ -897,6 +897,13 @@ impl CoreInfo {
         std::ptr::eq(self, &LRPS2)
     }
 
+    /// Whether the space below this Core's image must stay empty
+    /// ([`crate::libretro::CoreSetup::clear_below`]): swigino, whose recompiler fails when the code
+    /// it writes lands 2 to 4 GB below its own functions.
+    pub fn needs_clear_below(&self) -> bool {
+        std::ptr::eq(self, &SWIGINO)
+    }
+
     /// Whether a Game on this Core must have shown a picture before it is unloaded
     /// ([`crate::libretro::CoreSetup::boot_before_unload`]): swigino, which can hang for good when
     /// a Game goes while suyu's emulated services still start.
@@ -1009,7 +1016,7 @@ pub fn stage_keys(core: &CoreInfo, games_root: &Path, system_dir: &Path) -> io::
 /// the file it was made from.
 fn replace_with_copy(from: &Path, to: &Path) -> io::Result<()> {
     match fs::remove_file(to) {
-        Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
+        Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
         _ => fs::copy(from, to).map(drop),
     }
 }
@@ -1882,6 +1889,7 @@ mod tests {
             }
             assert_eq!(core.rereads_timing(), core.name == "Dolphin", "{}", system.id);
             assert_eq!(core.needs_address_window(), system.id == "ps2", "{}", system.id);
+            assert_eq!(core.needs_clear_below(), system.id == "switch", "{}", system.id);
             assert_eq!(core.boots_before_unload(), system.id == "switch", "{}", system.id);
         }
         assert_eq!(
