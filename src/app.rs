@@ -451,16 +451,20 @@ fn tick_game(
     dt: f64,
 ) {
     let keys = events.keyboard_state();
-    let mouse = if timer.has_mouse() {
-        Mouse::default()
-    } else {
-        let state = events.mouse_state();
-        Mouse {
-            at: Some(gfx.to_logical(state.x(), state.y())),
-            left: state.left(),
-        }
-    };
+    let mouse = game_mouse(gfx, timer, events);
     sdl::tick(nav, ctx, gfx, dt, pads, mouse, |k| keys.is_scancode_pressed(k));
+}
+
+/// The mouse as the Game gets it: not at all while it is over the Timer Window.
+fn game_mouse(gfx: &Gfx<'_>, timer: &TimerWindow, events: &EventPump) -> Mouse {
+    if timer.has_mouse() {
+        return Mouse::default();
+    }
+    let state = events.mouse_state();
+    Mouse {
+        at: Some(gfx.to_logical(state.x(), state.y())),
+        left: state.left(),
+    }
 }
 
 /// A frame's work besides its input and drawing: syncs the library from the watcher, takes back
@@ -1988,5 +1992,48 @@ mod tests {
             Some(Feed::Control(_, ControlEvent::FocusLost))
         ));
         assert!(feed(moved(own)).is_some());
+        let clicked = |window_id| Event::MouseButtonUp {
+            timestamp: 0,
+            window_id,
+            which: 0,
+            mouse_btn: MouseButton::Left,
+            clicks: 1,
+            x: 5.0,
+            y: 5.0,
+        };
+        assert_eq!(
+            feed(clicked(own + 1)),
+            None,
+            "a click in it is no click in the menus"
+        );
+        assert!(feed(clicked(own)).is_some());
+    }
+
+    /// The Game of an embedded Run gets no mouse while it is over the Timer Window, whose switch it
+    /// is there to click.
+    #[test]
+    fn the_mouse_over_the_timer_window_is_none_of_the_games() {
+        use crate::speedrun::{files, live::LiveRun};
+        use crate::ui::gfx::tests::offscreen_canvas;
+
+        let _serial = crate::libretro::tests::serial();
+        let dir = tempfile::tempdir().unwrap();
+        let path = files::create(dir.path(), "Alpha", "Any%", &["End"]).unwrap();
+        let mut run = LiveRun::new(path).unwrap();
+        let (sdl, canvas) = offscreen_canvas(480, 320);
+        let creator = canvas.texture_creator();
+        let gfx = Gfx::new(canvas, &creator, Fonts::new().unwrap());
+        let mut events = sdl.event_pump().unwrap();
+        let mut timer = TimerWindow::new(&sdl.video().unwrap(), false);
+        assert!(game_mouse(&gfx, &timer, &events).at.is_some());
+        timer.frame(Some(("Alpha", &mut run)), &Ctx::empty(), Instant::now());
+        // SAFETY: the Timer Window, still open.
+        unsafe {
+            let id = sdl3::sys::video::SDL_WindowID(timer.id().unwrap());
+            let window = sdl3::sys::video::SDL_GetWindowFromID(id);
+            sdl3::sys::mouse::SDL_WarpMouseInWindow(window, 50.0, 60.0);
+        }
+        events.pump_events();
+        assert_eq!(game_mouse(&gfx, &timer, &events), Mouse::default());
     }
 }

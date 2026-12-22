@@ -10,6 +10,7 @@ use std::time::{Duration, Instant};
 
 use sdl3::VideoSubsystem;
 use sdl3::event::{Event, WindowEvent};
+use sdl3::mouse::MouseButton;
 use sdl3::rect::{Point, Rect};
 use sdl3::render::{TextureCreator, create_renderer};
 use sdl3::video::{WindowContext, WindowFlags};
@@ -92,6 +93,8 @@ struct Open {
     creator: *mut TextureCreator<WindowContext>,
     /// When it shows its next frame.
     due: Instant,
+    /// Where it last drew the panel, in logical pixels.
+    panel: ui::Rect,
 }
 
 impl Open {
@@ -123,14 +126,15 @@ impl Open {
             gfx: ManuallyDrop::new(gfx),
             creator,
             due: now,
+            panel: ui::Rect::new(0.0, 0.0, 0.0, 0.0),
         })
     }
 
     fn draw(&mut self, game: &str, run: &LiveRun, now: Instant) {
         let (w, h) = self.gfx.fit_at_least(SIZE.0 as f32, SIZE.1 as f32);
         self.gfx.clear(SURFACE);
-        let r = ui::Rect::new(0.0, 0.0, w, h);
-        splits_panel::draw(&mut self.gfx, r, ROW_H, game, run, now);
+        self.panel = ui::Rect::new(0.0, 0.0, w, h);
+        splits_panel::draw(&mut self.gfx, self.panel, ROW_H, game, run, now);
     }
 
     /// Where it is now, unless that isn't a place it was given: maximized, fullscreen or minimized.
@@ -164,6 +168,8 @@ pub struct TimerWindow {
     open: Option<Open>,
     /// Its close button was pressed.
     close_asked: bool,
+    /// Where it was clicked since the last frame, in logical pixels.
+    clicked: Option<(f32, f32)>,
 }
 
 impl TimerWindow {
@@ -173,6 +179,7 @@ impl TimerWindow {
             driver: if opengl { c"opengl" } else { c"software" },
             open: None,
             close_asked: false,
+            clicked: None,
         }
     }
 
@@ -193,20 +200,30 @@ impl TimerWindow {
 
     /// Takes an event of a window other than Panthalassa's own.
     pub fn event(&mut self, event: &Event) {
-        if let Event::Window {
-            window_id,
-            win_event: WindowEvent::CloseRequested,
-            ..
-        } = event
-            && self.id() == Some(*window_id)
-        {
-            self.close_asked = true;
+        let Some(open) = self.open.as_ref().filter(|open| {
+            let id = open.gfx.window().id();
+            event.get_window_id() == Some(id)
+        }) else {
+            return;
+        };
+        match *event {
+            Event::Window {
+                win_event: WindowEvent::CloseRequested,
+                ..
+            } => self.close_asked = true,
+            Event::MouseButtonUp {
+                mouse_btn: MouseButton::Left,
+                x,
+                y,
+                ..
+            } => self.clicked = Some(open.gfx.to_logical(x, y)),
+            _ => {}
         }
     }
 
     /// A frame of Panthalassa's loop, with `run` the Run going on and its Game's Display Title: opens
-    /// the window for a Run, until the player closes it, closes it without one, and shows its next
-    /// frame when it is due.
+    /// the window for a Run, until the player closes it, closes it without one, switches the
+    /// comparison clicked in it, and shows its next frame when it is due.
     pub fn frame(&mut self, run: Option<(&str, &mut LiveRun)>, ctx: &Ctx, now: Instant) {
         let Some((game, run)) = run else {
             return self.close(ctx);
@@ -225,6 +242,11 @@ impl TimerWindow {
             }
         }
         let Some(open) = &mut self.open else { return };
+        if let Some((x, y)) = self.clicked.take()
+            && let Some(comparison) = splits_panel::comparison_at(open.panel, ROW_H, run, x, y)
+        {
+            run.compare_with(comparison);
+        }
         if now < open.due || !open.gfx.is_shown() {
             return;
         }
@@ -241,6 +263,7 @@ impl TimerWindow {
     /// Closes it, remembering where it was.
     pub fn close(&mut self, ctx: &Ctx) {
         self.close_asked = false;
+        self.clicked = None;
         if let Some(place) = self.open.take().and_then(|open| open.place())
             && let Err(e) = ctx.library.set_timer_window(place)
         {
@@ -277,7 +300,8 @@ impl TimerWindow {
 mod tests {
     use super::*;
     use crate::speedrun::files;
-    use crate::ui::gfx::tests::offscreen_canvas;
+    use crate::ui::gfx::tests::{Shot, offscreen_canvas};
+    use crate::ui::theme::ACCENT;
 
     #[test]
     fn a_place_opens_where_it_was_only_on_a_display_that_is_still_there() {
@@ -332,6 +356,75 @@ mod tests {
         timer.frame(Some(("Alpha", &mut run)), &ctx, zero);
         assert_eq!(timer.open.as_ref().unwrap().gfx.window().size(), (600, 700));
     }
+
+    /// FR-RUN-6: the only thing a click in the window does.
+    #[test]
+    fn a_click_on_the_switch_changes_the_comparison_and_one_elsewhere_nothing() {
+        use crate::speedrun::{Comparison, Phase};
+        use Comparison::{PersonalBest, SumOfBest};
+
+        let _serial = crate::libretro::tests::serial();
+        let dir = tempfile::tempdir().unwrap();
+        for splits in [&["End"][..], &["Split"; 30]] {
+            let path = files::create(dir.path(), "Alpha", &splits.len().to_string(), splits).unwrap();
+            let mut run = LiveRun::new(path).unwrap();
+            let (sdl, _main) = offscreen_canvas(1280, 720);
+            let ctx = Ctx::empty();
+            let mut timer = TimerWindow::new(&sdl.video().unwrap(), false);
+            let zero = Instant::now();
+            timer.frame(Some(("Alpha", &mut run)), &ctx, zero);
+            // Not at one window pixel for each logical one.
+            timer.open.as_mut().unwrap().gfx.set_window_size(600, 700);
+            timer.frame(Some(("Alpha", &mut run)), &ctx, zero + INTERVAL);
+
+            // The middle of the half of the switch that is on, the only part in the accent colour.
+            let shown = |timer: &mut TimerWindow, run: &LiveRun| {
+                let open = timer.open.as_mut().unwrap();
+                open.draw("Alpha", run, zero);
+                let shot = Shot::take(&mut open.gfx, dir.path());
+                let pixels = (0..shot.w * shot.h).map(|i| (i % shot.w, i / shot.w));
+                let accent = [ACCENT.r, ACCENT.g, ACCENT.b];
+                let on: Vec<_> = pixels.filter(|&(x, y)| shot.at(x, y) == accent).collect();
+                let middle =
+                    |all: Vec<u32>| (all.iter().min().unwrap() + all.iter().max().unwrap()) as f32 / 2.0;
+                (
+                    middle(on.iter().map(|p| p.0).collect()),
+                    middle(on.iter().map(|p| p.1).collect()),
+                )
+            };
+            let click = |timer: &mut TimerWindow, run: &mut LiveRun, id, button, (x, y): (f32, f32)| {
+                timer.event(&Event::MouseButtonUp {
+                    timestamp: 0,
+                    window_id: id,
+                    which: 0,
+                    mouse_btn: button,
+                    clicks: 1,
+                    x,
+                    y,
+                });
+                timer.frame(Some(("Alpha", run)), &ctx, zero + INTERVAL);
+                run.timer().comparison
+            };
+            let id = timer.id().unwrap();
+            let personal_best = shown(&mut timer, &run);
+            let mirrored = (600.0 - personal_best.0, personal_best.1);
+            let left = MouseButton::Left;
+            assert_eq!(click(&mut timer, &mut run, id + 1, left, mirrored), PersonalBest);
+            assert_eq!(
+                click(&mut timer, &mut run, id, MouseButton::Right, mirrored),
+                PersonalBest
+            );
+            assert_eq!(click(&mut timer, &mut run, id, left, mirrored), SumOfBest);
+            let on = shown(&mut timer, &run);
+            assert!((on.0 - mirrored.0).abs() < 3.0 && (on.1 - mirrored.1).abs() < 3.0);
+            for beside in [(300.0, 100.0), (mirrored.0, mirrored.1 - 40.0), (2.0, mirrored.1)] {
+                assert_eq!(click(&mut timer, &mut run, id, left, beside), SumOfBest);
+            }
+            assert_eq!(click(&mut timer, &mut run, id, left, personal_best), PersonalBest);
+            assert_eq!(run.timer().phase(), Phase::Ready);
+        }
+    }
+
     /// The Run goes on without a window that can't be opened, and it isn't tried again each frame.
     #[test]
     fn a_run_goes_on_without_a_timer_window_that_cant_open() {
