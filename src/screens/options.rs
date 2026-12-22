@@ -272,7 +272,8 @@ impl OptionsMenu {
             (Vec::new(), None, None)
         };
         let strays = if embedded { stray_thumbs(&states) } else { 0 };
-        let same_stem = if embedded {
+        // A Switch Game's save goes by its application ID, not its file name (see `delete_what`).
+        let same_stem = if embedded && kept != InGameSaves::PerApplication {
             same_stem_games(ctx, &game, rel_path)
         } else {
             Vec::new()
@@ -409,8 +410,8 @@ impl OptionsMenu {
         match what {
             // A Switch Game: its Core has no states, and its NAND has a folder per user.
             SaveData::InGameSave | SaveData::Everything if matches!(self.save, InGameSave::Folders(_)) => {
-                "This Game's progress is deleted for good, for every user of the emulated Switch. The next \
-                 launch starts a new save file."
+                "This Game's progress is deleted for good, for every user of the emulated Switch. Other \
+                 files of the same Game, such as an update, share this save and lose it too."
                     .to_owned()
             }
             SaveData::ResumeState => {
@@ -2612,7 +2613,11 @@ mod tests {
         let mut menu = OptionsMenu::new(games[0].clone(), &ctx);
         open_delete(&mut menu, &mut ctx);
         assert_eq!(pickable_rows(&menu), [false, false, true, true]);
-        assert!(menu.delete_body(SaveData::InGameSave).contains("every user"));
+        let body = menu.delete_body(SaveData::InGameSave);
+        assert!(
+            body.contains("every user") && body.contains("an update"),
+            "{body}"
+        );
         assert!(!menu.delete_body(SaveData::Everything).contains("Resume State"));
         let (title, next) = answer(&mut menu, &mut ctx, true);
         assert_eq!(title, "Delete the In-game Save?");
@@ -2622,6 +2627,16 @@ mod tests {
         assert!(save("A", two).exists(), "another Game's save stays");
         assert!(nand.join("B").is_dir(), "and so does the user");
         assert!(!menu.enabled(Item::DeleteSaveData), "nothing is left");
+    }
+
+    #[test]
+    fn a_switch_game_doesnt_share_its_save_with_one_of_the_same_file_name() {
+        use switch_saves::tests::nsp;
+        let id = 0x0100_ABCD_0001_0000;
+        let (_dir, ctx, games) = switch_world(&[("G.nsp", nsp(id)), ("G.nro", b"x".to_vec())], true);
+        for game in games {
+            assert!(OptionsMenu::new(game, &ctx).same_stem.is_empty());
+        }
     }
 
     #[test]
