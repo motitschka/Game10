@@ -301,9 +301,12 @@ struct State {
     /// The Games (library id, search title) whose Release Date was queued this run and not dropped
     /// unasked, so a later pass doesn't queue them again, not even after a failed request.
     dating: HashSet<(i64, String)>,
-    /// The Games (library id, search title) whose Choose artwork the player opened this run: their
-    /// recorded "No match" doesn't answer for their candidates (see [`Artwork::ask_again`]).
-    reopened: HashSet<(i64, String)>,
+    /// The Games (library id, search title) whose Choose artwork the player opened this run, with
+    /// the number of the latest opening: a "No match" from before it doesn't answer for their
+    /// candidates (see [`Artwork::ask_again`]).
+    reopened: HashMap<(i64, String), u64>,
+    /// How often Choose artwork was opened this run.
+    openings: u64,
     /// When a grid in a release order was last drawn.
     release_order_shown: Option<Instant>,
     /// Changes whenever queued Release Dates are dropped unasked, for a grid to ask again.
@@ -849,6 +852,7 @@ impl Artwork {
                 rejected: Arc::clone(&self.rejected),
                 cancelled: Arc::clone(&self.cancel.0),
                 searched: HashMap::new(),
+                failed: HashMap::new(),
                 gap: self.gap,
                 clock: Arc::clone(&self.clock),
                 last: Cell::new(None),
@@ -940,7 +944,8 @@ impl Artwork {
             return listing.candidates.clone();
         }
         let search = read_record(library, game.id).and_then(|r| r.search(&game.search_title));
-        let ask_again = self.online() && state.reopened.contains(&(game.id, game.search_title.clone()));
+        let opening = state.reopened.get(&(game.id, game.search_title.clone())).copied();
+        let ask_again = self.online() && opening.is_some();
         let candidates = match search {
             Some(None) if !ask_again => Candidates::Unavailable(Reason::NoMatch),
             _ if self.online() => {
@@ -949,6 +954,7 @@ impl Artwork {
                     kind,
                     title: game.search_title.clone(),
                     game: search.flatten(),
+                    opening: opening.unwrap_or(0),
                 });
                 Candidates::Loading
             }
@@ -996,11 +1002,15 @@ impl Artwork {
 
     /// Call when the player opens Choose artwork for `game`: forgets that its candidate lists failed
     /// to arrive or that it had no match, so the next ask tries again. A "No match" is then searched
-    /// for again however recent it is, unless this run already searched for it. Once SteamGridDB has
-    /// asked for no more requests this run, that ask fails again without one.
+    /// for again however recent it is, once per opening: covers and heroes share that search. Once
+    /// SteamGridDB has asked for no more requests this run, that ask fails again without one.
     pub fn ask_again(&self, game: &GameRow) {
         let mut state = self.state.borrow_mut();
-        state.reopened.insert((game.id, game.search_title.clone()));
+        state.openings += 1;
+        let opening = state.openings;
+        state
+            .reopened
+            .insert((game.id, game.search_title.clone()), opening);
         state.candidates.retain(|(id, ..), listing| {
             *id != game.id
                 || !matches!(
@@ -1355,11 +1365,14 @@ impl Artwork {
                 // A page that failed to arrive leaves the list as it is, to be asked for again.
                 if let (Ok(page), Candidates::Ready(list)) = (result, &listing.candidates) {
                     // SteamGridDB's list may have moved on by a few since the page before.
-                    let new = page
+                    let new: Vec<Candidate> = page
                         .candidates
                         .into_iter()
-                        .filter(|c| list.iter().all(|l| l.id != c.id));
-                    listing.next = page.next;
+                        .filter(|c| list.iter().all(|l| l.id != c.id))
+                        .collect();
+                    // A page with nothing new ends the list: a server that ignores `page` would
+                    // otherwise be asked forever.
+                    listing.next = page.next.filter(|_| !new.is_empty());
                     listing.candidates = Candidates::Ready(list.iter().cloned().chain(new).collect());
                 }
             }
@@ -1603,6 +1616,8 @@ enum NetJob {
         kind: Kind,
         title: String,
         game: Option<u64>,
+        /// Which opening of Choose artwork asks (see [`Net::search`]).
+        opening: u64,
     },
     /// Lists a further page of what [`NetJob::Candidates`] listed.
     Page {
@@ -1750,8 +1765,16 @@ struct Envelope<T> {
     #[serde(default)]
     data: T,
     /// In a list: how many results there are over all pages, and how many a page holds at most.
+    #[serde(default, deserialize_with = "whole_number")]
     total: Option<u64>,
+    #[serde(default, deserialize_with = "whole_number")]
     limit: Option<u64>,
+}
+
+/// A count in a list's answer; anything but a non-negative whole number counts as none, so an odd
+/// one never costs a Game its Artwork.
+fn whole_number<'de, D: Deserializer<'de>>(d: D) -> Result<Option<u64>, D::Error> {
+    Ok(serde_json::Value::deserialize(d)?.as_u64())
 }
 
 #[derive(Deserialize)]
@@ -1804,8 +1827,11 @@ struct Net {
     /// Set once the owning `Artwork` is dropped: no further request, so none with an old key.
     cancelled: Arc<AtomicBool>,
     /// Searches done this run, so a Game's cover, hero and Release Date search once: the match, or
-    /// when there was none (unix seconds).
-    searched: HashMap<String, Result<Matched, i64>>,
+    /// when there was none (unix seconds) and the latest opening of Choose artwork that search was
+    /// for (0: none).
+    searched: HashMap<String, Result<Matched, (i64, u64)>>,
+    /// The opening of Choose artwork each title's search last failed for.
+    failed: HashMap<String, u64>,
     /// The least time between the starts of two requests.
     gap: Duration,
     clock: Clock,
@@ -1837,9 +1863,10 @@ impl Net {
                 kind,
                 title,
                 game,
+                opening,
             } => {
                 let result = self
-                    .resolve(&title, game)
+                    .resolve(&title, game, opening)
                     .and_then(|(game, date)| Ok((game, date, self.list(kind, game, 0)?)));
                 Done::Candidates {
                     game_id,
@@ -1872,7 +1899,7 @@ impl Net {
                         .map(|found| (Some(game), found.and_then(|g| g.release_date))),
                     Some(None) => Ok((None, None)),
                     None => self
-                        .search(&title)
+                        .search(&title, 0)
                         .map(|found| (Some(found.game), found.release_date)),
                 };
                 Done::Date {
@@ -1889,7 +1916,7 @@ impl Net {
             return Outcome::Failed;
         };
         let kind = *kind;
-        let (game, release_date) = match self.resolve(title, game) {
+        let (game, release_date) = match self.resolve(title, game, 0) {
             Ok(found) => found,
             Err(Failure::NoMatch { at }) => return Outcome::NoMatch { at },
             Err(Failure::Failed) => return Outcome::Failed,
@@ -1938,30 +1965,40 @@ impl Net {
 
     /// The SteamGridDB game for a Game with the search title `title`: `known`, or the top search
     /// result for `title`, with the Release Date the search learnt.
-    fn resolve(&mut self, title: &str, known: Option<u64>) -> Result<(u64, Learnt), Failure> {
+    fn resolve(&mut self, title: &str, known: Option<u64>, opening: u64) -> Result<(u64, Learnt), Failure> {
         if let Some(game) = known {
             return Ok((game, None));
         }
-        let found = self.search(title)?;
+        let found = self.search(title, opening)?;
         Ok((found.game, Some(found.release_date)))
     }
 
     /// The top search result for `title`; searched once a run, or again once a "No match" no longer
-    /// holds.
-    fn search(&mut self, title: &str) -> Result<Matched, Failure> {
+    /// holds. For `opening`, an opening of Choose artwork (0: an automatic lookup), a "No match"
+    /// from before it is searched for again, and that opening sends one search at most.
+    fn search(&mut self, title: &str, opening: u64) -> Result<Matched, Failure> {
         let now = (self.clock)();
+        if opening > 0 && self.failed.get(title) == Some(&opening) {
+            return Err(Failure::Failed);
+        }
         match self.searched.get(title) {
             Some(Ok(found)) => return Ok(*found),
-            Some(Err(at)) if no_match_holds(*at, now) => return Err(Failure::NoMatch { at: *at }),
+            Some(Err((at, asked))) if opening <= *asked && no_match_holds(*at, now) => {
+                return Err(Failure::NoMatch { at: *at });
+            }
             _ => {}
         }
-        let found: Vec<FoundGame> = self.api(&format!("/search/autocomplete/{}", encode(title)))?;
-        let found = found.first().ok_or(now).map(|g| Matched {
+        let found: Vec<FoundGame> = self
+            .api(&format!("/search/autocomplete/{}", encode(title)))
+            .inspect_err(|_| {
+                self.failed.insert(title.to_owned(), opening);
+            })?;
+        let found = found.first().ok_or((now, opening)).map(|g| Matched {
             game: g.id,
             release_date: g.release_date,
         });
         self.searched.insert(title.to_owned(), found);
-        found.map_err(|at| Failure::NoMatch { at })
+        found.map_err(|(at, _)| Failure::NoMatch { at })
     }
 
     /// A page (from 0) of `game`'s Artwork of `kind` that is on SteamGridDB's own hosts, in
@@ -2960,19 +2997,39 @@ pub(crate) mod tests {
         let dir = tempfile::tempdir().unwrap();
         no_match_at_0(dir.path());
 
-        // The next day, still without a match: opening it over and over searches once.
+        // The next day, still without a match: every opening searches once, for both tabs.
         let fake = Fake::new();
         fake.api("/search/autocomplete/Alpha", "[]");
         let (library, games) = library(dir.path());
         let alpha = &games[0];
         let artwork = clocked(self::artwork(dir.path(), &fake, true), &clock(DAY));
-        let ask = || artwork.candidates(&library, alpha, Kind::Cover);
-        for _ in 0..3 {
+        for opening in 1..=3 {
             artwork.ask_again(alpha);
-            let answer = settle(&artwork, &library, ask, |c| matches!(c, Candidates::Loading));
-            assert!(matches!(answer, Candidates::Unavailable(Reason::NoMatch)));
+            for kind in [Kind::Cover, Kind::Hero] {
+                let ask = || artwork.candidates(&library, alpha, kind);
+                let answer = settle(&artwork, &library, ask, |c| matches!(c, Candidates::Loading));
+                assert!(matches!(answer, Candidates::Unavailable(Reason::NoMatch)));
+            }
+            assert_eq!(fake.calls(), opening);
         }
-        assert_eq!(fake.calls(), 1);
+        // Screens keep to what was found.
+        assert!(is_placeholder(&artwork.cover(&library, alpha)));
+        assert!(is_placeholder(&artwork.hero(&library, alpha)));
+        artwork.ask_release_dates(&library, &games[..1]);
+        settle_dates(&artwork, &library);
+        assert_eq!(fake.calls(), 3);
+
+        // A search that fails is the opening's one search too.
+        fake.unroute(&format!("{API}/search/autocomplete/Alpha"));
+        for opening in 4..=5 {
+            artwork.ask_again(alpha);
+            for kind in [Kind::Cover, Kind::Hero] {
+                let ask = || artwork.candidates(&library, alpha, kind);
+                let answer = settle(&artwork, &library, ask, |c| matches!(c, Candidates::Loading));
+                assert!(matches!(answer, Candidates::Unavailable(Reason::Failed)));
+            }
+            assert_eq!(fake.calls(), opening);
+        }
         drop(artwork);
 
         // Now there is one: the Game's own cover follows.
@@ -2981,6 +3038,50 @@ pub(crate) mod tests {
         artwork.ask_again(alpha);
         assert_eq!(wait_candidates(&artwork, &library, alpha).len(), 2);
         assert_eq!(size(&wait(&artwork, &library, alpha, Kind::Cover)), (400, 600));
+    }
+
+    #[test]
+    fn artwork_odd_list_counts_cost_no_artwork() {
+        for (total, limit) in [("\"1\"", "50"), ("-1", "50.0"), ("null", "{}")] {
+            let dir = tempfile::tempdir().unwrap();
+            let fake = steamgriddb();
+            let data = listing(&[(7, &format!("{CDN}/grid/7.png"))]);
+            let body = format!("{{\"success\":true,\"total\":{total},\"limit\":{limit},\"data\":{data}}}");
+            fake.route_first(&cover_page(0), Ok(body.into_bytes()));
+            let (library, games) = library(dir.path());
+            let artwork = artwork(dir.path(), &fake, true);
+            assert_eq!(
+                size(&wait(&artwork, &library, &games[0], Kind::Cover)),
+                (400, 600),
+                "total {total}, limit {limit}"
+            );
+        }
+    }
+
+    #[test]
+    fn artwork_a_page_with_nothing_new_ends_the_candidate_list() {
+        let dir = tempfile::tempdir().unwrap();
+        let fake = steamgriddb();
+        paged_covers(&fake, 6, 2);
+        // A server that ignores `page`: the second page is the first again.
+        let data = listing(&[
+            (100, &format!("{CDN}/grid/100.png")),
+            (101, &format!("{CDN}/grid/101.png")),
+        ]);
+        let body = format!("{{\"success\":true,\"total\":6,\"limit\":2,\"data\":{data}}}");
+        fake.route_first(&cover_page(1), Ok(body.into_bytes()));
+        let (library, games) = library(dir.path());
+        let artwork = artwork(dir.path(), &fake, true);
+        let alpha = &games[0];
+        assert_eq!(wait_candidates(&artwork, &library, alpha).len(), 2);
+        for _ in 0..3 {
+            artwork.more_candidates(alpha, Kind::Cover);
+            settle(&artwork, &library, || artwork.busy(), |busy| *busy);
+        }
+        assert_eq!(wait_candidates(&artwork, &library, alpha).len(), 2);
+        let pages = fake.urls().iter().filter(|u| **u == cover_page(1)).count();
+        assert_eq!(pages, 1);
+        assert!(!fake.urls().contains(&cover_page(2)));
     }
 
     #[test]

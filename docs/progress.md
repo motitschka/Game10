@@ -231,9 +231,11 @@ The owner's `~/.config/panthalassa/secrets.toml` holds a real SteamGridDB key (m
   can't cancel either step: that would take its `unversioned` resolver and connector API, which
   doesn't follow semver, and shorter timeouts would fail slow connections. The other gaps deferred
   past 1.0 (#54 to #57) are fixed.
-- **Untested on a real mount (#54):** the watcher compares the Games Root's device and inode every 2 s,
+- **Remount within 2 s (#54):** the watcher compares the Games Root's device and inode every 2 s,
   so it follows `~/Games` being unmounted and mounted again. The test swaps folders instead, as
-  mounting needs root. An unmount and remount of the same drive within those 2 s would still be missed.
+  mounting needs root; a review tried a real bind mount, unmounted and remounted under `unshare -Urm`
+  (same row id, later changes noticed). An unmount and remount of the same drive within those 2 s
+  would still be missed.
 - **By design:** two Games in the same folder with the same stem but different extensions share save
   files, as RetroArch's do. The delete confirmation names the other Game.
 - **M6, manual, in a real window:**
