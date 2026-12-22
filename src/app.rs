@@ -319,8 +319,9 @@ fn interactive(
                 HIDDEN_WAIT
             })
         };
+        let captures = captures(&mut nav);
         for event in woken_by.into_iter().chain(events.poll_iter()) {
-            feeds.extend(window_event(event, &mut input, &mut gfx, &mut timer));
+            feeds.extend(window_event(event, captures, &mut input, &mut gfx, &mut timer));
         }
         // F11 toggled it, or the window manager did: saved for Remember last (US-33). Read back
         // from the window, which may take a frame or two to follow the request.
@@ -423,9 +424,11 @@ fn interactive(
 }
 
 /// Hands an event of either window on. What happens to another window than Panthalassa's own, the Timer
-/// Window or one just closed, is no input: only the keys pressed in it are (FR-RUN-10).
+/// Window or one just closed, is no input: only the keys pressed in it are (FR-RUN-10). `captures`
+/// is whether the top screen [captures](captures) presses.
 fn window_event(
     event: Event,
+    captures: bool,
     input: &mut InputState,
     gfx: &mut Gfx<'_>,
     timer: &mut TimerWindow,
@@ -436,7 +439,12 @@ fn window_event(
         timer.event(&event);
         return None;
     }
-    input.event(event, gfx)
+    input.event(event, captures, gfx)
+}
+
+/// Whether the top screen gets each key and button as pressed ([`Screen::captures`]).
+fn captures(nav: &mut Nav) -> bool {
+    !sdl::playing(nav) && nav.top().captures()
 }
 
 /// Runs the Game's part of a frame (see [`sdl::tick`]) with the keys held in either window, and the
@@ -850,7 +858,7 @@ fn feed(
     let mut inputs = Vec::new();
     for feed in feeds {
         controls.text = wants_text(nav);
-        let captures = !sdl::playing(nav) && nav.top().captures();
+        let captures = captures(nav);
         controls.raw = captures || nav.top().raw_controller();
         controls.style = ctx.button_style;
         let repeat = matches!(feed, Feed::Repeat(_));
@@ -1028,7 +1036,7 @@ impl InputState {
         }
     }
 
-    fn event(&mut self, event: Event, gfx: &mut Gfx<'_>) -> Option<Feed> {
+    fn event(&mut self, event: Event, captures: bool, gfx: &mut Gfx<'_>) -> Option<Feed> {
         // Any stick or trigger pushed past half way, as SDL reports each axis on its own.
         if let Event::GamepadAxisMotion { which, value, .. } = &event
             && value.unsigned_abs() > i16::MAX as u16 / 2
@@ -1051,7 +1059,7 @@ impl InputState {
                 keycode: Some(Keycode::F11),
                 repeat: false,
                 ..
-            } => {
+            } if !captures => {
                 gfx.toggle_fullscreen();
                 return None;
             }
@@ -1635,6 +1643,38 @@ mod tests {
         assert_eq!((nav.top().title(), depth), ("Settings", 2));
     }
 
+    /// F11 is the capture's too, which says it is kept, and fullscreen's anywhere else.
+    #[test]
+    fn a_capture_gets_f11() {
+        use crate::ui::gfx::tests::offscreen_canvas;
+
+        let _serial = crate::libretro::tests::serial();
+        let (sdl, canvas) = offscreen_canvas(480, 320);
+        let creator = canvas.texture_creator();
+        let mut gfx = Gfx::new(canvas, &creator, Fonts::new().unwrap());
+        let mut input = InputState::new(sdl.gamepad().unwrap(), sdl.keyboard());
+        let mut timer = TimerWindow::new(&sdl.video().unwrap(), false);
+        let window_id = gfx.window().id();
+        let mut press = |nav: &mut Nav| {
+            let f11 = Event::KeyDown {
+                timestamp: 0,
+                window_id,
+                keycode: Some(Keycode::F11),
+                scancode: Some(Scancode::F11),
+                keymod: Mod::NOMOD,
+                repeat: false,
+                which: 0,
+                raw: 0,
+            };
+            window_event(f11, captures(nav), &mut input, &mut gfx, &mut timer)
+        };
+        let mut ctx = Ctx::empty();
+        let mut nav = capturing(&mut ctx);
+        assert!(matches!(press(&mut nav), Some(Feed::Key(_, Scancode::F11, _))));
+        nav.pop();
+        assert_eq!(press(&mut nav), None, "it toggled fullscreen");
+    }
+
     #[test]
     fn a_capture_ends_when_a_controller_is_unplugged_or_the_window_closes() {
         let mut ctx = Ctx::empty();
@@ -1921,7 +1961,7 @@ mod tests {
             window_id: id,
             win_event: WindowEvent::CloseRequested,
         };
-        assert_eq!(window_event(close, &mut input, &mut gfx, &mut timer), None);
+        assert_eq!(window_event(close, false, &mut input, &mut gfx, &mut timer), None);
         timer.frame(sdl::timed(&mut nav), &ctx, Instant::now());
         assert!(!timer.is_open() && sdl::playing(&mut nav), "the Run goes on");
         timer.frame(sdl::timed(&mut nav), &ctx, Instant::now());
@@ -1973,7 +2013,7 @@ mod tests {
             which: 0,
             raw: 0,
         };
-        let mut feed = |event| window_event(event, &mut input, &mut gfx, &mut timer);
+        let mut feed = |event| window_event(event, false, &mut input, &mut gfx, &mut timer);
         for event in [
             WindowEvent::CloseRequested,
             WindowEvent::FocusLost,
