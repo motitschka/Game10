@@ -93,6 +93,8 @@ impl Default for CoreSetup<'_> {
 /// How many frames a Game gets to show its first picture before [`CoreSetup::boot_before_unload`]
 /// unloads it anyway: 10 s, for a Game that never draws.
 const BOOT_FRAMES: u32 = 600;
+/// The longest that may hold up the unload, on a machine too slow for [`BOOT_FRAMES`] in 10 s.
+const BOOT_TIME: std::time::Duration = std::time::Duration::from_secs(10);
 
 /// `RTLD_NOW | RTLD_LOCAL`, plus glibc's `RTLD_NODELETE`: a Core's code stays mapped after it is
 /// unloaded. Cores may leave threads behind (bsnes's OpenMP workers in libgomp) that crash the
@@ -302,7 +304,7 @@ pub struct Frame {
 
 impl Frame {
     /// Whether nothing is drawn: every pixel black, or no pixels.
-    fn is_black(&self) -> bool {
+    pub fn is_black(&self) -> bool {
         match self.format {
             // The fourth byte is unused, and a Core may fill it.
             PixelFormat::Xrgb8888 | PixelFormat::Rgba32 => {
@@ -497,7 +499,7 @@ impl Core {
             .map_err(|e| CoreError::Copy(core_path.to_path_buf(), e))?;
         let open = || open_library(copy.as_deref().unwrap_or(core_path));
         let lib: Library = match &claim.window {
-            Some(window) => window.load(open),
+            Some(window) => window.load(core_path, open),
             None => open(),
         }
         .map_err(|e| CoreError::Open(core_path.to_path_buf(), e))?
@@ -780,7 +782,8 @@ impl Core {
 }
 
 impl Core {
-    /// Runs a Game that still boots until it shows its first picture, or for [`BOOT_FRAMES`].
+    /// Runs a Game that still boots until it shows its first picture, or for [`BOOT_FRAMES`], at most
+    /// [`BOOT_TIME`] from now.
     ///
     /// suyu deadlocks when a Game is unloaded while its emulated system services start: the unload
     /// holds a lock that the next service waits for on the one emulated CPU core they all share, so
@@ -788,7 +791,12 @@ impl Core {
     /// the Game, so a picture means they have all started. (Until its first picture, swigino sends
     /// black frames of its own; it repeats a frame only after one the Game drew.)
     fn finish_booting(&mut self) {
-        while self.ran < BOOT_FRAMES && !self.duped && self.video.is_black() {
+        let until = std::time::Instant::now() + BOOT_TIME;
+        while self.ran < BOOT_FRAMES
+            && !self.duped
+            && self.video.is_black()
+            && std::time::Instant::now() < until
+        {
             self.run_frame(&InputState::default());
             std::thread::sleep(std::time::Duration::from_secs(1) / 60);
         }

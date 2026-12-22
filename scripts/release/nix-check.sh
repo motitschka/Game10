@@ -17,7 +17,7 @@ testdata=$(git -C "$repo" rev-parse --path-format=absolute --git-common-dir)/../
 [ -d "$testdata/data/cores" ] || { echo "missing $testdata (Cores and test Games)" >&2 && exit 1; }
 
 main() {
-    echo "panthalassa $version from $(git -C "$repo" describe --always --dirty), flake in nixos/nix:latest"
+    echo "panthalassa $version from $(git -C "$repo" describe --tags --match 'v*' --always --dirty), flake in nixos/nix:latest"
     source_tar "$out/src-nix.tar"
     if [ ! -d "$out/nix-store/store" ]; then
         mkdir -p "$out/nix-store"
@@ -45,7 +45,8 @@ out=$(cat /tmp/panthalassa)
     grep -E "libGL|libz|libstdc|libgomp|libgcc_s"
 if grep "not found" /tmp/ldd; then exit 1; fi
 cat "$out/share/applications/panthalassa.desktop"
-ls "$out/share/icons/hicolor/scalable/apps/panthalassa.svg"
+ls "$out/share/icons/hicolor/scalable/apps/panthalassa.svg" \
+    "$out/share/metainfo/io.github.motitschka.Panthalassa.metainfo.xml"
 mkdir -p /run /etc/fonts && ln -s "$(pkg mesa)" /run/opengl-driver
 printf "<?xml version=\"1.0\"?>\n<fontconfig><dir>%s/share/fonts</dir><cachedir>/tmp/fc</cachedir></fontconfig>\n" \
     "$(pkg adwaita-fonts)" > /etc/fonts/fonts.conf

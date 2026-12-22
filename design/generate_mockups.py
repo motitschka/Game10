@@ -1942,7 +1942,8 @@ def screen_setup_cores():
     rows = [("nes", "Mesen", "installed"), ("snes", "bsnes", "downloaded"), ("gba", "mGBA", 0.45),
             ("ps1", "Beetle PSX HW", "waiting"), ("ps2", "LRPS2", "waiting"),
             ("psp", "PPSSPP  ·  plus PPSSPP's assets", "waiting")]
-    # Up to five rows in one column; more go into two, the bar under the state.
+    # At most five rows a column; more rows go into two, or three over the whole width, the bar under
+    # the state.
     one = len(rows) <= 5
     per_col = len(rows) if one else -(-len(rows) // 2)
     w = SETUP_W if one else (SETUP_W - 24) / 2
@@ -1956,7 +1957,7 @@ def screen_setup_cores():
         if one:
             bx, by, bw, ty = x + 520, y + 37, 440, y + 49
         else:
-            bx, by, ty = x + 350, y + 54, y + 38
+            bx, by, ty = x + 366, y + 54, y + 38
             bw = r - bx
         if state != "installed":
             sv.add(rect(bx, by, bw, 10, C["surface2"], rx=5))

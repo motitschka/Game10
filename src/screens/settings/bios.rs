@@ -92,12 +92,21 @@ impl Status {
         if missing.is_empty() {
             return Status::Found(cores::DS_SYSFILES.join(", "));
         }
+        // One that is there counts as missing for its size, so it says so.
+        let bios = games_root.join("bios");
+        let missing: Vec<String> = missing
+            .into_iter()
+            .map(|name| match bios.join(name).is_file() {
+                true => format!("{name} (the one there is the wrong size)"),
+                false => name.to_owned(),
+            })
+            .collect();
         let names = match missing.as_slice() {
-            [one] => one.to_string(),
+            [one] => one.clone(),
             [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
             [] => unreachable!(),
         };
-        let dir = tilde(&games_root.join("bios"), dirs::home_dir().as_deref());
+        let dir = tilde(&bios, dirs::home_dir().as_deref());
         Status::Optional(format!("Optional: put {names} in {dir}/"))
     }
 
@@ -295,8 +304,8 @@ mod tests {
         file("firmware.bin", 1);
         assert_eq!(
             value(&Bios::default().rows(&ctx), "nds"),
-            format!("Optional: put firmware.bin in {dir}/"),
-            "a file of a size the Core refuses doesn't count"
+            format!("Optional: put firmware.bin (the one there is the wrong size) in {dir}/"),
+            "a file of a size the Core refuses doesn't count, and the row says why"
         );
         file("firmware.bin", 262_144);
         assert_eq!(

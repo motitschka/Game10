@@ -18,8 +18,10 @@ use aes::cipher::{BlockDecrypt, BlockEncrypt, KeyInit};
 const SECTOR: usize = 0x200;
 /// Content type of the NCA that holds the Game's code, and its program ID.
 const PROGRAM: u8 = 0;
-/// The low bits of a program ID that aren't the application's: an update's 0x800 and the index
-/// of a program in a multi-program Game. Application IDs are multiples of 0x2000.
+/// The bit an update's program ID has on top of its application's.
+const UPDATE: u64 = 0x800;
+/// The low bits an application ID never has. A multi-program Game's further programs count up in
+/// them from the application's ID.
 const PROGRAM_BITS: u64 = 0x1FFF;
 /// Limits on a PFS0 or HFS0 file list, far above any real Game's, so that a malformed header
 /// can't make Panthalassa allocate gigabytes.
@@ -27,9 +29,9 @@ const MAX_FILES: usize = 0x1000;
 const MAX_STRINGS: usize = 0x10_0000;
 
 /// The application ID of the Switch Game file at `game`, read from its content headers with the
-/// `header_key` in `prod_keys`: the program ID of its first Program NCA, without the update and
-/// program-index bits. `None` for homebrew (`.nro`, whose saves live on the emulated SD card),
-/// for other kinds of file and when no Program NCA is found. The error names the file and the
+/// `header_key` in `prod_keys`: the program ID it boots, without the update bit. `None` for homebrew
+/// (`.nro`, whose saves live on the emulated SD card), for other kinds of file, and when the file
+/// doesn't hold exactly one application, since the caller deletes what this names. The error names the file and the
 /// problem, and never holds the key.
 pub fn application_id(game: &Path, prod_keys: &Path) -> Result<Option<u64>, String> {
     let extension = game
@@ -55,20 +57,29 @@ pub fn application_id(game: &Path, prod_keys: &Path) -> Result<Option<u64>, Stri
 /// The folders holding the In-game Saves of application `id` in swigino's NAND under `save_dir`
 /// (the System's save folder, `<Games Root>/saves/switch`): every directory
 /// `<save_dir>/suyu/nand/user/save/0000000000000000/<any user folder>/<id as 16 uppercase hex digits>`,
-/// sorted. Empty when there are none or the NAND doesn't exist. A symbolic link in place of a user's
+/// and the same under `save/account/<user>/` and `save/device/`, the newer layout suyu prefers
+/// where a NAND has it (`GetFutureSaveDataPath`), sorted. Empty when there are none or the NAND doesn't exist. A symbolic link in place of a user's
 /// or the application's folder is left out: these folders get deleted, and suyu makes no links.
 pub fn save_folders(save_dir: &Path, id: u64) -> Vec<PathBuf> {
-    let users = save_dir.join("suyu/nand/user/save/0000000000000000");
-    let Ok(entries) = fs::read_dir(users) else {
+    let is_dir = |path: &Path| fs::symlink_metadata(path).is_ok_and(|m| m.is_dir());
+    // `dir`'s subfolder `name`, when it is a real folder.
+    let real = |dir: &Path, name: &str| Some(dir.join(name)).filter(|path| is_dir(path));
+    let Some(save) = ["suyu", "nand", "user", "save"]
+        .iter()
+        .try_fold(save_dir.to_path_buf(), |dir, name| real(&dir, name))
+    else {
         return Vec::new();
     };
+    let mut parents: Vec<PathBuf> = real(&save, "device").into_iter().collect();
+    for users in ["0000000000000000", "account"]
+        .iter()
+        .filter_map(|name| real(&save, name))
+    {
+        let entries = fs::read_dir(users).into_iter().flatten().flatten();
+        parents.extend(entries.map(|user| user.path()).filter(|user| is_dir(user)));
+    }
     let name = format!("{id:016X}");
-    let mut folders: Vec<PathBuf> = entries
-        .flatten()
-        .filter(|user| user.file_type().is_ok_and(|t| t.is_dir()))
-        .map(|user| user.path().join(&name))
-        .filter(|folder| fs::symlink_metadata(folder).is_ok_and(|m| m.is_dir()))
-        .collect();
+    let mut folders: Vec<PathBuf> = parents.iter().filter_map(|parent| real(parent, &name)).collect();
     folders.sort();
     folders
 }
@@ -238,8 +249,11 @@ impl GameFile<'_> {
         self.file_list(secure.offset, b"HFS0", 0x40)
     }
 
-    /// The application ID from the first Program NCA among `files`.
+    /// The application ID from the Program NCAs among `files`. suyu boots the lowest program ID and
+    /// saves under it, so the others must be further programs or updates of that one; with a second
+    /// application, or an ID no application has, the answer is `None`.
     fn program_id(&mut self, key: &Xts, files: &[Entry]) -> Result<Option<u64>, String> {
+        let mut ids = Vec::new();
         for nca in files
             .iter()
             .filter(|f| f.name.to_ascii_lowercase().ends_with(".nca"))
@@ -253,10 +267,13 @@ impl GameFile<'_> {
                 )));
             }
             if header[0x205] == PROGRAM {
-                return Ok(Some(u64_at(&header[0x210..]) & !PROGRAM_BITS));
+                ids.push(u64_at(&header[0x210..]) & !UPDATE);
             }
         }
-        Ok(None)
+        let one_application = |&id: &u64| {
+            id != 0 && id & PROGRAM_BITS == 0 && ids.iter().all(|other| other & !PROGRAM_BITS == id)
+        };
+        Ok(ids.iter().min().copied().filter(one_application))
     }
 }
 
@@ -385,17 +402,39 @@ pub(crate) mod tests {
                 "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.cnmt.nca",
                 nca(META, 0x0100_0000_0000_2000),
             ),
-            (
-                "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.nca",
-                nca(PROGRAM, GAME_ID | 0x1),
-            ),
-            (
-                "cccccccccccccccccccccccccccccccc.nca",
-                nca(PROGRAM, 0x0100_0000_0000_4000),
-            ),
+            ("bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.nca", nca(PROGRAM, GAME_ID)),
         ]);
         let game = game_file(dir.path(), "Game.nsp", &nsp);
         assert_eq!(application_id(&game, &good_keys(dir.path())), Ok(Some(GAME_ID)));
+    }
+
+    /// The caller deletes the saves of the ID it gets, so a file that doesn't name one application
+    /// for sure names none.
+    #[test]
+    fn only_a_file_with_exactly_one_application_has_an_id() {
+        let dir = tempfile::tempdir().unwrap();
+        let keys = good_keys(dir.path());
+        let id_of = |programs: &[u64]| {
+            let names: Vec<String> = (0..programs.len()).map(|i| format!("{i}.nca")).collect();
+            let files: Vec<_> = names
+                .iter()
+                .zip(programs)
+                .map(|(name, &id)| (name.as_str(), nca(PROGRAM, id)))
+                .collect();
+            application_id(&game_file(dir.path(), "Game.nsp", &pfs0(&files)), &keys)
+        };
+        let lower = 0x0100_0000_0000_4000;
+        assert_eq!(id_of(&[GAME_ID, lower]), Ok(None), "suyu boots the second");
+        assert_eq!(id_of(&[lower, GAME_ID]), Ok(None));
+        assert_eq!(
+            id_of(&[GAME_ID | 1, GAME_ID | 0x800, GAME_ID]),
+            Ok(Some(GAME_ID)),
+            "a second program and an update beside the base"
+        );
+        assert_eq!(id_of(&[0]), Ok(None));
+        assert_eq!(id_of(&[0x800]), Ok(None), "an update of nothing");
+        assert_eq!(id_of(&[GAME_ID | 1]), Ok(None), "suyu saves under that very ID");
+        assert_eq!(id_of(&[GAME_ID | 0x1000]), Ok(None));
     }
 
     #[test]
@@ -622,6 +661,23 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn save_folders_finds_the_newer_layout_too() {
+        let dir = tempfile::tempdir().unwrap();
+        let save = dir.path().join("suyu/nand/user/save");
+        let name = format!("{GAME_ID:016X}");
+        let folders = [
+            save.join("0000000000000000/A").join(&name),
+            save.join("account/a").join(&name),
+            save.join("device").join(&name),
+        ];
+        for folder in &folders {
+            fs::create_dir_all(folder.join("0")).unwrap();
+        }
+        fs::create_dir_all(save.join("account/a/0100000000006000/0")).unwrap();
+        assert_eq!(save_folders(dir.path(), GAME_ID), folders);
+    }
+
+    #[test]
     fn save_folders_is_empty_without_a_nand() {
         let dir = tempfile::tempdir().unwrap();
         assert_eq!(save_folders(dir.path(), GAME_ID), Vec::<PathBuf>::new());
@@ -644,5 +700,38 @@ pub(crate) mod tests {
         std::os::unix::fs::symlink(&outside, users.join("B").join(&name)).unwrap();
         std::os::unix::fs::symlink(&outside, users.join("C")).unwrap();
         assert_eq!(save_folders(dir.path(), GAME_ID), [real]);
+    }
+
+    /// A link anywhere on the way there leads out of Panthalassa's NAND, to another emulator's say.
+    #[test]
+    fn save_folders_follows_no_symbolic_link_on_the_way() {
+        let outside = tempfile::tempdir().unwrap();
+        let name = format!("{GAME_ID:016X}");
+        for nand in ["", "suyu", "suyu/nand", "suyu/nand/user", "suyu/nand/user/save"] {
+            for users in ["0000000000000000/A", "account/a", "device"] {
+                let below = Path::new("suyu/nand/user/save").join(users).join(&name);
+                fs::create_dir_all(outside.path().join(below.strip_prefix(nand).unwrap())).unwrap();
+            }
+        }
+        for link in [
+            "suyu",
+            "suyu/nand",
+            "suyu/nand/user",
+            "suyu/nand/user/save",
+            "suyu/nand/user/save/0000000000000000",
+            "suyu/nand/user/save/account",
+            "suyu/nand/user/save/device",
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let link = dir.path().join(link);
+            fs::create_dir_all(link.parent().unwrap()).unwrap();
+            let target = match link.parent().unwrap().ends_with("save") {
+                true => outside.path().join(link.file_name().unwrap()),
+                false => outside.path().to_path_buf(),
+            };
+            std::os::unix::fs::symlink(&target, &link).unwrap();
+            assert!(link.is_dir(), "{} leads to saves", link.display());
+            assert!(save_folders(dir.path(), GAME_ID).is_empty(), "{}", link.display());
+        }
     }
 }

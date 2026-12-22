@@ -18,14 +18,18 @@
 //! the [`Lease`] takes it back once the Core is gone.
 
 use std::ffi::{c_int, c_void};
+use std::io::{Read, Seek, SeekFrom};
 use std::ops::Range;
+use std::path::Path;
 use std::sync::{Mutex, MutexGuard};
 
 /// The window: the image, a main and a code map all fit in it, and anything in it is within
 /// LRPS2's reach of everything else there.
 const SIZE: usize = 0x7000_0000;
-/// The window's top part, let go for the image to load into.
-const IMAGE_ROOM: usize = 0x2000_0000;
+/// The part of the window the image never gets: LRPS2's main and code map go there.
+const MAPS_ROOM: usize = 0x2800_0000;
+/// The room let go for an image whose size can't be read.
+const DEFAULT_IMAGE: usize = 0x3000_0000;
 
 const PROT_NONE: c_int = 0;
 const MAP_PRIVATE: c_int = 0x02;
@@ -63,6 +67,45 @@ fn reserve(at: Option<usize>, len: usize) -> Option<Range<usize>> {
 fn unreserve(range: Range<usize>) {
     // SAFETY: only ever called on ranges this module reserved, which hold nothing.
     unsafe { munmap(range.start as *mut c_void, range.len()) };
+}
+
+/// The address space the library at `path` takes when it is loaded, from the `PT_LOAD` entries of its
+/// ELF program headers. Its file says little about that: LRPS2's is 10 MB and takes 686 MB, nearly
+/// all of it zeroed globals, and that grows from one build to the next.
+fn image_size(path: &Path) -> Option<usize> {
+    const PT_LOAD: u32 = 1;
+    let mut header = [0; 0x40];
+    let mut file = std::fs::File::open(path).ok()?;
+    file.read_exact(&mut header).ok()?;
+    if !header.starts_with(b"\x7fELF\x02\x01") {
+        return None;
+    }
+    let u64_at = |bytes: &[u8], at: usize| Some(u64::from_le_bytes(bytes.get(at..at + 8)?.try_into().ok()?));
+    let u16_at = |at: usize| usize::from(u16::from_le_bytes([header[at], header[at + 1]]));
+    let (entry_size, entries) = (u16_at(0x36), u16_at(0x38));
+    let mut table = vec![0; entry_size * entries];
+    file.seek(SeekFrom::Start(u64_at(&header, 0x20)?)).ok()?;
+    file.read_exact(&mut table).ok()?;
+    let mut image: Option<Range<u64>> = None;
+    for entry in table.chunks_exact(entry_size.max(1)) {
+        if entry.get(..4)? != PT_LOAD.to_le_bytes() {
+            continue;
+        }
+        let start = u64_at(entry, 0x10)?;
+        let end = start.checked_add(u64_at(entry, 0x28)?)?;
+        image = Some(image.map_or(start..end, |i| i.start.min(start)..i.end.max(end)));
+    }
+    image.and_then(|i| usize::try_from(i.end - i.start).ok())
+}
+
+/// The window's top part to let go for the library at `path` to load into: its image, with space for
+/// the dynamic linker to align it, but never the maps' part.
+fn image_room(path: &Path) -> usize {
+    const ALIGN: usize = 0x20_0000;
+    let size = image_size(path).unwrap_or(DEFAULT_IMAGE);
+    size.next_multiple_of(ALIGN)
+        .saturating_add(2 * ALIGN)
+        .min(SIZE - MAPS_ROOM)
 }
 
 /// A mapping of the process's address space, from `/proc/self/maps`.
@@ -183,12 +226,13 @@ impl Lease {
         Some(Lease(()))
     }
 
-    /// Runs `load`, which loads the Core's library, so that its image lands in the window's top.
-    pub(super) fn load<T>(&self, load: impl FnOnce() -> T) -> T {
+    /// Runs `load`, which loads the Core's library at `path`, so that its image lands in the window's
+    /// top.
+    pub(super) fn load<T>(&self, path: &Path, load: impl FnOnce() -> T) -> T {
         window()
             .as_mut()
             .expect("a leased window")
-            .map_into_top(IMAGE_ROOM, load)
+            .map_into_top(image_room(path), load)
     }
 
     /// Whether `addr` is in the window.
@@ -266,6 +310,20 @@ ffffffffff600000-ffffffffff601000 --xp 00000000 00:00 0                  [vsysca
     /// mapping above the window; the window is held again around it, and let go when opened.
     #[test]
     fn a_mapping_made_into_a_window_lands_in_its_top_and_the_rest_is_held() {
+        // On its own in a process: the other tests' threads map and unmap memory all the time, also
+        // where this one looks.
+        const CHILD: &str = "PANTHALASSA_TEST_WINDOW_CHILD";
+        if std::env::var_os(CHILD).is_none() {
+            let name = std::thread::current().name().expect("the test's name").to_owned();
+            let child = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", &name])
+                .env(CHILD, "1")
+                .output()
+                .unwrap();
+            let out = String::from_utf8_lossy(&child.stdout);
+            assert!(child.status.success() && out.contains("1 passed"), "{out}");
+            return;
+        }
         const MIB: usize = 1 << 20;
         let mut window = Window::new(256 * MIB).expect("a window");
         let range = window.range.clone();
@@ -286,5 +344,58 @@ ffffffffff600000-ffffffffff601000 --xp 00000000 00:00 0                  [vsysca
         window.hold_free();
         assert!(all_mapped(&range), "held again, whole");
         window.release(&all);
+    }
+
+    #[test]
+    fn an_images_size_is_what_its_segments_span_in_memory() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("core.so");
+        let mut elf = vec![0; 0x40 + 3 * 0x38];
+        elf[..6].copy_from_slice(b"\x7fELF\x02\x01");
+        elf[0x20] = 0x40;
+        elf[0x36] = 0x38;
+        elf[0x38] = 3;
+        let big = 0x2a22_3cd0_u64;
+        // Two loaded segments, and one that isn't.
+        for (i, (kind, addr, size)) in [(1, 0, 0x9e_b994), (2, 0, u64::MAX), (1, 0xbe_c330, big)]
+            .into_iter()
+            .enumerate()
+        {
+            let at = 0x40 + i * 0x38;
+            elf[at] = kind;
+            elf[at + 0x10..at + 0x18].copy_from_slice(&u64::to_le_bytes(addr));
+            elf[at + 0x28..at + 0x30].copy_from_slice(&u64::to_le_bytes(size));
+        }
+        std::fs::write(&path, &elf).unwrap();
+        assert_eq!(image_size(&path), Some(0x2ae1_0000));
+        assert!((0x2ae1_0000..=SIZE - MAPS_ROOM).contains(&image_room(&path)));
+
+        std::fs::write(&path, &elf[..0x50]).unwrap();
+        assert_eq!(image_size(&path), None, "cut short");
+        std::fs::write(&path, "not a library").unwrap();
+        assert_eq!(image_size(&path), None);
+        assert!(image_room(&path) > DEFAULT_IMAGE);
+    }
+
+    /// Needs no PS2 BIOS, as no Game is loaded.
+    #[test]
+    #[ignore = "needs /home/matei/Panthalassa/.testdata"]
+    fn lrps2s_image_lands_in_the_window_with_room_for_its_maps() {
+        let _serial = crate::libretro::tests::serial();
+        let core = Path::new("/home/matei/Panthalassa/.testdata/data/cores/pcsx2_libretro.so");
+        let lease = Lease::take().expect("a window");
+        // SAFETY: as in `Core::load`; the library stays mapped, and nothing of it is called.
+        let lib = lease
+            .load(core, || unsafe {
+                libloading::os::unix::Library::open(Some(core), super::super::DLOPEN_FLAGS)
+            })
+            .unwrap();
+        // SAFETY: only its address is used.
+        let init = unsafe { lib.get::<*const c_void>(b"retro_init\0") }.unwrap();
+        assert!(lease.contains(*init as usize), "the image is in the window");
+        lease.open();
+        let range = window().as_ref().unwrap().range.clone();
+        let free = free_ranges(&mappings(), &range).iter().map(Range::len).max();
+        assert!(free >= Some(MAPS_ROOM), "{free:x?} is free for the maps");
     }
 }

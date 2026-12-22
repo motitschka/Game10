@@ -19,8 +19,8 @@ way, and what's still open.
 | M8 PS2, 3DS, GameCube and Wii inside Panthalassa | Done, reviewed, regression-checked; released as 0.2.0-beta.1 (2026-11-02); the owner's manual checks are still to do | `m8-newer-systems` | Yes |
 | B1 Beta hardening, D1 and D2 Home and grid design | Done, reviewed | `b1-hardening`, `d2-design-fixes` | Yes |
 | M13 Switch on Panthalassa's own Core | Done; the owner's manual checks are still to do | `m13-switch-core` | Yes |
-| M9 Switch: Restart and Delete save data | Done | `m9-switch-saves` | Not yet: the owner merges |
-| B3 Release engineering | In progress | `b3-release` | Not yet |
+| M9 Switch: Restart and Delete save data | Done | `m9-switch-saves` | Yes |
+| B3 Release engineering | Done, reviewed; released as 0.3.0-beta.1 (2026-12-22) | `b3-release` (held M9 too) | Yes |
 | M7 Speedrun timer (1.1) | Specified 2026-10-21; after 1.0 in the plan | | |
 
 Each milestone branch builds on the previous one. `main` has everything through M6 (merged on
@@ -33,7 +33,7 @@ in [manual-checks.md](manual-checks.md#8-switch-2-ps5-and-the-wii-classic-contro
 0.2.0-beta.3 (2026-11-03) lets the menus fill screens taller than 16:9 (FR-UI-6, ADR 0018); its manual
 checks are in [manual-checks.md](manual-checks.md#9-menus-on-a-1610-screen-020-beta3).
 Those beta releases were made under Panthalassa's earlier name and deleted from GitHub when it was renamed on
-2026-11-23; their tags stay. 0.3.0-beta.1 will be the first release named Panthalassa.
+2026-11-23; their tags stay. 0.3.0-beta.1 (2026-12-22) is the first release named Panthalassa.
 
 ## Code map
 

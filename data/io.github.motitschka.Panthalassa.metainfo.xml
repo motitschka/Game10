@@ -1,0 +1,94 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- AppStream metadata, for software centres. Each release in CHANGELOG.md has a <release> here,
+     on one line up to its date (a test compares the two). -->
+<component type="desktop-application">
+  <id>io.github.motitschka.Panthalassa</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>GPL-3.0-or-later</project_license>
+
+  <name>Panthalassa</name>
+  <summary>Play your Nintendo and Sony games from one library</summary>
+  <developer id="io.github.motitschka">
+    <name>motitschka</name>
+  </developer>
+
+  <description>
+    <p>
+      Panthalassa is an all-in-one game library for Nintendo and Sony Systems. Put your own games into one
+      folder and browse them all from a single menu, with a controller or with mouse and keyboard.
+    </p>
+    <ul>
+      <li>Most Systems play inside Panthalassa, in its own window, through libretro Cores that it downloads
+        the first time you play; the others open in their emulator from Flathub</li>
+      <li>A Pause Menu, Save States and a Resume State, where the System supports them</li>
+      <li>Shelves for your favorites and for what you played last, and a page of games per System</li>
+      <li>Playtime for every game, and covers from SteamGridDB with your own API key</li>
+    </ul>
+    <p>
+      Panthalassa comes without any games, BIOS files or keys. Some Systems need files from your own device.
+    </p>
+  </description>
+
+  <launchable type="desktop-id">panthalassa.desktop</launchable>
+  <icon type="stock">panthalassa</icon>
+  <provides>
+    <binary>panthalassa</binary>
+  </provides>
+
+  <url type="homepage">https://github.com/motitschka/Panthalassa</url>
+  <url type="bugtracker">https://github.com/motitschka/Panthalassa/issues</url>
+  <url type="vcs-browser">https://github.com/motitschka/Panthalassa</url>
+
+  <categories>
+    <category>Game</category>
+    <category>Emulator</category>
+  </categories>
+  <supports>
+    <control>gamepad</control>
+    <control>keyboard</control>
+    <control>pointing</control>
+  </supports>
+  <content_rating type="oars-1.1"/>
+
+  <releases>
+    <release type="development" version="0.3.0-beta.1" date="2026-12-22">
+      <url type="details">https://github.com/motitschka/Panthalassa/releases/tag/v0.3.0-beta.1</url>
+      <description>
+        <p>Switch plays inside Panthalassa, and Home and the grids are redesigned with bigger covers.</p>
+      </description>
+    </release>
+    <release type="development" version="0.2.0-beta.3" date="2026-11-03">
+      <url type="details">https://github.com/motitschka/Panthalassa/releases/tag/v0.2.0-beta.3</url>
+      <description>
+        <p>The menus fill screens taller than 16:9, such as 16:10 and 3:2 laptop screens.</p>
+      </description>
+    </release>
+    <release type="development" version="0.2.0-beta.2" date="2026-11-03">
+      <url type="details">https://github.com/motitschka/Panthalassa/releases/tag/v0.2.0-beta.2</url>
+      <description>
+        <p>
+          Switch 2 and PS5 join the library ahead of an emulator that can play them, Wii Games can use
+          a Classic Controller, and Switch controllers press the right buttons in PlayStation Games.
+        </p>
+      </description>
+    </release>
+    <release type="development" version="0.2.0-beta.1" date="2026-11-02">
+      <url type="details">https://github.com/motitschka/Panthalassa/releases/tag/v0.2.0-beta.1</url>
+      <description>
+        <p>PS2, 3DS, GameCube and Wii now play inside Panthalassa, like the older Systems.</p>
+      </description>
+    </release>
+    <release type="development" version="0.1.0-beta.2" date="2026-10-27">
+      <url type="details">https://github.com/motitschka/Panthalassa/releases/tag/v0.1.0-beta.2</url>
+      <description>
+        <p>Start from power-on, Delete save data and Restart game, and fixes for Nintendo 64 and DS.</p>
+      </description>
+    </release>
+    <release type="development" version="0.1.0-beta.1" date="2026-10-26">
+      <url type="details">https://github.com/motitschka/Panthalassa/releases/tag/v0.1.0-beta.1</url>
+      <description>
+        <p>The first beta.</p>
+      </description>
+    </release>
+  </releases>
+</component>

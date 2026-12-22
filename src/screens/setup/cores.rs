@@ -18,18 +18,19 @@ use crate::ui::input::{Action, Input, Pointer};
 use crate::ui::nav::Hint;
 use crate::ui::text::Weight;
 use crate::ui::theme::{ACCENT, BG, DIM, LINE, MUTED, SUCCESS, SURFACE, SURFACE2, TEXT, WARN};
-use crate::ui::{M, Rect, hit};
+use crate::ui::{M, Rect, W, hit};
 
 const ROW_H: f32 = 84.0;
 const PITCH: f32 = 96.0;
-/// The most rows one column holds; more go into two.
-const ONE_COLUMN: usize = 5;
+/// The most rows a column holds, so that the BIOS note fits between them and the buttons; more
+/// Systems take a second and a third column.
+const MAX_ROWS: usize = 5;
 const COL_GAP: f32 = 24.0;
 /// The bar's left edge and width in one column.
 const BAR_X: f32 = 520.0;
 const BAR_W: f32 = 440.0;
-/// The bar's left edge in two columns, where it sits under the state.
-const BAR_X_TWO: f32 = 350.0;
+/// The bar's left edge in more than one column, where it sits under the state.
+const BAR_X_NARROW: f32 = 366.0;
 const NOTE_H: f32 = 64.0;
 /// From one of the note's lines to the next.
 const NOTE_LINE: f32 = 34.0;
@@ -123,30 +124,35 @@ impl Cores {
         Go::Stay
     }
 
-    /// How many rows each column holds.
-    fn per_col(&self) -> usize {
-        if self.rows.len() <= ONE_COLUMN {
-            self.rows.len()
-        } else {
-            self.rows.len().div_ceil(2)
-        }
+    fn columns(&self) -> usize {
+        self.rows.len().div_ceil(MAX_ROWS).max(1)
     }
 
-    /// Row `i`'s rectangle, down the columns.
+    /// How many rows each column holds.
+    fn per_col(&self) -> usize {
+        self.rows.len().div_ceil(self.columns())
+    }
+
+    /// Row `i`'s rectangle, down the columns. Three columns use the screen's whole width.
     fn rect(&self, i: usize) -> Rect {
+        let columns = self.columns();
         let per_col = self.per_col().max(1);
         let (col, row) = (i / per_col, i % per_col);
-        let w = if self.rows.len() <= ONE_COLUMN {
-            SETUP_W
-        } else {
-            (SETUP_W - COL_GAP) / 2.0
-        };
+        let all = if columns < 3 { SETUP_W } else { W - 2.0 * M };
+        let w = (all - (columns - 1) as f32 * COL_GAP) / columns as f32;
         Rect::new(
             M + col as f32 * (w + COL_GAP),
             CONTENT_Y + row as f32 * PITCH,
             w,
             ROW_H,
         )
+    }
+
+    /// The BIOS note's rectangle under the rows, with `lines` lines.
+    fn note_rect(&self, lines: usize) -> Rect {
+        let y = CONTENT_Y + self.per_col() as f32 * PITCH + 20.0;
+        let h = NOTE_H + lines.saturating_sub(1) as f32 * NOTE_LINE;
+        Rect::new(M, y, SETUP_W, h)
     }
 
     fn draw_row(&self, gfx: &mut Gfx<'_>, i: usize, installed: bool) {
@@ -171,12 +177,12 @@ impl Cores {
 
         let job = self.queue.job(row.core);
         let right = r.x + r.w - 28.0;
-        // One column puts the bar beside the state, as the mockup does; two have no room for that,
+        // One column puts the bar beside the state, as the mockup does; more have no room for that,
         // so the bar goes under the state, at the sub-line's height.
         let (bar, text_y) = if r.w == SETUP_W {
             (Rect::new(r.x + BAR_X, r.y + 37.0, BAR_W, 10.0), r.y + 49.0)
         } else {
-            let x = r.x + BAR_X_TWO;
+            let x = r.x + BAR_X_NARROW;
             (Rect::new(x, r.y + 54.0, right - x, 10.0), r.y + 38.0)
         };
         let text = state(job, installed);
@@ -207,9 +213,8 @@ impl Cores {
         if lines.is_empty() {
             return;
         }
-        let y = CONTENT_Y + self.per_col() as f32 * PITCH + 20.0;
-        let h = NOTE_H + (lines.len() - 1) as f32 * NOTE_LINE;
-        let r = Rect::new(M, y, SETUP_W, h);
+        let r = self.note_rect(lines.len());
+        let y = r.y;
         gfx.fill_round_rect(r, 14.0, WARN.alpha(0.1));
         gfx.stroke_round_rect(r, 14.0, 2.0, WARN.alpha(0.55));
         gfx.fill_circle(M + 34.0, y + 32.0, 15.0, WARN);
@@ -670,6 +675,26 @@ mod tests {
             [ps1, ps2],
             "PS1 and PS2 together, in System Order"
         );
+    }
+
+    /// With every System ticked, the BIOS note was hidden behind the hint bar.
+    #[test]
+    fn the_rows_and_the_bios_note_stay_above_the_buttons_with_every_system_ticked() {
+        let (dir, mut ctx, _) = world();
+        let all: Vec<&str> = SYSTEMS.iter().map(|s| s.id).collect();
+        for n in 1..=all.len() {
+            let (step, model) = entered(dir.path(), &all[..n], &mut ctx);
+            let bottom = |r: Rect| r.y + r.h;
+            for i in 0..step.rows.len() {
+                let r = step.rect(i);
+                assert!(
+                    bottom(r) < super::super::buttons_y() && r.x + r.w <= W - M,
+                    "{n}: {i}"
+                );
+            }
+            let note = step.note_rect(bios_note(&model).len());
+            assert!(bottom(note) < super::super::buttons_y(), "{n}: {note:?}");
+        }
     }
 
     #[test]
