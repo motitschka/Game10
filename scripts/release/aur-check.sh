@@ -55,7 +55,8 @@ runuser -u builder -- makepkg --syncdeps --noconfirm >/tmp/build.log 2>&1 ||
     { tail -40 /tmp/build.log; exit 1; }
 grep -E "test result: |WARNING" /tmp/build.log
 rm -f panthalassa-debug-*.pkg.tar.zst
-namcap PKGBUILD panthalassa-*.pkg.tar.zst
+namcap PKGBUILD panthalassa-*.pkg.tar.zst | tee /tmp/namcap
+if grep " E: " /tmp/namcap; then exit 1; fi
 '
 }
 

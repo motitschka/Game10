@@ -57,9 +57,11 @@ rust_toolchain() {
     local host=$HOME/.rustup/toolchains/stable-x86_64-unknown-linux-gnu
     [ -x "$host/bin/cargo" ] && echo "$host" && return
     if [ ! -x "$out/rust/bin/cargo" ]; then
-        rm -rf "$out/rust" && mkdir -p "$out/rust"
-        docker run --rm -v "$out/rust:/rust" rust:latest \
-            sh -c "cp -a /usr/local/rustup/toolchains/*/. /rust/ && chown -R $(id -u):$(id -g) /rust" >&2
+        # Under another name until it is whole, so that a copy cut short is never used.
+        rm -rf "$out/rust" "$out/rust.part" && mkdir -p "$out/rust.part" &&
+            docker run --rm -v "$out/rust.part:/rust" rust:latest \
+                sh -c "cp -a /usr/local/rustup/toolchains/*/. /rust/ && chown -R $(id -u):$(id -g) /rust" >&2 &&
+            mv "$out/rust.part" "$out/rust" || return 1
     fi
     echo "$out/rust"
 }

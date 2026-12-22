@@ -13,6 +13,10 @@ source "$(dirname "$0")/common.sh"
 here=$repo/scripts/release
 # Named after Panthalassa's own tags: the Switch Core's swigino-* tags are in the same repository.
 commit=$(git -C "$repo" describe --tags --match 'v*' --always --dirty)
+if [ -n "$(git -C "$repo" status --porcelain --untracked-files=no)" ]; then
+    echo "commit the changes first: the tarballs would hold them, the AUR check would not" >&2
+    exit 1
+fi
 steps=(
     "build.sh arch"
     "build.sh ubuntu"

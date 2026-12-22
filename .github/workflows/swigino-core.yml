@@ -63,14 +63,16 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/download-artifact@v4
+      # Pinned, as this job may write to the repository.
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: swigino-core
       - name: Publish the release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --latest=false \
+          # A pre-release is never GitHub's "Latest", even when Panthalassa itself has only betas.
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --prerelease \
             --title "swigino Core ${GITHUB_REF_NAME#swigino-}" \
             --notes "The Switch Core Panthalassa downloads, built from swigino/ at ${GITHUB_SHA}. Never contains keys, firmware or Games." \
             swigino_libretro.so.zip swigino_libretro.so.zip.sha256

@@ -60,7 +60,7 @@ rustup the one in the official `rust` image.
   `namcap`. `aur.png` shows Home like the distro shots.
 
 Then upload the files `all.sh` listed, the two tarballs and their `.sha256` files from `pkg/`, to the
-GitHub release for the tag `v<version>`, and publish the AUR package as
+GitHub release for the tag `v<version>` (a beta or release candidate as a pre-release), and publish the AUR package as
 [packaging/aur](../../packaging/aur/README.md) says.
 
 ## Cleaning up
