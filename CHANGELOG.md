@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Fixed
+- **A PS2 Game started after Games of other Systems** could make Panthalassa crash. The PS2 Core takes
+  686 MB of address space, more than the room Panthalassa kept for it. Panthalassa now measures the Core it
+  loads.
+
 ## 0.3.0-beta.1 (2026-12-22)
 
 Switch plays inside Panthalassa, on a Core of Panthalassa's own, and Home and the grids are redesigned. This is

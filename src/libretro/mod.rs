@@ -440,7 +440,7 @@ impl Core {
         // the Core it was given.
         let open = || unsafe { unix::Library::open(Some(core_path), DLOPEN_FLAGS) };
         let lib: Library = match &claim.window {
-            Some(window) => window.load(open),
+            Some(window) => window.load(core_path, open),
             None => open(),
         }
         .map_err(|e| CoreError::Open(core_path.to_path_buf(), e))?
