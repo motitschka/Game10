@@ -22,7 +22,7 @@ use super::glx::GlxGl;
 use super::input::{self, FaceLetters, HeldOver, Mouse, PadState, PauseTrigger, TouchControls};
 use super::saves::{self, Tracker};
 use super::states::{self, SLOTS, StatePaths};
-use super::timing::{self, AUDIO_MAX, PlayTimer, Scheduler};
+use super::timing::{self, AUDIO_MAX, COMPACT_PANEL_W, PANEL_W, PanelPlace, PlayTimer, Scheduler};
 use crate::cores::{self, CoreInfo, GlKind, WiiController};
 use crate::ctx::{self, Ctx, Play, Start};
 use crate::launch::{self, FAILED_TITLE};
@@ -30,13 +30,15 @@ use crate::library::db::GameRow;
 use crate::libretro::{Core, CoreDirs, CoreSetup, Frame, GlHost, PortDevice, Stick};
 use crate::screens::message::Message;
 use crate::screens::pause::{PauseMenu, Request, SlotInfo};
+use crate::screens::splits_panel;
 use crate::speedrun::live::LiveRun;
 use crate::systems::{self, System};
-use crate::ui::Rect;
 use crate::ui::cover::playtime_label;
 use crate::ui::gfx::Gfx;
 use crate::ui::input::Input;
 use crate::ui::nav::{Hint, Nav, Screen, Transition};
+use crate::ui::theme::{LINE, SURFACE};
+use crate::ui::{self, Rect, W, chrome};
 
 /// A Game running on its Core.
 pub struct Session {
@@ -305,6 +307,12 @@ struct LoadAgain {
 /// What [`Session::core`] says when the Core is gone, which only a failed restart leaves.
 const NO_CORE: &str = "the session's Core is loaded until a failed restart ends it";
 
+/// Where the full splits panel's content starts and how tall its rows are, in logical pixels.
+const PANEL_Y: f32 = 48.0;
+const PANEL_ROW_H: f32 = 64.0;
+/// How much the compact splits panel hides of the Game behind it.
+const COMPACT_PANEL_OPACITY: f32 = 0.9;
+
 impl Session {
     /// Loads `play`'s Game on its System's Core, on the OpenGL host its [`cores::GlKind`] needs
     /// (see [`open_gl`]), beside the SDL renderer's own window and context `frontend` (`None` on
@@ -457,10 +465,70 @@ impl Session {
     }
 
     /// Where the Game's picture is drawn in a window `window` pixels big, in window pixels: the
-    /// [part](Session::part) of its frame drawn, fitted to the window (ADR 0020, ADR 0021). The
-    /// mouse touches the touch screen from the same rect.
+    /// [part](Session::part) of its frame drawn, fitted to the window (ADR 0020, ADR 0021), out of
+    /// the splits panel's way. The mouse touches the touch screen from the same rect.
     fn picture(&self, window: (f32, f32)) -> Rect {
+        self.beside_panel(self.fitted(window), window)
+    }
+
+    /// Where the Game's picture is drawn when no splits panel shows.
+    fn fitted(&self, window: (f32, f32)) -> Rect {
         border::fit_part(self.core().av_info().aspect_ratio, self.part(), window)
+    }
+
+    /// Which splits panel shows in a window `window` pixels big, if any, and how far the picture
+    /// moves for it (see [`timing::make_room`]).
+    fn panel_place(&self, window: (f32, f32)) -> Option<(PanelPlace, f32)> {
+        self.run.as_ref().filter(|run| run.panel_shown)?;
+        let picture = match self.fitted_screens(window) {
+            // The two screens are side by side.
+            Some((a, b)) => {
+                let x = a.x.min(b.x);
+                Rect::new(x, 0.0, (a.x + a.w).max(b.x + b.w) - x, window.1)
+            }
+            None => self.fitted(window),
+        };
+        Some(timing::make_room(picture, window))
+    }
+
+    /// `r`, in window pixels, moved with the picture for the splits panel.
+    fn beside_panel(&self, r: Rect, window: (f32, f32)) -> Rect {
+        let dx = self.panel_place(window).map_or(0.0, |(_, dx)| dx);
+        Rect { x: r.x + dx, ..r }
+    }
+
+    /// Where the splits panel is, in logical pixels.
+    fn panel_rect(&self, run: &LiveRun, place: PanelPlace) -> Rect {
+        match place {
+            PanelPlace::Beside => Rect::new(W - PANEL_W, 0.0, PANEL_W, ui::h()),
+            PanelPlace::Corner => {
+                let h = splits_panel::compact_height(run);
+                Rect::new(W - COMPACT_PANEL_W, 0.0, COMPACT_PANEL_W, h)
+            }
+        }
+    }
+
+    /// Draws the splits panel of a Run over or beside the picture (FR-RUN-10).
+    fn draw_panel(&self, gfx: &mut Gfx<'_>) {
+        let Some(run) = &self.run else { return };
+        let Some((place, _)) = self.panel_place(gfx.window_size()) else {
+            return;
+        };
+        let (r, now) = (self.panel_rect(run, place), Instant::now());
+        match place {
+            PanelPlace::Beside => {
+                gfx.fill_rect(r, SURFACE);
+                // Above the hint bar, which the Pause Menu shows.
+                let inner = Rect::new(r.x, PANEL_Y, r.w, chrome::hintbar_top() - PANEL_Y);
+                splits_panel::draw(gfx, inner, PANEL_ROW_H, &self.title, run, now);
+            }
+            PanelPlace::Corner => {
+                gfx.fill_rect(r, SURFACE.alpha(COMPACT_PANEL_OPACITY));
+                gfx.fill_rect(Rect::new(r.x, r.h - 1.0, r.w, 1.0), LINE);
+                splits_panel::draw_compact(gfx, r, run, now);
+            }
+        }
+        gfx.fill_rect(Rect { w: 1.0, ..r }, LINE);
     }
 
     /// The part of the Core's frame drawn as the Game's picture, in fractions of it: the frame
@@ -474,20 +542,33 @@ impl Session {
     /// and its rect in window pixels (ADR 0020). The touch screen is large once swapped.
     fn screens(&self, window: (f32, f32)) -> Option<[(Rect, Rect); 2]> {
         let cores::Screens { top, touch } = self.large_and_small?;
+        let (top_rect, touch_rect) = self.fitted_screens(window)?;
+        // Side by side at the same height, so each screen's share of the width is its own width's.
+        let split = top.0 as f32 / (top.0 + touch.0) as f32;
+        Some([
+            (
+                Rect::new(0.0, 0.0, split, 1.0),
+                self.beside_panel(top_rect, window),
+            ),
+            (
+                Rect::new(split, 0.0, 1.0 - split, 1.0),
+                self.beside_panel(touch_rect, window),
+            ),
+        ])
+    }
+
+    /// In Large and small, where the top screen and the touch screen are drawn when no splits
+    /// panel shows.
+    fn fitted_screens(&self, window: (f32, f32)) -> Option<(Rect, Rect)> {
+        let cores::Screens { top, touch } = self.large_and_small?;
         let aspect = |(w, h): (u32, u32)| w as f32 / h as f32;
         let swapped = self.touch.is_some_and(|controls| controls.swapped());
-        let (top_rect, touch_rect) = if swapped {
+        Some(if swapped {
             let (large, small) = timing::large_and_small(aspect(touch), aspect(top), window);
             (small, large)
         } else {
             timing::large_and_small(aspect(top), aspect(touch), window)
-        };
-        // Side by side at the same height, so each screen's share of the width is its own width's.
-        let split = top.0 as f32 / (top.0 + touch.0) as f32;
-        Some([
-            (Rect::new(0.0, 0.0, split, 1.0), top_rect),
-            (Rect::new(split, 0.0, 1.0 - split, 1.0), touch_rect),
-        ])
+        })
     }
 
     /// Where the mouse touches the touch screen in a window `window` pixels big: the rect it is
@@ -807,6 +888,7 @@ impl Screen for Session {
             Some(screens) => gfx.draw_game_parts(&screens),
             None => gfx.draw_game_parts(&[(self.part(), self.picture(window))]),
         }
+        self.draw_panel(gfx);
     }
 
     fn hints(&self) -> Vec<Hint> {

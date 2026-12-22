@@ -51,8 +51,13 @@ pub const ACCENT: Colour = Colour::hex(0x8B7BFF);
 pub const STAR: Colour = Colour::hex(0xFFC84A);
 /// Missing-emulator warnings (FR-CAR-9).
 pub const WARN: Colour = Colour::hex(0xFFB020);
-/// What is ready, such as an installed emulator: the mockups' `C["ahead"]`.
+/// What is ready, such as an installed emulator, and a Split ahead of the comparison: the mockups'
+/// `C["ahead"]`.
 pub const SUCCESS: Colour = Colour::hex(0x3DDC84);
+/// A Split behind the comparison.
+pub const BEHIND: Colour = Colour::hex(0xFF5C6C);
+/// A new Best Segment.
+pub const BEST: Colour = Colour::hex(0xFFD23F);
 /// Destructive actions, e.g. Reset Playtime and stats.
 pub const DANGER: Colour = Colour::hex(0xFF8F98);
 

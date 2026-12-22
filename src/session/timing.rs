@@ -2,7 +2,7 @@
 
 use std::time::{Duration, Instant};
 
-use crate::ui::{H, Rect, W};
+use crate::ui::{self, H, Rect, W};
 
 /// How close the display's refresh rate must be to the Core's fps to run one Core frame per
 /// displayed frame.
@@ -132,6 +132,37 @@ pub fn large_and_small(large: f32, small: f32, (w, h): (f32, f32)) -> (Rect, Rec
     (Rect::new(x, y, lw, ph), Rect::new(x + lw, y + ph - sh, sw, sh))
 }
 
+/// How wide a Run's splits panel is, in logical pixels: the full one beside a Game's picture, and
+/// the compact one for a picture that leaves too little room.
+pub const PANEL_W: f32 = 480.0;
+pub const COMPACT_PANEL_W: f32 = 320.0;
+
+/// Which splits panel shows in Panthalassa's own window during a Run (FR-RUN-10).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PanelPlace {
+    /// The full panel, down the right side of the menus' canvas.
+    Beside,
+    /// The compact one, in the canvas's top right corner.
+    Corner,
+}
+
+/// Makes room for the splits panel next to a Game's `picture`, given in window pixels like the
+/// `window`: which panel shows, and how far the picture moves, to the left or not at all. The
+/// picture is never made smaller, so the full panel needs a picture that leaves its width free. The
+/// picture moves out of the compact one's way too, as far as the window's edge.
+pub fn make_room(picture: Rect, window: (f32, f32)) -> (PanelPlace, f32) {
+    let canvas = ui::canvas_in(window);
+    let left_of = |panel_w: f32| canvas.x + canvas.w - panel_w * canvas.w / W;
+    // A pixel's tolerance: a 4:3 picture leaves exactly the panel's width at 16:9.
+    let (place, edge) = if picture.w <= left_of(PANEL_W) + 1.0 {
+        (PanelPlace::Beside, left_of(PANEL_W))
+    } else {
+        (PanelPlace::Corner, left_of(COMPACT_PANEL_W))
+    };
+    let x = picture.x.min(edge - picture.w).max(0.0);
+    (place, x - picture.x)
+}
+
 /// Playtime counted while the Game runs: not while the Pause Menu is open, nor while the window
 /// is hidden.
 #[derive(Debug, Clone)]
@@ -217,6 +248,60 @@ mod tests {
         assert_eq!(timer.played(at(90)), Duration::from_secs(20), "still hidden");
         timer.set_shown(true, at(90));
         assert_eq!(timer.played(at(95)), Duration::from_secs(25));
+    }
+
+    /// `picture` with the splits panel in a window: which panel, and the picture's left and right.
+    fn with_panel(picture: Rect, window: (f32, f32)) -> (PanelPlace, i32, i32) {
+        let (place, dx) = make_room(picture, window);
+        assert!(dx <= 0.0, "only ever to the left");
+        let x = picture.x + dx;
+        assert!(x >= 0.0 && x + picture.w <= window.0 + 0.01, "in the window");
+        (place, x.round() as i32, (x + picture.w).round() as i32)
+    }
+
+    #[test]
+    fn the_full_panel_goes_beside_a_picture_that_leaves_its_width_free() {
+        use PanelPlace::Beside;
+        let wide = (1920.0, 1080.0);
+        assert_eq!(with_panel(fit(4.0 / 3.0, wide), wide), (Beside, 0, 1440));
+        // A narrower one moves only out of the way.
+        assert_eq!(with_panel(fit(10.0 / 9.0, wide), wide), (Beside, 240, 1440));
+        let small = (1280.0, 720.0);
+        assert_eq!(with_panel(fit(4.0 / 3.0, small), small), (Beside, 0, 960));
+        let tall = (1920.0, 1200.0);
+        assert_eq!(with_panel(fit(10.0 / 9.0, tall), tall), (Beside, 107, 1440));
+        // On a wider window the panel is at the edge of the canvas, from 320 to 2240.
+        let ultra = (2560.0, 1080.0);
+        assert_eq!(with_panel(fit(4.0 / 3.0, ultra), ultra), (Beside, 320, 1760));
+    }
+
+    #[test]
+    fn a_wider_picture_moves_what_it_can_and_gets_the_compact_panel() {
+        use PanelPlace::Corner;
+        let (wide, tall) = ((1920.0, 1080.0), (1920.0, 1200.0));
+        // 4:3 at 16:10 leaves just the compact panel's width.
+        assert_eq!(with_panel(fit(4.0 / 3.0, tall), tall), (Corner, 0, 1600));
+        assert_eq!(with_panel(fit(1.5, wide), wide), (Corner, 0, 1620));
+        for window in [wide, tall] {
+            assert_eq!(with_panel(fit(16.0 / 9.0, window), window), (Corner, 0, 1920));
+        }
+        let ultra = (2560.0, 1080.0);
+        assert_eq!(with_panel(fit(16.0 / 9.0, ultra), ultra), (Corner, 0, 1920));
+    }
+
+    /// Large and small fills the window's width, so nothing moves; on the DS the compact panel fits
+    /// in the black above the small screen.
+    #[test]
+    fn large_and_small_stays_put_with_the_compact_panel_above_the_small_screen() {
+        for window in [(1920.0, 1080.0), (1920.0, 1200.0)] {
+            let (large, small) = large_and_small(4.0 / 3.0, 4.0 / 3.0, window);
+            let pair = Rect::new(large.x, 0.0, large.w + small.w, window.1);
+            let (place, dx) = make_room(pair, window);
+            assert_eq!(place, PanelPlace::Corner);
+            assert!(dx.abs() < 0.01, "{dx}");
+            assert!(large.x + large.w <= window.0 - COMPACT_PANEL_W + 0.01);
+            assert!(small.y > 700.0);
+        }
     }
 
     const NES: f64 = 60.0988;

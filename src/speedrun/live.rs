@@ -14,7 +14,7 @@ use crate::session::input::PadState;
 use crate::session::saves;
 
 /// A second press of Split this soon after the last one is taken for a bounce and ignored.
-const DOUBLE_PRESS: Duration = Duration::from_millis(300);
+pub const DOUBLE_PRESS: Duration = Duration::from_millis(300);
 
 /// What the runner can do to the timer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -113,6 +113,33 @@ impl LiveRun {
 
     pub fn compare_with(&mut self, comparison: Comparison) {
         self.timer.comparison = comparison;
+    }
+
+    /// Whether `control` would do anything now.
+    pub fn can(&self, control: Control) -> bool {
+        let done = match self.timer.phase() {
+            Phase::Ready => return control == Control::Split,
+            Phase::Running => self.timer.current().unwrap_or_default(),
+            Phase::Finished => self.timer.split_count(),
+        };
+        match control {
+            Control::Split => done < self.timer.split_count(),
+            Control::Undo => done > 0,
+            Control::Skip => done + 1 < self.timer.split_count(),
+            Control::Reset => true,
+        }
+    }
+
+    /// The key for `control`, as the player reads it: "Numpad 1".
+    pub fn key_label(&self, control: Control) -> String {
+        let key = self.bindings.keys.iter().find(|(_, c)| *c == control);
+        // SDL calls the numpad the keypad.
+        key.map_or(String::new(), |(key, _)| key.name().replace("Keypad", "Numpad"))
+    }
+
+    /// The controller button that splits ([`Bindings::pad_split`]), as the player reads it.
+    pub fn pad_split_label(&self) -> &'static str {
+        "Share"
     }
 
     /// Carries out the controls pressed since the last frame.
@@ -313,6 +340,30 @@ mod tests {
         assert_eq!(bench.times()[0], ms(1000));
         let seen = bench.run.for_game(&[(1, pad)])[0].1;
         assert!(seen.is_pressed(Pad::South) && !seen.is_pressed(Pad::Misc1));
+    }
+
+    #[test]
+    fn a_control_that_would_do_nothing_says_so() {
+        use Control::{Reset, Skip, Split, Undo};
+        let mut bench = Bench::new();
+        let can = |bench: &Bench| [Split, Undo, Skip, Reset].map(|control| bench.run.can(control));
+        assert_eq!(can(&bench), [true, false, false, false], "ready");
+        bench.key(Scancode::Kp1, 0);
+        assert_eq!(can(&bench), [true, false, true, true], "on the first Split");
+        bench.key(Scancode::Kp2, 500);
+        bench.key(Scancode::Kp1, 1000);
+        assert_eq!(can(&bench), [true, true, false, true], "on the last Split");
+        bench.key(Scancode::Kp1, 2000);
+        assert_eq!(can(&bench), [false, true, false, true], "finished");
+        bench.key(Scancode::Kp3, 3000);
+        assert_eq!(can(&bench), [true, false, false, false], "reset");
+    }
+
+    #[test]
+    fn the_keys_are_named_as_on_the_keyboard() {
+        let bench = Bench::new();
+        assert_eq!(bench.run.key_label(Control::Split), "Numpad 1");
+        assert_eq!(bench.run.key_label(Control::Undo), "Numpad 8");
     }
 
     #[test]

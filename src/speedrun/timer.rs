@@ -15,6 +15,23 @@ pub enum Comparison {
     SumOfBest,
 }
 
+impl Comparison {
+    pub fn label(self) -> &'static str {
+        match self {
+            Comparison::PersonalBest => "Personal Best",
+            Comparison::SumOfBest => "Sum of Best",
+        }
+    }
+
+    /// The other one.
+    pub fn other(self) -> Comparison {
+        match self {
+            Comparison::PersonalBest => Comparison::SumOfBest,
+            Comparison::SumOfBest => Comparison::PersonalBest,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Phase {
     /// No Run: the next Split press starts one.
@@ -149,6 +166,11 @@ impl Timer {
             ended: run.date + (time - self.offset).duration(),
             splits: run.times,
         })
+    }
+
+    /// How many Splits there are; never none.
+    pub fn split_count(&self) -> usize {
+        self.splits.len()
     }
 
     /// Every Split, in order.

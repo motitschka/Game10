@@ -64,19 +64,25 @@ pub enum Step {
     Wait(u32),
     /// `text:CHARS`: typing CHARS on the keyboard into the active text field, all in one frame.
     Text(String),
+    /// `split`: the speedrun timer's Split key, pressed for one frame and let go for another.
+    Split,
 }
 
 impl Step {
     /// How many frames the step takes.
     pub fn frames(&self) -> u32 {
-        if let Step::Wait(n) = *self { n } else { 1 }
+        match *self {
+            Step::Wait(n) => n,
+            Step::Split => 2,
+            _ => 1,
+        }
     }
 
     /// The inputs the step stands for: a click is preceded by the pointer moving there.
     pub fn inputs(&self) -> Vec<Input> {
         match *self {
             Step::Action(a) => vec![Input::Action(a)],
-            Step::Wait(_) => Vec::new(),
+            Step::Wait(_) | Step::Split => Vec::new(),
             Step::Text(ref text) => text.chars().map(|ch| Input::Text(TextInput::Char(ch))).collect(),
             Step::Click(x, y) => {
                 vec![
@@ -224,6 +230,9 @@ fn parse_step(step: &str) -> Result<Step, String> {
             .map(Step::Wait)
             .map_err(|_| format!("bad wait {step:?}: expected wait:N frames"));
     }
+    if step == "split" {
+        return Ok(Step::Split);
+    }
     if let Some(rest) = step.strip_prefix("click:") {
         let coords = rest
             .split_once(':')
@@ -241,7 +250,7 @@ fn parse_step(step: &str) -> Result<Step, String> {
     Action::from_name(step).map(Step::Action).ok_or_else(|| {
         let names: Vec<&str> = Action::ALL.iter().map(|a| a.name()).collect();
         format!(
-            "unknown action {step:?}: expected one of {}, click:X:Y or text:CHARS",
+            "unknown action {step:?}: expected one of {}, split, click:X:Y or text:CHARS",
             names.join(", ")
         )
     })
@@ -281,7 +290,7 @@ mod tests {
     #[test]
     fn screenshot_with_actions() {
         let options = parse(shot_args(
-            "--screenshot out.bmp --actions nexttab,click:900:60,wait:30,back",
+            "--screenshot out.bmp --actions nexttab,click:900:60,wait:30,split,back",
         ))
         .unwrap();
         assert_eq!(options.config, Some(PathBuf::from("c.toml")));
@@ -293,6 +302,7 @@ mod tests {
                 Step::Action(Action::NextTab),
                 Step::Click(900.0, 60.0),
                 Step::Wait(30),
+                Step::Split,
                 Step::Action(Action::Back)
             ]
         );

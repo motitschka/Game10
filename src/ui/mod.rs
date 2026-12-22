@@ -73,6 +73,15 @@ pub fn logical_height(pixel_w: u32, pixel_h: u32) -> u32 {
     h.clamp(f64::from(H), f64::from(MAX_H)) as u32
 }
 
+/// Where the logical canvas is in a window `w`×`h` pixels, in window pixels: centred, as tall or as
+/// wide as the window.
+pub fn canvas_in((w, h): (f32, f32)) -> Rect {
+    let logical_h = logical_height(w as u32, h as u32) as f32;
+    let scale = (w / W).min(h / logical_h);
+    let (cw, ch) = (W * scale, logical_h * scale);
+    Rect::new((w - cw) / 2.0, (h - ch) / 2.0, cw, ch)
+}
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Rect {
     pub x: f32,

@@ -15,7 +15,7 @@ use sdl3::sys::render::SDL_RendererLogicalPresentation;
 use sdl3::{GamepadSubsystem, VideoSubsystem};
 
 use crate::artwork::Artwork;
-use crate::cli::{Options, Screenshot, ShotScreen};
+use crate::cli::{Options, Screenshot, ShotScreen, Step};
 use crate::config::{self, Config};
 use crate::ctx::{self, Controller, Ctx};
 use crate::emulators::Emulators;
@@ -25,6 +25,7 @@ use crate::library::watch::LibraryWatcher;
 use crate::screens;
 use crate::session::input::{self, Mouse, Ports};
 use crate::session::sdl;
+use crate::speedrun::live::DOUBLE_PRESS;
 use crate::ui::chrome::{self, TopBar};
 use crate::ui::controls::{ControlEvent, Controls, StickAxis};
 use crate::ui::cover::ShowPlaytime;
@@ -553,7 +554,12 @@ fn screenshot(mut nav: Nav, mut ctx: Ctx, mut launcher: Launcher, shot: Screensh
             break 'steps;
         }
         let esc = done.esc;
-        for _ in 0..step.frames() {
+        let split = step == Step::Split;
+        if split {
+            // Steps go by faster than real time, which the timer keeps to.
+            std::thread::sleep(DOUBLE_PRESS);
+        }
+        for frame in 0..step.frames() {
             sdl::tick(
                 &mut nav,
                 &mut ctx,
@@ -561,7 +567,7 @@ fn screenshot(mut nav: Nav, mut ctx: Ctx, mut launcher: Launcher, shot: Screensh
                 1.0 / SHOT_REFRESH,
                 &[],
                 Mouse::default(),
-                |k| esc && k == Scancode::Escape,
+                |k| (esc && k == Scancode::Escape) || (split && frame == 0 && k == Scancode::Kp1),
             );
             // A Core download (FR-EMB-2) runs on its own thread; block until it settles so the
             // screenshot is deterministic, with a cap in case it never does.
@@ -1522,7 +1528,7 @@ mod tests {
             kind: InputKind::Controller,
             pointer: None,
         };
-        let inputs = crate::cli::Step::Text("abc".to_owned()).inputs();
+        let inputs = Step::Text("abc".to_owned()).inputs();
         let done = shot_inputs(
             inputs,
             &mut nav,
@@ -1559,7 +1565,7 @@ mod tests {
         let shot = Screenshot {
             out: out.clone(),
             // One step, two inputs: typing "ab".
-            steps: vec![crate::cli::Step::Text("ab".to_owned())],
+            steps: vec![Step::Text("ab".to_owned())],
             missing_emulators: Emulators::all_installed(),
             frames: 1,
             artwork: false,

@@ -61,6 +61,25 @@ lss "96 Exit" 3 "" "Yoshi's Island" "Finish" > "$splits/96 Exit.lss"
 lss "0 Exit" 61 "10/02/2026=01:02.84" "Finish=01:02.84=01:02.84" > "$splits/0 Exit.lss"
 lss "All Castles" 0 "" "Split "{1..12} > "$splits/All Castles.lss"
 echo "<Run" > "$splits/Broken.lss"
+# A Games Root with two Games to run, one with a 4:3 picture and one with a 16:9 one. The timer starts
+# at 12:20, so whatever a shot takes, the first Split is behind, the second a new Best Segment and the
+# third ahead. run_files writes their Categories: before each shot, as ending one records its Run.
+runs=("snes/240p Test Suite (World)" "psp/CMFileManager/EBOOT")
+run_files() {
+    local game
+    for game in "${runs[@]}"; do
+        mkdir -p "$root/run/splits/$game"
+        lss "11 Exit" 143 "10/19/2026=24:31.47" \
+            "Yoshi's Island=12:10.00=02:45.90" "Donut Plains=12:40.00=03:12.48" \
+            "Vanilla Dome=12:45.00=00:00.01" "Twin Bridges=13:22.05=00:58.66" \
+            "Forest of Illusion=15:10.64=01:44.13" "Chocolate Island=18:47.29=03:30.82" \
+            "Valley of Bowser=22:02.91=03:11.40" "Bowser=24:31.47=02:26.95" |
+            sed 's|<Offset>00:00:00|<Offset>00:12:20|' > "$root/run/splits/$game/11 Exit.lss"
+    done
+}
+mkdir -p "$root/run"
+cp -r "$testdata/games/snes" "$testdata/games/psp" "$root/run/"
+printf 'games_root = "%s/run"\n' "$root" > "$root/run.toml"
 printf 'games_root = "%s/speedrun"\n' "$root" > "$root/speedrun.toml"
 printf 'games_root = "%s/games"\n' "$root" > "$root/cfg.toml"
 printf 'games_root = "%s/empty"\n' "$root" > "$root/empty.toml"
@@ -173,6 +192,15 @@ shot m7-splits "$root/speedrun.toml" "$details,sort,down,sort,down,down"
 shot m7-splits-long "$root/speedrun.toml" "$details,sort,down,down,down,sort$(printf ',down%.0s' {1..11})"
 shot m7-splits-add "$root/speedrun.toml" "$details,sort,down,sort,down,down,sort,confirm"
 shot m7-splits-remove "$root/speedrun.toml" "$details,sort,down,sort,down,down,options"
+# A Run with three Splits done: the splits panel beside a 4:3 picture, over a 16:9 one, and beside the
+# Pause Menu, on Undo split
+run="split,split,split,split,wait:30"
+snes_run="$details,sort,confirm,wait:120,$run"
+run_files
+shot m7-run "$root/run.toml" "$snes_run"
+shot m7-run-wide "$root/run.toml" "nexttab,left,left,left,left,confirm,confirm,sort,confirm,wait:900,$run"
+run_files
+shot m7-run-pause "$root/run.toml" "$snes_run,back,down"
 shot m5-favorite-replace "$root/cfg.toml" "$(printf ',options,confirm,right%.0s' {1..5}),options,confirm,down"
 shot m5-load-state "$root/cfg.toml" "nexttab,right,right,confirm,confirm,options,down,confirm"
 # Choose artwork: offline, without --artwork, the picker says it needs a SteamGridDB API key. This
@@ -304,6 +332,10 @@ shot tall-rename "$root/cfg.toml" \
 shot tall-controller-test "$root/cfg.toml" "" --screen controller-test "${tall[@]}"     # m6-controller-test
 shot tall-speedrun "$root/speedrun.toml" "$details,sort,down" "${tall[@]}"              # m7-speedrun
 shot tall-splits "$root/speedrun.toml" "$details,sort,down,sort,down,down" "${tall[@]}" # m7-splits
+run_files
+shot tall-run "$root/run.toml" "$snes_run" "${tall[@]}"                                  # m7-run
+run_files
+shot tall-run-pause "$root/run.toml" "$snes_run,back,down" "${tall[@]}"                  # m7-run-pause
 shot tall-settings-reset "$root/cfg.toml" "settings,right,down,down,down,confirm" "${tall[@]}" # m6-settings-reset
 shot tall-settings-key "$root/cfg.toml" "settings,down,right,confirm,text:abcdef0123456789" \
     "${tall[@]}"                                                                         # m6-settings-key
