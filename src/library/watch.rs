@@ -5,7 +5,9 @@
 //! applies finished scans with [`LibraryWatcher::poll`], so the [`Library`] never leaves it.
 
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::fs;
+use std::os::unix::fs::MetadataExt;
+use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender, TryRecvError};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
@@ -22,8 +24,8 @@ use crate::systems::{SYSTEMS, System};
 /// (copying a big file, extracting a folder Game) leads to one rescan.
 const DEBOUNCE: Duration = Duration::from_millis(500);
 
-/// How often the worker checks whether the Games Root is there. inotify can't see a missing root
-/// appear, nor the drive or network share it is on being unmounted.
+/// How often the worker checks which folder the Games Root is. inotify can't see a missing root
+/// appear, and `notify` doesn't report the drive or network share it is on being unmounted.
 const ROOT_CHECK: Duration = Duration::from_secs(2);
 
 /// Scans the Games Root in the background and watches it for changes. Dropping it stops watching.
@@ -61,7 +63,7 @@ impl LibraryWatcher {
                 let mut worker = Worker {
                     watcher: None,
                     root: games_root,
-                    root_found: false,
+                    root_id: None,
                     changes,
                     messages,
                     finished,
@@ -120,8 +122,8 @@ struct Worker {
     /// `None` while the Games Root is missing or can't be watched.
     watcher: Option<RecommendedWatcher>,
     root: PathBuf,
-    /// Whether the Games Root was there when last looked at.
-    root_found: bool,
+    /// Which folder the Games Root was when last looked at, `None` while it is missing.
+    root_id: Option<FolderId>,
     /// Where the folder watcher sends its changes.
     changes: Sender<Msg>,
     messages: Receiver<Msg>,
@@ -133,8 +135,8 @@ struct Worker {
 
 impl Worker {
     fn run(&mut self) -> Result<(), Stopped> {
-        self.root_found = self.root.is_dir();
-        if self.root_found {
+        self.root_id = folder_id(&self.root);
+        if self.root_id.is_some() {
             self.watch_root();
         } else {
             self.log_root_missing();
@@ -166,19 +168,23 @@ impl Worker {
         }
     }
 
-    /// Notices the Games Root appearing, or disappearing in a way inotify doesn't report.
+    /// Notices the Games Root appearing, or disappearing or becoming another folder in a way that
+    /// isn't reported. When the Games Root is a mount point, unmounting its drive leaves the empty
+    /// folder below in its place and mounting it again covers that folder, both without an event.
     fn check_root(&mut self) -> Result<(), Stopped> {
-        match (self.root_found, self.root.is_dir()) {
-            (false, true) => self.root_appeared()?,
-            (true, false) => self.root_lost(),
-            _ => {}
+        match folder_id(&self.root) {
+            id if id == self.root_id => {}
+            Some(id) => self.root_appeared(id)?,
+            None => self.root_lost(),
         }
         Ok(())
     }
 
     /// Watches the Games Root and every System folder in it, then rescans every System.
-    fn root_appeared(&mut self) -> Result<(), Stopped> {
-        self.root_found = true;
+    /// The watches on the folder that was there before, if any, are dropped.
+    fn root_appeared(&mut self, id: FolderId) -> Result<(), Stopped> {
+        self.root_id = Some(id);
+        self.watcher = None;
         self.watch_root();
         for system in &SYSTEMS {
             self.drain()?;
@@ -191,7 +197,7 @@ impl Worker {
     /// Stops watching the Games Root and rescans every System. A missing Games Root scans as
     /// empty, so its Games are marked absent and keep their data.
     fn root_lost(&mut self) {
-        self.root_found = false;
+        self.root_id = None;
         self.watcher = None;
         self.log_root_missing();
         self.rescan_all();
@@ -278,7 +284,7 @@ impl Worker {
                     event.kind,
                     EventKind::Remove(_) | EventKind::Modify(ModifyKind::Name(_))
                 );
-                if gone && self.root_found {
+                if gone && self.root_id.is_some() {
                     self.root_lost();
                 }
                 continue;
@@ -327,6 +333,15 @@ impl Worker {
     }
 }
 
+/// A folder's device and inode, which tell it from another one at the same path.
+type FolderId = (u64, u64);
+
+/// The [`FolderId`] of the folder at `path`, following symlinks; `None` when there is none.
+fn folder_id(path: &Path) -> Option<FolderId> {
+    let meta = fs::metadata(path).ok().filter(|m| m.is_dir())?;
+    Some((meta.dev(), meta.ino()))
+}
+
 /// Whether an event can change which Games exist. Reads, including Panthalassa's own scans, can't.
 fn changes_content(kind: &EventKind) -> bool {
     match kind {
@@ -349,9 +364,6 @@ fn arrives(kind: &EventKind) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use std::fs;
-    use std::path::Path;
-
     use tempfile::TempDir;
 
     use super::*;
@@ -582,6 +594,37 @@ mod tests {
         assert_eq!(back[0].id, id, "the Game keeps its row and data");
 
         // The new Games Root is watched, not just scanned once.
+        touch(&root.join("snes/Secret of Mana (USA).sfc"));
+        poll_until(&mut watcher, &mut library, |l| paths(l, "snes").len() == 2);
+    }
+
+    /// #54: the Games Root is a mount point whose drive is unmounted and mounted again. Mounting needs
+    /// root, so the folder it is in is swapped instead: like a mount, that puts another folder at the
+    /// Games Root's path without an event for the Games Root.
+    #[test]
+    fn a_games_root_unmounted_and_mounted_again_is_followed_and_watched() {
+        let dir = TempDir::new().unwrap();
+        let mount = dir.path().join("mount");
+        let root = mount.join("Games");
+        touch(&root.join("snes/Chrono Trigger (USA).sfc"));
+        let (mut watcher, mut library) = started(&root);
+        let id = library.system_games("snes", SortOrder::AZ).unwrap()[0].id;
+
+        // Unmounted: the empty folder below the mount shows.
+        fs::rename(&mount, dir.path().join("drive")).unwrap();
+        fs::create_dir_all(&root).unwrap();
+        poll_until(&mut watcher, &mut library, |l| paths(l, "snes").is_empty());
+
+        // Mounted again.
+        fs::rename(&mount, dir.path().join("below")).unwrap();
+        touch(&root.join("snes/Chrono Trigger (USA).sfc"));
+        poll_until(&mut watcher, &mut library, |l| {
+            paths(l, "snes") == ["snes/Chrono Trigger (USA).sfc"]
+        });
+        let back = library.system_games("snes", SortOrder::AZ).unwrap();
+        assert_eq!(back[0].id, id, "the Game keeps its row and data");
+
+        // The mounted Games Root is watched, not just scanned once.
         touch(&root.join("snes/Secret of Mana (USA).sfc"));
         poll_until(&mut watcher, &mut library, |l| paths(l, "snes").len() == 2);
     }

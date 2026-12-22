@@ -7,6 +7,8 @@
   before, only a new file name did that. Choose artwork on such a Game looks again at once.
 - **Choose artwork lists every result SteamGridDB has,** not only the first page: more arrive as you near
   the end of the list.
+- **A Games Root that is itself a mounted drive is followed when it is unmounted and mounted again:** its
+  Games leave the library and come back with their data, and later changes are noticed without a restart.
 
 ## 0.3.0-beta.1 (2026-12-22)
 

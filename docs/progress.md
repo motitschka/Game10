@@ -228,9 +228,10 @@ The owner's `~/.config/panthalassa/secrets.toml` holds a real SteamGridDB key (m
   the M5 and M6 reviews had left open is fixed, #44 to #52):
   - #53: a cancelled Core download stuck in DNS or connect lingers in the background until its 30 s
     timeouts, then cleans up.
-  - #54: if `~/Games` is itself a mount point, the watcher misses the unmount and the remount. Rescan
-    finds the Games, but later changes go unnoticed until a restart.
   - #57: Settings and the Controller test draw the Home/Consoles tabs; the mockups show only the crumb.
+- **Untested on a real mount (#54):** the watcher compares the Games Root's device and inode every 2 s,
+  so it follows `~/Games` being unmounted and mounted again. The test swaps folders instead, as
+  mounting needs root. An unmount and remount of the same drive within those 2 s would still be missed.
 - **By design:** two Games in the same folder with the same stem but different extensions share save
   files, as RetroArch's do. The delete confirmation names the other Game.
 - **M6, manual, in a real window:**
