@@ -68,6 +68,9 @@ The story in brackets stays open on GitHub until its checks pass.
       Side by side, One screen), chosen in Settings → Display.
 - [ ] Wii U: a real Game shows its TV and GamePad screens in each of the three layouts, the GamePad's
       readable in Side by side; R3 and Tab swap them, and they stay swapped after Restart game.
+- [ ] Wii U: in a real Game that uses touch, a mouse click and a drag on the GamePad's screen land where
+      the cursor is, in each layout, swapped or not; in One screen with the TV shown, the cursor is
+      hidden and clicks do nothing. Only one mouse cursor shows, Panthalassa's.
 - [ ] Wii: a real Wii Game plays with the Wii Remote and Nunchuk, buttons mapped as in the README's
       Playing section.
 - [ ] PS2: loading a Save State in a real Game brings back the saved moment (on a still screen, a

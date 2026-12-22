@@ -5,7 +5,7 @@
 use sdl3::gamepad::Button as Pad;
 use sdl3::keyboard::Scancode;
 
-use crate::cores::{Swap, TouchScreen};
+use crate::cores::{MouseTouch, Swap, TouchScreen};
 use crate::libretro::{Button, InputState, MAX_PORTS, Pointer, Stick};
 use crate::systems::{Maker, System};
 use crate::ui::Rect;
@@ -329,9 +329,19 @@ impl TouchControls {
         self.touch.swap != Swap::Drawn
     }
 
-    /// Whether the mouse touches the touch screen.
-    pub fn mouse(&self) -> bool {
-        self.touch.mouse
+    /// Whether the mouse can touch the touch screen, `alone` when only one screen is shown: with
+    /// [`MouseTouch::Touches`], not while that one is the main screen.
+    pub fn touchable(&self, alone: bool) -> bool {
+        self.touch.mouse == MouseTouch::Position || !alone || self.swapped
+    }
+
+    /// What the Core hears of the mouse at `pointer`, `None` off the touch screen
+    /// ([`TouchScreen::mouse`]).
+    pub fn heard(&self, pointer: Option<Pointer>) -> Option<Pointer> {
+        match self.touch.mouse {
+            MouseTouch::Position => pointer,
+            MouseTouch::Touches => Some(pointer.filter(|p| p.pressed).unwrap_or_default()),
+        }
     }
 
     /// Sets the Core's swap option in `options`, those a Core loaded again for the same Game starts
@@ -1164,6 +1174,32 @@ mod tests {
             );
             assert_eq!(restarted(&controls), start, "{layout:?}: swapped back");
         }
+    }
+
+    /// Cemu hears of the mouse only while it touches the GamePad's screen, as a finger let go
+    /// otherwise, and nothing touches while the TV alone is shown; Azahar hears where it is always.
+    #[test]
+    fn on_wii_u_only_touches_reach_the_core_and_none_with_the_tv_alone() {
+        use crate::cores::{AZAHAR, CEMU, ScreenLayout};
+        let at = |pressed| Some(Pointer { x: 5, y: -7, pressed });
+        let one_screen = |core: &crate::cores::CoreInfo| {
+            TouchControls::new(core.touch.unwrap().in_layout(ScreenLayout::OneScreen))
+        };
+        let mut cemu = one_screen(&CEMU);
+        assert_eq!(cemu.heard(at(true)), at(true));
+        for idle in [at(false), None] {
+            assert_eq!(cemu.heard(idle), Some(Pointer::default()), "{idle:?}");
+        }
+        assert!(!cemu.touchable(true), "the TV alone");
+        assert!(cemu.touchable(false), "both screens");
+        touch_frame(&mut cemu, InputState::default(), true);
+        assert!(cemu.touchable(true), "the GamePad's screen alone");
+
+        let azahar = one_screen(&AZAHAR);
+        for pointer in [at(true), at(false), None] {
+            assert_eq!(azahar.heard(pointer), pointer);
+        }
+        assert!(azahar.touchable(true));
     }
 
     /// DS on melonDS DS (FR-DS-3): a pad's L3 taps with the right-stick cursor, reaching melonDS

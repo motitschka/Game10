@@ -506,17 +506,19 @@ impl Session {
     }
 
     /// Where the mouse touches the touch screen in a window `window` pixels big: the rect it is
-    /// drawn in, in window pixels, and the part of the Core's frame that shows there.
-    fn touched(&self, window: (f32, f32)) -> (Rect, Rect) {
-        match self.screens(window) {
+    /// drawn in, in window pixels, and the part of the Core's frame that shows there. `None` when
+    /// it can't be touched ([`Session::touch_screen`]).
+    fn touched(&self, window: (f32, f32)) -> Option<(Rect, Rect)> {
+        self.touch_screen().then(|| match self.screens(window) {
             Some([_, (part, touch)]) => (touch, part),
             None => (self.picture(window), self.part()),
-        }
+        })
     }
 
-    /// Whether the Game has a touch screen the mouse touches, so the mouse cursor shows.
+    /// Whether the Game has a touch screen the mouse can touch now, so the mouse cursor shows.
     pub fn touch_screen(&self) -> bool {
-        self.touch.is_some_and(|controls| controls.mouse())
+        self.touch
+            .is_some_and(|controls| controls.touchable(self.drawn.is_none()))
     }
 
     /// The window was hidden or shown: a hidden Game runs no frames and plays no sound, and owes
@@ -595,10 +597,12 @@ impl Session {
         }
         self.held.mask(&mut input);
         self.follow_av_info();
-        if self.touch_screen() {
+        if let Some(controls) = &self.touch {
             // Where `draw` puts the touch screen, in the mouse's logical coordinates.
-            let (picture, part) = self.touched(gfx.window_size());
-            input.set_pointer(input::touch_part(gfx.to_logical_rect(picture), part, mouse));
+            let pointer = self
+                .touched(gfx.window_size())
+                .and_then(|(rect, part)| input::touch_part(gfx.to_logical_rect(rect), part, mouse));
+            input.set_pointer(controls.heard(pointer));
         }
         let frames = self.scheduler.frames(dt);
         self.pace.ticks += 1;
@@ -3981,27 +3985,53 @@ mod tests {
         quit_promptly(session);
     }
 
+    /// Whether the Core's frame shows something bright.
+    fn has_drawn(session: &Session) -> bool {
+        let frame = session.core().frame();
+        frame.data.chunks(4).any(|p| p[..3].iter().any(|&b| b > 100))
+    }
+
     /// Ticks `session` without input until its Core has drawn something, and two seconds more. Fails
     /// after [`CEMU_WAIT`].
     fn wait_until_drawn(session: &mut Session, gfx: &mut Gfx<'_>) {
         let started = Instant::now();
-        while !session
-            .core()
-            .frame()
-            .data
-            .chunks(4)
-            .any(|p| p[..3].iter().any(|&b| b > 100))
-        {
+        while !has_drawn(session) {
             assert!(started.elapsed() < CEMU_WAIT, "the Core drew nothing");
             tick_n(session, gfx, 30);
         }
         tick_n(session, gfx, 120);
     }
 
+    /// Ticks `session` without input until `done`, asked first: a busy machine shows a change some
+    /// frames later. Fails, naming `what`, after 10 s.
+    fn wait_until(
+        session: &mut Session,
+        gfx: &mut Gfx<'_>,
+        what: &str,
+        mut done: impl FnMut(&mut Session, &mut Gfx<'_>) -> bool,
+    ) {
+        let started = Instant::now();
+        while !done(session, gfx) {
+            assert!(started.elapsed() < Duration::from_secs(10), "waited for: {what}");
+            tick_n(session, gfx, 10);
+        }
+    }
+
+    /// The bright pixels at the top left of the Core's frame, where Cemu draws a mouse arrow for a
+    /// pointer off the frame. DrawU's GamePad screen is black there.
+    fn arrow_pixels(session: &Session) -> usize {
+        let frame = session.core().frame();
+        (0..20)
+            .flat_map(|y| (0..20).map(move |x| y * frame.pitch + x * 4))
+            .filter(|&at| frame.data[at..at + 3].iter().any(|&b| b > 100))
+            .count()
+    }
+
     /// Wii U's screens in each layout (M12), on the renderer: the TV large, left or alone, and the
     /// GamePad's in the other place; R3 swaps them and Tab swaps them back. What One screen shows of
     /// each is what the others must show, at their size. Restart game keeps the screens as they are.
-    /// DrawU has text on the TV and a dot on the GamePad.
+    /// DrawU has text on the TV and a dot on the GamePad,
+    /// where Cemu draws no mouse arrow.
     #[test]
     #[ignore = "needs /home/matei/Panthalassa/.testdata"]
     fn hw_cemu_shows_the_tv_and_the_gamepad_in_each_layout_and_r3_swaps_them() {
@@ -4041,29 +4071,43 @@ mod tests {
         };
 
         let mut session = start(&mut ctx, &mut gfx, ScreenLayout::OneScreen);
-        assert!(!session.touch_screen(), "no touch yet");
         let alone = |session: &mut Session, gfx: &mut Gfx<'_>| {
             let shows = shown_frame(session, gfx, &ctx, &shot);
-            let frame = session.core().frame();
-            let at = area(session.picture(window), 0.0);
-            ((frame.width, frame.height), averaged(&shows, at))
+            averaged(&shows, area(session.picture(window), 0.0))
         };
-        let (tv_size, tv) = alone(&mut session, &mut gfx);
+        // Waits for one screen alone, at its own size and with its picture.
+        let wait_alone =
+            |session: &mut Session, gfx: &mut Gfx<'_>, what, size, like: &dyn Fn(&[u8]) -> bool| {
+                wait_until(session, gfx, what, |session, gfx| {
+                    let frame = session.core().frame();
+                    (frame.width, frame.height) == size && has_drawn(session) && like(&alone(session, gfx))
+                });
+                alone(session, gfx)
+            };
+        let (tv_size, gamepad_size) = ((1280, 720), (854, 480));
+        let tv = wait_alone(&mut session, &mut gfx, "the TV", tv_size, &|_| true);
         press_r3(&mut session, &mut gfx);
-        let (gamepad_size, gamepad) = alone(&mut session, &mut gfx);
-        assert_eq!((tv_size, gamepad_size), ((1280, 720), (854, 480)));
-        let apart = difference(&tv, &gamepad);
-        assert!(apart > 0.5, "the two screens differ: {apart}");
+        let gamepad = wait_alone(
+            &mut session,
+            &mut gfx,
+            "the GamePad's screen",
+            gamepad_size,
+            &|shows| difference(shows, &tv) > 0.5,
+        );
+        let is_tv = |shows: &[u8]| difference(shows, &tv) < difference(shows, &gamepad);
+        assert_eq!(
+            arrow_pixels(&session),
+            0,
+            "no arrow of Cemu's own on the GamePad's screen"
+        );
 
         session.restart().unwrap();
         wait_until_drawn(&mut session, &mut gfx);
-        let (size, again) = alone(&mut session, &mut gfx);
-        assert_eq!(size, gamepad_size, "a restart keeps the GamePad's screen");
-        assert!(difference(&again, &gamepad) < difference(&again, &tv));
+        let what = "the GamePad's screen after a restart";
+        wait_alone(&mut session, &mut gfx, what, gamepad_size, &|shows| !is_tv(shows));
+        assert_eq!(arrow_pixels(&session), 0, "nor after a restart");
         press_tab(&mut session, &mut gfx);
-        let (size, again) = alone(&mut session, &mut gfx);
-        assert_eq!(size, tv_size, "Tab shows the TV again");
-        assert!(difference(&again, &tv) < difference(&again, &gamepad));
+        wait_alone(&mut session, &mut gfx, "the TV again with Tab", tv_size, &is_tv);
         quit_promptly(session);
 
         for layout in [ScreenLayout::LargeAndSmall, ScreenLayout::SideBySide] {
@@ -4104,6 +4148,135 @@ mod tests {
             check(&mut session, &mut gfx, true);
             press_tab(&mut session, &mut gfx);
             check(&mut session, &mut gfx, false);
+            quit_promptly(session);
+        }
+    }
+
+    /// The centre of what changed around `spot` from `before` to `after` in the screen drawn `on` the
+    /// renderer, both in fractions of that screen; `None` when nothing did. Tank
+    /// Trap's title stands still off its burning edges, and a touch there drops one small block.
+    fn mark_at(before: &Frame, after: &Frame, on: Rect, spot: (f32, f32)) -> Option<(f32, f32)> {
+        let around = Rect::new(
+            on.x + (spot.0 - 0.04) * on.w,
+            on.y + (spot.1 - 0.04) * on.h,
+            0.08 * on.w,
+            0.08 * on.h,
+        );
+        let (x, y, w, h) = area(around, 0.0);
+        let changed: Vec<_> = (y..y + h)
+            .flat_map(|y| (x..x + w).map(move |x| (x, y)))
+            .filter(|&(x, y)| {
+                let at = y * before.pitch + x * 4;
+                (at..at + 3).any(|i| before.data[i].abs_diff(after.data[i]) > 12)
+            })
+            .collect();
+        let n = changed.len() as f32;
+        let sum = changed.iter().fold((0.0, 0.0), |s, &(x, y)| {
+            (s.0 + x as f32 + 0.5, s.1 + y as f32 + 0.5)
+        });
+        (n > 0.0).then(|| ((sum.0 / n - on.x) / on.w, (sum.1 / n - on.y) / on.h))
+    }
+
+    /// The mouse on the GamePad's screen touches it (M12): in each layout, swapped or not, a held
+    /// click on Tank Trap's title drops a block at that spot of the GamePad's picture, as the
+    /// renderer shows it. A click on the TV's screen touches nothing, nor does one in One screen
+    /// while the TV is the one shown, and the mouse cursor hides then.
+    #[test]
+    #[ignore = "needs /home/matei/Panthalassa/.testdata"]
+    fn hw_cemu_takes_the_mouse_as_a_touch_where_the_gamepads_screen_is_drawn() {
+        use crate::cores::ScreenLayout;
+        use crate::ui::text::Fonts;
+
+        // RETRO_DEVICE_POINTER's press.
+        const PRESSED: (u32, u32, u32, u32) = (0, 6, 0, 2);
+
+        let _serial = serial();
+        let (_root, _data, mut ctx) = wiiu_world();
+        let (_sdl, canvas) = offscreen_renderer_sized(2560, 1440);
+        let creator = canvas.texture_creator();
+        let mut gfx = Gfx::new(canvas, &creator, Fonts::new().unwrap());
+        let window = gfx.window_size();
+        let dir = TempDir::new().unwrap();
+        let shot = dir.path().join("shot.bmp");
+
+        for layout in [
+            ScreenLayout::LargeAndSmall,
+            ScreenLayout::SideBySide,
+            ScreenLayout::OneScreen,
+        ] {
+            ctx.set_screen_layout(systems::by_id("wiiu").unwrap(), layout);
+            let play = Play::resume(wiiu_game(TANK_TRAP));
+            let mut session = Session::start(&play, &ctx, gfx.gl_context(), None, Some(60.0))
+                .unwrap_or_else(|e| panic!("{e}"));
+            tank_trap_title(&mut session, &mut gfx, &ctx);
+            let alone = layout == ScreenLayout::OneScreen;
+            // Spots on the title's empty middle, clear of what falls from its burning edges: where
+            // the TV is clicked, then the GamePad touched.
+            for (swapped, tv_spot, spot) in [(false, (0.8, 0.6), (0.2, 0.3)), (true, (0.85, 0.5), (0.8, 0.3))]
+            {
+                let case = format!("{layout:?}, swapped {swapped}");
+                if swapped {
+                    let tab = |key| key == input::SWAP_SCREENS_KEY;
+                    session.tick(&mut gfx, 1.0 / 60.0, &[], Mouse::default(), tab);
+                    wait_until(&mut session, &mut gfx, &case, |session, _| {
+                        !alone || session.core().frame().width == 1920
+                    });
+                    tick_n(&mut session, &mut gfx, 60);
+                }
+                let (tv, gamepad) = match session.screens(window) {
+                    Some([(_, tv), (_, gamepad)]) => (Some(tv), Some(gamepad)),
+                    None if swapped => (None, Some(session.picture(window))),
+                    None => (Some(session.picture(window)), None),
+                };
+                assert_eq!(
+                    session.touch_screen(),
+                    gamepad.is_some(),
+                    "{case}: the mouse cursor"
+                );
+                let click = |gfx: &Gfx<'_>, on: Rect, (x, y): (f32, f32)| {
+                    let on = gfx.to_logical_rect(on);
+                    Mouse {
+                        at: Some((on.x + x * on.w, on.y + y * on.h)),
+                        left: true,
+                    }
+                };
+                let before = shown_frame(&mut session, &mut gfx, &ctx, &shot);
+                if let Some(tv) = tv {
+                    let mouse = click(&gfx, tv, tv_spot);
+                    for _ in 0..60 {
+                        session.tick(&mut gfx, 1.0 / 60.0, &[], mouse, |_| false);
+                        let pressed = session.core().input_queries().get(&PRESSED).copied();
+                        assert_eq!(pressed, Some(0), "{case}: a click on the TV");
+                    }
+                    tick_n(&mut session, &mut gfx, 30);
+                }
+                if let Some(gamepad) = gamepad {
+                    let mouse = click(&gfx, gamepad, spot);
+                    let mut after = None;
+                    wait_until(&mut session, &mut gfx, &case, |session, gfx| {
+                        for _ in 0..10 {
+                            session.tick(gfx, 1.0 / 60.0, &[], mouse, |_| false);
+                        }
+                        let shows = shown_frame(session, gfx, &ctx, &shot);
+                        let mark = mark_at(&before, &shows, gamepad, spot);
+                        after = mark.map(|mark| (mark, shows));
+                        after.is_some()
+                    });
+                    let ((x, y), after) = after.unwrap();
+                    assert!(
+                        (x - spot.0).abs() < 0.015 && (y - spot.1).abs() < 0.015,
+                        "{case}: touched at {spot:?}, marked at {:?}",
+                        (x, y)
+                    );
+                    let stray = mark_at(&before, &after, gamepad, tv_spot);
+                    assert_eq!(stray, None, "{case}: the click on the TV left a mark");
+                    tick_n(&mut session, &mut gfx, 30);
+                } else {
+                    let after = shown_frame(&mut session, &mut gfx, &ctx, &shot);
+                    let stray = mark_at(&before, &after, tv.unwrap(), tv_spot);
+                    assert_eq!(stray, None, "{case}: the click on the TV left a mark");
+                }
+            }
             quit_promptly(session);
         }
     }

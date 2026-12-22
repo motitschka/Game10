@@ -15,7 +15,7 @@ Cores: [roadmap-external-systems.md](roadmap-external-systems.md),
 | M9 | Switch: Restart and Delete save data | S1 to S3 done; review left | `m9-switch-saves` |
 | M10 | PS3 inside Panthalassa | Not started | `m10-ps3` |
 | M11 | PS4 inside Panthalassa | Not started | `m11-ps4` |
-| M12 | Wii U inside Panthalassa | W1 done; W2: the three layouts and the swap done, touch left | `m12-wiiu` |
+| M12 | Wii U inside Panthalassa | W1 and W2 done; W3 left | `m12-wiiu` |
 | M13 | Switch: a Core of our own | Merged into `main` (2026-11-23); manual checks left | `m13-switch-core` |
 
 The owner's order for the new Systems is PS3, then PS4, then Wii U. M9 doesn't depend on them, and
@@ -322,23 +322,25 @@ touch weren't tried.
     1280×216, both squeezed. Picture in Picture covers a corner of the first screen. No layout has both
     at the same size. GamePad Screen alone comes at its own size (854×480 in DrawU, 1920×1080 in Tank
     Trap).
-  - Touch, read in the Core's source (WizzardSK/cemu-libretro) and **not yet seen to work**: it takes
-    `RETRO_DEVICE_POINTER` over the whole frame, inside the GamePad's part only. With the TV alone it
-    takes the whole picture as the GamePad, so Panthalassa must send no touch then. It has no right-stick
-    cursor of its own, but draws an arrow where the pointer moves unpressed.
   - DrawU draws with the d-pad, not by touch. Tank Trap's title takes touch: off its menu, a touch
-    drops material where it is made.
+    drops one small block where it is made.
 - **W2, the layouts and the swap (2026-12-22):** the three layouts work on the real Core. Large and small
   is Cemu's `Side by Side`, Side by side its `Top Bottom`, each screen drawn from its part of the frame
   (`cores::Screens`, `placed` in `src/session/sdl.rs`); One screen is `Default Screen` or `GamePad
   Screen`. R3 (Tab) changes `cemu_drc_position`, or in One screen the layout, so a Wii U Game never sees
   R3. Restart game starts the Core with the screens as they were. In Side by side the second screen is
   drawn from 216 lines: soft, but Tank Trap's menu is readable.
-- **W2, left: touch.** `TouchScreen::mouse` is off for Cemu, so no pointer is sent and no mouse cursor
-  shows. `Session::touched` already gives the GamePad's rect and part in the two layouts with both
-  screens, swapped or not. In One screen it gives the whole picture whichever screen shows: send touch
-  only while `TouchControls::swapped`. With no pointer sent, Cemu draws its arrow at the top left corner
-  of the GamePad's screen (seen in DrawU).
+- **W2, touch (real-Core test, 2026-12-22):** the mouse touches the GamePad's screen in all three
+  layouts, swapped or not, checked by the block a click drops on Tank Trap's title. The block is under
+  1% of the screen's width, too small to see in a scaled-down shot.
+  - Cemu takes `RETRO_DEVICE_POINTER` over the whole frame, inside the GamePad's part only. With the TV
+    alone shown it takes the whole picture as the GamePad (read in its source, WizzardSK/cemu-libretro),
+    so Panthalassa sends no touch then and hides the mouse cursor.
+  - Cemu draws a mouse arrow of its own where an unpressed pointer moves. The arrow at the top left of
+    the GamePad's screen came from Panthalassa's "off the frame" answer (-0x8000), which Cemu took for such
+    a move. Between touches Panthalassa now answers with a pointer let go at 0, 0, which Cemu takes for a
+    lifted finger, and no arrow shows (`MouseTouch::Touches`; DS and 3DS are as before).
+  - The right stick and L3 stay the Game's: no stick cursor on Wii U.
 - Settings → Cores has one line per Core now and holds fifteen; a sixteenth needs a new layout.
 - The emulator mockups (03, 09, 10, 18, 26, 27) still show Wii U with Cemu as its Standalone Emulator,
   and the README still lists it so: both are W3's.

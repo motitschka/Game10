@@ -68,8 +68,8 @@ pub struct TouchScreen {
     pub swap_large_and_small: Swap,
     /// The same in One screen.
     pub swap_one_screen: Swap,
-    /// Whether the mouse touches it, and so shows its cursor. Not yet on Wii U (M12).
-    pub mouse: bool,
+    /// What the Core hears of the mouse.
+    pub mouse: MouseTouch,
     /// The pad buttons that reach the Core as another RetroPad button, `(pad, core)`: the pad's
     /// button is let go and the Core's held while it is, so a pad button only ever reaches the Core
     /// as one button. Every other pad button but R3 (Panthalassa's swap) reaches it as itself.
@@ -93,6 +93,19 @@ impl TouchScreen {
         };
         TouchScreen { swap, ..self }
     }
+}
+
+/// What a Core hears of the mouse that touches its touch screen.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MouseTouch {
+    /// Where it is over the frame, its button held or not: DS's and 3DS's Cores tell themselves
+    /// whether that is on the touch screen.
+    Position,
+    /// Only touches: where it is while its button is held on the touch screen, else a pointer let go
+    /// at the frame's centre, which Cemu takes for a lifted finger. Told of a mouse that only moves,
+    /// Cemu draws an arrow of its own under Panthalassa's cursor. With the TV alone shown, Cemu takes a
+    /// touch anywhere on it for one on the GamePad's screen, so nothing touches then.
+    Touches,
 }
 
 /// How Panthalassa's swap control reaches a Core in one layout (FR-DS-2, FR-NEW-2).
@@ -430,7 +443,7 @@ pub static MELONDS_DS: CoreInfo = CoreInfo {
         swap: Swap::Button(Button::R3),
         swap_large_and_small: Swap::Drawn,
         swap_one_screen: Swap::Button(Button::R3),
-        mouse: true,
+        mouse: MouseTouch::Position,
         moves: &[(Button::L3, Button::R2), (Button::R2, Button::L3)],
     }),
 };
@@ -486,7 +499,7 @@ pub static AZAHAR: CoreInfo = CoreInfo {
         swap: AZAHAR_SWAP,
         swap_large_and_small: Swap::Drawn,
         swap_one_screen: AZAHAR_SWAP,
-        mouse: true,
+        mouse: MouseTouch::Position,
         moves: &[(Button::L3, Button::R3)],
     }),
 };
@@ -605,7 +618,7 @@ pub static CEMU: CoreInfo = CoreInfo {
             key: "cemu_screen_layout1",
             values: ["Default Screen", "GamePad Screen"],
         },
-        mouse: false,
+        mouse: MouseTouch::Touches,
         moves: &[],
     }),
 };
@@ -2449,7 +2462,7 @@ mod tests {
                 swap: Swap::Button(Button::R3),
                 swap_large_and_small: Swap::Drawn,
                 swap_one_screen: Swap::Button(Button::R3),
-                mouse: true,
+                mouse: MouseTouch::Position,
                 moves: &[(Button::L3, Button::R2), (Button::R2, Button::L3)],
             }),
             "melonDS DS's Next Screen Layout, and L3 and R2 swapped for its Touch Joystick and microphone"
@@ -2457,7 +2470,7 @@ mod tests {
         let Some(TouchScreen {
             swap: Swap::Option { key, values },
             swap_large_and_small: Swap::Drawn,
-            mouse: true,
+            mouse: MouseTouch::Position,
             moves: [(Button::L3, Button::R3)],
             ..
         }) = AZAHAR.touch
