@@ -8,10 +8,12 @@ use std::time::{Duration, Instant, SystemTime};
 use sdl3::gamepad::Button as Pad;
 use sdl3::keyboard::Scancode;
 
+use super::bindings::{key_name, pad_name};
 use super::files;
 use super::timer::{Comparison, Phase, Timer};
-use crate::session::input::PadState;
+use crate::session::input::{PadState, is_chord};
 use crate::session::saves;
+use crate::ui::input::ButtonStyle;
 
 /// A second press of Split this soon after the last one is taken for a bounce and ignored.
 pub const DOUBLE_PRESS: Duration = Duration::from_millis(300);
@@ -25,8 +27,9 @@ pub enum Control {
     Reset,
 }
 
-/// Which keys and which controller button are the timer's: the one place they are listed.
-#[derive(Debug, Clone, Copy)]
+/// Which keys and which controller button are the timer's: the one place they are listed. Settings →
+/// Speedrun controls changes them (see [`super::bindings`]).
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Bindings {
     pub keys: [(Scancode, Control); 4],
     /// Splits, and never reaches the Game during a Run.
@@ -63,6 +66,8 @@ pub struct LiveRun {
     attempts: u32,
     timer: Timer,
     bindings: Bindings,
+    /// The names of the controller's buttons.
+    style: ButtonStyle,
     /// The controls held in the last frame; `None` before the first, whose presses don't count.
     held: Option<Vec<Control>>,
     last_split: Option<Instant>,
@@ -85,12 +90,22 @@ impl LiveRun {
             attempts: category.attempt_count(),
             timer,
             bindings: Bindings::default(),
+            style: ButtonStyle::default(),
             held: None,
             last_split: None,
             kept: None,
             failed: false,
             panel_shown: true,
         })
+    }
+
+    /// The same Run, driven by `bindings` rather than the defaults, their button named in `style`.
+    pub fn with_bindings(self, bindings: Bindings, style: ButtonStyle) -> LiveRun {
+        LiveRun {
+            bindings,
+            style,
+            ..self
+        }
     }
 
     pub fn timer(&self) -> &Timer {
@@ -133,13 +148,12 @@ impl LiveRun {
     /// The key for `control`, as the player reads it: "Numpad 1".
     pub fn key_label(&self, control: Control) -> String {
         let key = self.bindings.keys.iter().find(|(_, c)| *c == control);
-        // SDL calls the numpad the keypad.
-        key.map_or(String::new(), |(key, _)| key.name().replace("Keypad", "Numpad"))
+        key.map_or(String::new(), |(key, _)| key_name(*key))
     }
 
     /// The controller button that splits ([`Bindings::pad_split`]), as the player reads it.
     pub fn pad_split_label(&self) -> &'static str {
-        "Share"
+        pad_name(self.bindings.pad_split, self.style)
     }
 
     /// Carries out the controls pressed since the last frame.
@@ -165,10 +179,11 @@ impl LiveRun {
         }
     }
 
-    /// `pads` as the Game may see them: without the Split button.
+    /// `pads` as the Game may see them: without the Split button. Select+Start keeps both, so it
+    /// opens the Pause Menu even when Select splits; it never reaches the Core either way.
     pub fn for_game(&self, pads: &[(usize, PadState)]) -> Vec<(usize, PadState)> {
         let mut pads = pads.to_vec();
-        for (_, pad) in &mut pads {
+        for (_, pad) in pads.iter_mut().filter(|(_, pad)| !is_chord(pad)) {
             pad.release(self.bindings.pad_split);
         }
         pads
@@ -364,6 +379,44 @@ mod tests {
         let bench = Bench::new();
         assert_eq!(bench.run.key_label(Control::Split), "Numpad 1");
         assert_eq!(bench.run.key_label(Control::Undo), "Numpad 8");
+    }
+
+    #[test]
+    fn a_changed_key_and_button_split_and_the_old_ones_no_longer_do() {
+        let root = tempfile::tempdir().unwrap();
+        let library = || crate::library::db::Library::open_in(root.path()).unwrap();
+        let mut bindings = Bindings::default();
+        bindings.set_key(Control::Split, Scancode::P).unwrap();
+        bindings.set_pad_split(Pad::Back).unwrap();
+        library().set_speedrun_controls(&bindings).unwrap();
+
+        let mut bench = Bench::new();
+        assert_eq!(bench.run.pad_split_label(), "Capture");
+        let saved = library().speedrun_controls().unwrap();
+        bench.run = bench.run.with_bindings(saved, ButtonStyle::Xbox);
+        assert_eq!(bench.run.key_label(Control::Split), "P");
+        assert_eq!(bench.run.pad_split_label(), "View");
+        let press = |bench: &mut Bench, button, millis| {
+            let mut pad = PadState::default();
+            pad.press(button);
+            let now = bench.at(millis);
+            bench.run.poll(&[(0, pad)], |_| false, now, UNIX_EPOCH);
+            bench.run.poll(&[], |_| false, now, UNIX_EPOCH);
+        };
+        bench.key(Scancode::Kp1, 0);
+        press(&mut bench, Pad::Misc1, 500);
+        assert_eq!(bench.run.timer.phase(), Phase::Ready);
+        bench.key(Scancode::P, 1000);
+        press(&mut bench, Pad::Back, 2000);
+        assert_eq!(bench.times(), [ms(1000), None, None]);
+
+        let mut pad = PadState::default();
+        pad.press(Pad::Back);
+        pad.press(Pad::Misc1);
+        let seen = bench.run.for_game(&[(0, pad)])[0].1;
+        assert!(!seen.is_pressed(Pad::Back) && seen.is_pressed(Pad::Misc1));
+        pad.press(Pad::Start);
+        assert!(is_chord(&bench.run.for_game(&[(0, pad)])[0].1), "still pauses");
     }
 
     #[test]

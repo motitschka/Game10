@@ -1267,7 +1267,8 @@ def screen_timer_window():
 
 # ---------- Settings (M6) ----------
 
-SECTIONS = ["Library", "Artwork", "BIOS", "Cores", "Controls", "Home", "Display", "About"]
+SECTIONS = ["Library", "Artwork", "BIOS", "Cores", "Controls", "Home", "Display", "Speedrun controls",
+            "About"]
 RX = M + 448  # left edge of the rows column
 RW = W - M - RX
 TOP = 240  # first section and first row
@@ -1564,6 +1565,22 @@ def screen_settings_display():
 # focused one on or off (never the last one on); left and right move it up or down the list.
 HOME_SHELVES = [("Favorites", "On"), ("Continue playing", "On"), ("Recently added", "On"),
                 ("Most played", "Off")]
+
+
+def screen_settings_speedrun_controls():
+    sv = Svg("49-settings-speedrun-controls", "Settings: Speedrun controls")
+    settings_page(sv, "Speedrun controls")
+    y = settings_group(sv, TOP, "Keyboard")
+    for i, (label, key) in enumerate([("Split", "Numpad 1"), ("Undo split", "Numpad 8"),
+                                      ("Skip split", "Numpad 2"), ("Reset", "Numpad 3")]):
+        settings_row(sv, y, 76, label, value=key, focused=i == 0)
+        y += 88
+    y = settings_group(sv, y, "Controller")
+    settings_row(sv, y, 92, "Split", value="Capture",
+                 sub="Doesn't reach the Game during a Run · Choose another if your controller has no such button")
+    settings_row(sv, y + 104, 76, "Reset to defaults")
+    hintbar(sv, [(["A"], "Change"), (["B"], "Back")])
+    sv.save()
 
 
 def screen_settings_home():
@@ -1981,6 +1998,7 @@ if __name__ == "__main__":
                screen_pause_restart_confirm, screen_3ds_layout_large, screen_3ds_layout_large_3,
                screen_3ds_layout_large_6,
                screen_3ds_layout_side, screen_3ds_layout_single, screen_settings_display,
-               screen_settings_home, screen_see_all, screen_sort_list, screen_release_note]:
+               screen_settings_home, screen_see_all, screen_sort_list, screen_release_note,
+               screen_settings_speedrun_controls]:
         fn()
     print("\n".join(sorted(p.name for p in OUT.glob("*.svg"))))

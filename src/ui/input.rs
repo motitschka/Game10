@@ -2,7 +2,7 @@
 //! direction repeat (FR-CAR-7).
 
 use sdl3::gamepad::Button;
-use sdl3::keyboard::Keycode;
+use sdl3::keyboard::{Keycode, Scancode};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Action {
@@ -117,12 +117,21 @@ pub enum TextInput {
     Backspace,
 }
 
+/// A key or controller button as pressed, whatever it does in the menus.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Press {
+    Key(Scancode),
+    Pad(Button),
+}
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Input {
     Action(Action),
     Pointer(Pointer),
     /// Only while the top screen has a text field active (see `Screen::text_input`).
     Text(TextInput),
+    /// Only while the top screen captures presses (see `Screen::captures`).
+    Press(Press),
 }
 
 /// What the player last used, which decides the glyphs the UI shows.

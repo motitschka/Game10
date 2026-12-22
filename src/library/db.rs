@@ -14,6 +14,7 @@ use unicode_normalization::char::is_combining_mark;
 
 use super::FoundGame;
 use crate::cores::{ScreenLayout, WiiController};
+use crate::speedrun::live::{Bindings, Control};
 use crate::systems;
 use crate::ui::cover::ShowPlaytime;
 use crate::ui::gfx::WindowMode;
@@ -917,6 +918,24 @@ impl Library {
         self.set_setting(&format!("screen_layout_{system}"), layout.id())
     }
 
+    /// The speedrun timer's keys and Split button (FR-RUN-5), each its default until changed, or if
+    /// the stored one can't be used (see [`Bindings::from_stored`]).
+    pub fn speedrun_controls(&self) -> Result<Bindings, DbError> {
+        let mut keys = Vec::new();
+        for (_, control) in Bindings::default().keys {
+            keys.push((control, self.setting(speedrun_key(control))?));
+        }
+        let key = |control| keys.iter().find(|(c, _)| *c == control)?.1.clone();
+        Ok(Bindings::from_stored(key, self.setting("speedrun_pad_split")?))
+    }
+
+    pub fn set_speedrun_controls(&self, bindings: &Bindings) -> Result<(), DbError> {
+        for (key, control) in bindings.keys {
+            self.set_setting(speedrun_key(control), key.name())?;
+        }
+        self.set_setting("speedrun_pad_split", &bindings.pad_split.string())
+    }
+
     /// Whether the player asked for reduced motion (Settings → Display): no fades, slides or
     /// gliding. Full motion until changed.
     pub fn reduced_motion(&self) -> Result<bool, DbError> {
@@ -952,6 +971,16 @@ impl Library {
             [key, value],
         )?;
         Ok(())
+    }
+}
+
+/// The setting that holds `control`'s key.
+fn speedrun_key(control: Control) -> &'static str {
+    match control {
+        Control::Split => "speedrun_key_split",
+        Control::Undo => "speedrun_key_undo",
+        Control::Skip => "speedrun_key_skip",
+        Control::Reset => "speedrun_key_reset",
     }
 }
 

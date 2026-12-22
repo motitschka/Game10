@@ -201,6 +201,9 @@ shot m7-run "$root/run.toml" "$snes_run"
 shot m7-run-wide "$root/run.toml" "nexttab,left,left,left,left,confirm,confirm,sort,confirm,wait:900,$run"
 run_files
 shot m7-run-pause "$root/run.toml" "$snes_run,back,down"
+# Settings → Speedrun controls, and waiting for a new Split button
+shot m7-settings-speedrun "$root/cfg.toml" "settings$(printf ',down%.0s' {1..7}),right"
+shot m7-settings-speedrun-capture "$root/cfg.toml" "settings$(printf ',down%.0s' {1..7}),right,down,down,down,down,confirm"
 shot m5-favorite-replace "$root/cfg.toml" "$(printf ',options,confirm,right%.0s' {1..5}),options,confirm,down"
 shot m5-load-state "$root/cfg.toml" "nexttab,right,right,confirm,confirm,options,down,confirm"
 # Choose artwork: offline, without --artwork, the picker says it needs a SteamGridDB API key. This
@@ -259,7 +262,7 @@ shot m6-search-controller "$root/cfg.toml" "search,text:test,up"
 shot m6-settings-library "$root/cfg.toml" "settings,right,down,down"
 shot m6-settings-hidden "$root/cfg.toml" "options,down,down,down,down,down,confirm,settings,right,down,down,confirm"
 shot m6-settings-reset "$root/cfg.toml" "settings,right,down,down,down,confirm"
-shot m6-settings-about "$root/cfg.toml" "settings$(printf ',down%.0s' {1..7})"
+shot m6-settings-about "$root/cfg.toml" "settings$(printf ',down%.0s' {1..8})"
 # M6: Settings BIOS and Cores, each with the focus on its first row (no download starts)
 shot m6-settings-bios "$root/cfg.toml" "settings,down,down,right"
 shot m6-settings-cores "$root/cfg.toml" "settings,down,down,down,right"

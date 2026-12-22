@@ -14,6 +14,7 @@ mod games_root;
 mod hidden;
 mod home;
 mod library;
+mod speedrun;
 
 use crate::ctx::Ctx;
 use crate::ui::anim::{Eased, FOCUS_TAU};
@@ -231,6 +232,7 @@ impl Settings {
             Box::new(controls::Controls),
             Box::new(home::Home::default()),
             Box::new(display::Display),
+            Box::new(speedrun::SpeedrunControls),
             Box::new(about::About),
         ])
     }
@@ -675,7 +677,15 @@ mod tests {
         assert_eq!(
             names,
             [
-                "Library", "Artwork", "BIOS", "Cores", "Controls", "Home", "Display", "About"
+                "Library",
+                "Artwork",
+                "BIOS",
+                "Cores",
+                "Controls",
+                "Home",
+                "Display",
+                "Speedrun controls",
+                "About"
             ]
         );
         assert_eq!((s.title(), s.entry()), ("Settings", Some(Entry::Settings)));
@@ -734,7 +744,7 @@ mod tests {
         }
         assert_eq!(s.hints(), [Hint::new(&[Action::Back], "Back")]);
         let mut real = Settings::new();
-        for _ in 0..7 {
+        for _ in 0..8 {
             act(&mut real, ctx, Action::Down);
         }
         act(&mut real, ctx, Action::Right);
