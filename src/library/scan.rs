@@ -500,6 +500,19 @@ mod tests {
     }
 
     #[test]
+    fn the_splits_folder_holds_no_games() {
+        let dir = tempfile::tempdir().unwrap();
+        let splits = dir.path().join("splits/snes/Alpha");
+        std::fs::create_dir_all(&splits).unwrap();
+        std::fs::write(splits.join("Any%.lss"), "").unwrap();
+        std::fs::write(splits.join("Alpha.sfc"), "").unwrap();
+        for system in &crate::systems::SYSTEMS {
+            assert_eq!(scan_system(dir.path(), system), []);
+        }
+        assert!(system_for_path(dir.path(), &splits.join("Any%.lss")).is_none());
+    }
+
+    #[test]
     fn system_for_path_finds_the_system_folder() {
         let root = Path::new("/home/player/Games");
         let id = |p: &str| system_for_path(root, Path::new(p)).map(|s| s.id);

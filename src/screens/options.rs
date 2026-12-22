@@ -715,28 +715,19 @@ impl OptionsMenu {
     }
 
     fn draw_rename(&mut self, gfx: &mut Gfx<'_>) {
-        let rename_y = rename_y();
-        let panel = Rect::new(RENAME_X, rename_y, RENAME_W, RENAME_H);
-        gfx.fill_round_rect(panel, 20.0, SURFACE);
-        gfx.stroke_round_rect(panel, 20.0, 1.0, LINE);
-        let x = RENAME_X + (RENAME_W - KEYBOARD_W) / 2.0;
-        let heading = TextStyle::new(30, Weight::ExtraBold, TEXT);
-        gfx.text(x, rename_y + 72.0, "Rename", heading, Align::Left);
-        let meta = TextStyle::new(18, Weight::Medium, MUTED);
-        gfx.text(x, rename_y + 106.0, &self.meta, meta, Align::Left);
         let Some(entry) = &mut self.entry else {
             return;
         };
-        let field = Rect::new(x, rename_y + 136.0, KEYBOARD_W, 88.0);
-        entry.draw_field(gfx, field, &self.cleaned);
-        let note = TextStyle::new(16, Weight::Medium, DIM);
-        let reset = format!("Leave empty to use “{}”. The file keeps its name.", self.cleaned);
-        let reset = ellipsize(&reset, KEYBOARD_W - 120.0, |s| gfx.measure(s, note));
-        gfx.text(x, rename_y + 256.0, &reset, note, Align::Left);
-        let count = format!("{} / {MAX_TITLE_CHARS}", entry.text().chars().count());
-        gfx.text(x + KEYBOARD_W, rename_y + 256.0, &count, note, Align::Right);
-        let top = rename_y + RENAME_H - 48.0 - KEYBOARD_H;
-        entry.draw_keyboard(gfx, x, top);
+        let note = format!("Leave empty to use “{}”. The file keeps its name.", self.cleaned);
+        draw_name_panel(
+            gfx,
+            entry,
+            "Rename",
+            &self.meta,
+            &self.cleaned,
+            &note,
+            MAX_TITLE_CHARS,
+        );
     }
 
     fn draw_list(&mut self, gfx: &mut Gfx<'_>, animate: bool) {
@@ -1203,6 +1194,37 @@ impl Screen for OptionsMenu {
     fn text_input(&self) -> bool {
         self.view == View::Rename
     }
+}
+
+/// The panel for typing a name, here and on the Speedrun Page: a heading with `meta` under it, the
+/// field showing `placeholder` while it is empty, a note, and the on-screen keyboard.
+pub(super) fn draw_name_panel(
+    gfx: &mut Gfx<'_>,
+    entry: &mut TextEntry,
+    heading: &str,
+    meta: &str,
+    placeholder: &str,
+    note: &str,
+    max_chars: usize,
+) {
+    let y = rename_y();
+    let panel = Rect::new(RENAME_X, y, RENAME_W, RENAME_H);
+    gfx.fill_round_rect(panel, 20.0, SURFACE);
+    gfx.stroke_round_rect(panel, 20.0, 1.0, LINE);
+    let x = RENAME_X + (RENAME_W - KEYBOARD_W) / 2.0;
+    let style = TextStyle::new(30, Weight::ExtraBold, TEXT);
+    gfx.text(x, y + 72.0, heading, style, Align::Left);
+    let style = TextStyle::new(18, Weight::Medium, MUTED);
+    let meta = ellipsize(meta, KEYBOARD_W, |s| gfx.measure(s, style));
+    gfx.text(x, y + 106.0, &meta, style, Align::Left);
+    let field = Rect::new(x, y + 136.0, KEYBOARD_W, 88.0);
+    entry.draw_field(gfx, field, placeholder);
+    let style = TextStyle::new(16, Weight::Medium, DIM);
+    let note = ellipsize(note, KEYBOARD_W - 120.0, |s| gfx.measure(s, style));
+    gfx.text(x, y + 256.0, &note, style, Align::Left);
+    let count = format!("{} / {max_chars}", entry.text().chars().count());
+    gfx.text(x + KEYBOARD_W, y + 256.0, &count, style, Align::Right);
+    entry.draw_keyboard(gfx, x, y + RENAME_H - 48.0 - KEYBOARD_H);
 }
 
 /// How far the panel slides in from, in logical pixels.

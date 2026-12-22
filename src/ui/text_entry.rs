@@ -365,10 +365,17 @@ impl TextEntry {
     /// Draws the on-screen keyboard with its top left at (`x`, `y`), [`KEYBOARD_W`] by
     /// [`KEYBOARD_H`], and remembers where each key went for the mouse.
     pub fn draw_keyboard(&mut self, gfx: &mut Gfx<'_>, x: f32, y: f32) {
+        self.place_keys(x, y);
+        for &(rect, (r, i)) in &self.key_hits {
+            self.draw_key(gfx, rect, self.rows()[r][i].0, self.focus == (r, i));
+        }
+    }
+
+    fn place_keys(&mut self, x: f32, y: f32) {
         self.key_hits.clear();
         for (r, row) in self.rows().iter().enumerate() {
             let mut start = 0;
-            for (i, &(key, halves)) in row.iter().enumerate() {
+            for (i, &(_, halves)) in row.iter().enumerate() {
                 let rect = Rect::new(
                     x + start as f32 * HALF,
                     y + r as f32 * ROW_PITCH,
@@ -376,10 +383,22 @@ impl TextEntry {
                     KEY_H,
                 );
                 start += halves;
-                self.draw_key(gfx, rect, key, self.focus == (r, i));
                 self.key_hits.push((rect, (r, i)));
             }
         }
+    }
+
+    /// A click on `key`, for tests that use the mouse without drawing.
+    #[cfg(test)]
+    pub fn click_on(&mut self, key: Key) -> Input {
+        self.place_keys(0.0, 0.0);
+        let rows = self.rows();
+        let at = self.key_hits.iter().find(|(_, (r, i))| rows[*r][*i].0 == key);
+        let r = at.expect("the key is in this layer").0;
+        Input::Pointer(Pointer::Click {
+            x: r.x + 1.0,
+            y: r.y + 1.0,
+        })
     }
 
     fn draw_key(&self, gfx: &mut Gfx<'_>, r: Rect, key: Key, focused: bool) {

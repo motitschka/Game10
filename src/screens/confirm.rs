@@ -119,6 +119,13 @@ impl Confirm {
         }
     }
 
+    /// A click on the action's button, for tests that use the mouse without drawing.
+    #[cfg(test)]
+    pub(super) fn click_on_yes(&mut self) -> Input {
+        self.hits = vec![(Rect::new(0.0, 0.0, 50.0, 50.0), true)];
+        Input::Pointer(Pointer::Click { x: 10.0, y: 10.0 })
+    }
+
     /// Closes the dialog, first carrying out the action if `yes`.
     fn choose(&mut self, yes: bool, ctx: &mut Ctx) -> Transition {
         if yes && let Some(on_yes) = self.on_yes.take() {

@@ -1,4 +1,5 @@
-//! A Game's Details Page (FR-DET-1, FR-DET-2): its hero, record and file, with Play and Options,
+//! A Game's Details Page (FR-DET-1, FR-DET-2): its hero, record and file, with Play, Speedrun
+//! (FR-RUN-1) and Options,
 //! after `details_page` in `design/generate_mockups.py`.
 //!
 //! Until Artwork arrives (FR-ART-3), the hero is placeholder art in the System's colour, like the
@@ -13,6 +14,7 @@ use walkdir::WalkDir;
 
 use super::home::tilde;
 use super::options::OptionsMenu;
+use super::speedrun::SpeedrunPage;
 use crate::artwork::Art;
 use crate::cores;
 use crate::ctx::Ctx;
@@ -52,7 +54,10 @@ fn stat_w(n: usize) -> f32 {
     }
 }
 const PLAY: Rect = Rect::new(X, 604.0, 270.0, 76.0);
-const OPTIONS: Rect = Rect::new(X + 290.0, 604.0, 236.0, 76.0);
+const SPEEDRUN: Rect = Rect::new(X + 290.0, 604.0, 260.0, 76.0);
+const OPTIONS: Rect = Rect::new(X + 570.0, 604.0, 236.0, 76.0);
+/// Options where there is no Speedrun action, next to Play.
+const OPTIONS_BESIDE_PLAY: Rect = Rect::new(X + 290.0, 604.0, 236.0, 76.0);
 const BUTTON_RADIUS: f32 = 38.0;
 const WARN_Y: f32 = 738.0;
 
@@ -66,6 +71,7 @@ const MONTHS: [&str; 12] = [
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Button {
     Play,
+    Speedrun,
     Options,
 }
 
@@ -270,11 +276,11 @@ impl DetailsPage {
         self.save_states = save_state_count(&ctx.games_root, &self.game, self.system);
     }
 
-    /// Re-checks the Standalone Emulator, cheap enough for every call; while it is missing, focus
-    /// stays on Options (FR-CAR-9).
+    /// Re-checks the Standalone Emulator, cheap enough for every call; while it is missing, Play
+    /// can't have the focus (FR-CAR-9).
     fn sync_missing(&mut self, ctx: &Ctx) {
         self.missing = self.system.and_then(|s| ctx.emulators.missing(s));
-        if self.missing.is_some() {
+        if self.missing.is_some() && self.focus == Button::Play {
             self.focus = Button::Options;
         }
     }
@@ -313,16 +319,48 @@ impl DetailsPage {
         stats
     }
 
-    /// The button under a point; Play only while it is on.
+    /// Whether the Game has a Speedrun action: an Upcoming System's can't be played, so not run.
+    fn has_speedrun(&self) -> bool {
+        self.system.is_some_and(|system| system.kind != Kind::Upcoming)
+    }
+
+    /// The buttons that can be pressed, left to right; Play only while it is on.
+    fn buttons(&self) -> Vec<(Rect, Button)> {
+        let mut buttons = Vec::new();
+        if self.missing.is_none() {
+            buttons.push((PLAY, Button::Play));
+        }
+        if self.has_speedrun() {
+            buttons.push((SPEEDRUN, Button::Speedrun));
+        }
+        buttons.push((self.options_rect(), Button::Options));
+        buttons
+    }
+
+    fn options_rect(&self) -> Rect {
+        if self.has_speedrun() {
+            OPTIONS
+        } else {
+            OPTIONS_BESIDE_PLAY
+        }
+    }
+
     fn button_at(&self, x: f32, y: f32) -> Option<Button> {
-        let buttons = [(PLAY, Button::Play), (OPTIONS, Button::Options)];
-        hit(&buttons, x, y).filter(|&b| b != Button::Play || self.missing.is_none())
+        hit(&self.buttons(), x, y)
+    }
+
+    fn move_focus(&mut self, right: bool) {
+        let buttons = self.buttons();
+        let at = buttons.iter().position(|&(_, b)| b == self.focus).unwrap_or(0);
+        let to = if right { at + 1 } else { at.saturating_sub(1) };
+        self.focus = buttons[to.min(buttons.len() - 1)].1;
     }
 
     fn press(&self, button: Button, ctx: &mut Ctx) -> Transition {
         match button {
             Button::Play if self.missing.is_none() => launch::confirm_game(&self.game, ctx),
             Button::Play => Transition::None,
+            Button::Speedrun => Transition::Push(Box::new(SpeedrunPage::new(self.game.clone(), ctx))),
             Button::Options => self.options(ctx),
         }
     }
@@ -352,16 +390,17 @@ impl DetailsPage {
         );
     }
 
-    fn draw_options(&self, gfx: &mut Gfx<'_>, ctx: &Ctx) {
-        gfx.fill_round_rect(OPTIONS, BUTTON_RADIUS, SURFACE.alpha(0.85));
-        gfx.stroke_round_rect(OPTIONS, BUTTON_RADIUS, 2.0, LINE);
-        let cy = OPTIONS.y + OPTIONS.h / 2.0;
-        let label = glyph_label(Action::Options, ctx.input_kind, ctx.button_style);
-        let w = chrome::glyph(gfx, OPTIONS.x + 32.0, cy, label);
+    /// Speedrun or Options: `text` after the glyph of the `action` that presses it.
+    fn draw_secondary(gfx: &mut Gfx<'_>, ctx: &Ctx, r: Rect, action: Action, text: &str) {
+        gfx.fill_round_rect(r, BUTTON_RADIUS, SURFACE.alpha(0.85));
+        gfx.stroke_round_rect(r, BUTTON_RADIUS, 2.0, LINE);
+        let cy = r.y + r.h / 2.0;
+        let label = glyph_label(action, ctx.input_kind, ctx.button_style);
+        let w = chrome::glyph(gfx, r.x + 32.0, cy, label);
         gfx.text(
-            OPTIONS.x + 32.0 + w + 14.0,
+            r.x + 32.0 + w + 14.0,
             cy + 9.0,
-            "Options",
+            text,
             TextStyle::new(24, Weight::Bold, TEXT),
             Align::Left,
         );
@@ -470,8 +509,9 @@ impl Screen for DetailsPage {
             Input::Action(Action::Options) | Input::Pointer(Pointer::RightClick { .. }) => {
                 return self.options(ctx);
             }
-            Input::Action(Action::Left) if self.missing.is_none() => self.focus = Button::Play,
-            Input::Action(Action::Right) => self.focus = Button::Options,
+            Input::Action(Action::Sort) if self.has_speedrun() => return self.press(Button::Speedrun, ctx),
+            Input::Action(Action::Left) => self.move_focus(false),
+            Input::Action(Action::Right) => self.move_focus(true),
             Input::Action(Action::Confirm) => return self.press(self.focus, ctx),
             Input::Pointer(Pointer::Move { x, y }) => {
                 if let Some(button) = self.button_at(x, y) {
@@ -563,10 +603,14 @@ impl Screen for DetailsPage {
         gfx.text(X, 560.0, &path, style, Align::Left);
 
         self.draw_play(gfx, ctx);
-        self.draw_options(gfx, ctx);
+        if self.has_speedrun() {
+            DetailsPage::draw_secondary(gfx, ctx, SPEEDRUN, Action::Sort, "Speedrun");
+        }
+        DetailsPage::draw_secondary(gfx, ctx, self.options_rect(), Action::Options, "Options");
         let focused = match self.focus {
             Button::Play => PLAY,
-            Button::Options => OPTIONS,
+            Button::Speedrun => SPEEDRUN,
+            Button::Options => self.options_rect(),
         };
         gfx.stroke_round_rect(focused.inset(-5.0), BUTTON_RADIUS + 5.0, 3.0, WHITE);
 
@@ -588,6 +632,9 @@ impl Screen for DetailsPage {
             hints.push(Hint::new(&[Action::Confirm], "Play"));
         }
         hints.push(Hint::new(&[Action::Back], "Back"));
+        if self.has_speedrun() {
+            hints.push(Hint::new(&[Action::Sort], "Speedrun"));
+        }
         hints.push(Hint::new(&[Action::Options], "Options"));
         hints
     }
@@ -681,6 +728,8 @@ mod tests {
         let mut page = DetailsPage::new(game, &ctx);
         let opens = |t: Transition| matches!(t, Transition::Push(m) if m.is_modal() && m.title() == "Zelda");
         assert!(opens(act(&mut page, &mut ctx, Action::Options)), "Y");
+        // Past Speedrun (FR-RUN-1).
+        act(&mut page, &mut ctx, Action::Right);
         act(&mut page, &mut ctx, Action::Right);
         assert_eq!(page.focus, Button::Options);
         assert!(!page.hints().contains(&PLAY_HINT));
@@ -699,8 +748,35 @@ mod tests {
         )));
         assert!(ctx.launch.is_none() && ctx.play.is_none());
         act(&mut page, &mut ctx, Action::Left);
+        act(&mut page, &mut ctx, Action::Left);
         assert_eq!(page.focus, Button::Play);
         assert!(matches!(act(&mut page, &mut ctx, Action::Back), Transition::Pop));
+    }
+
+    #[test]
+    fn speedrun_opens_with_x_confirm_or_a_click_but_not_for_an_upcoming_systems_game() {
+        for (system, rel) in [("snes", "snes/Zelda.sfc"), ("wiiu", "wiiu/Zelda.wua")] {
+            let (_dir, mut ctx, game) = world(system, rel);
+            let mut page = DetailsPage::new(game, &ctx);
+            let opens = |t: Transition| matches!(t, Transition::Push(p) if p.title() == "Speedrun");
+            assert!(opens(act(&mut page, &mut ctx, Action::Sort)), "X");
+            act(&mut page, &mut ctx, Action::Right);
+            assert!(opens(act(&mut page, &mut ctx, Action::Confirm)), "Confirm");
+            let (x, y) = (SPEEDRUN.x + 10.0, SPEEDRUN.y + 10.0);
+            let click = Input::Pointer(Pointer::Click { x, y });
+            assert!(opens(page.handle(click, &mut ctx)), "a click");
+        }
+        let (_dir, mut ctx, game) = world("switch2", "switch2/Zelda.xci");
+        let mut page = DetailsPage::new(game, &ctx);
+        assert!(matches!(act(&mut page, &mut ctx, Action::Sort), Transition::None));
+        assert!(!page.hints().iter().any(|hint| hint.text == "Speedrun"));
+        act(&mut page, &mut ctx, Action::Right);
+        assert_eq!(page.focus, Button::Options);
+        assert_eq!(
+            page.options_rect().x,
+            PLAY.x + PLAY.w + 20.0,
+            "Options next to Play"
+        );
     }
 
     #[test]
@@ -751,12 +827,15 @@ mod tests {
             page.hints(),
             [
                 Hint::new(&[Action::Back], "Back"),
+                Hint::new(&[Action::Sort], "Speedrun"),
                 Hint::new(&[Action::Options], "Options")
             ]
         );
 
         act(&mut page, &mut ctx, Action::Left);
-        assert_eq!(page.focus, Button::Options, "Play can't take focus");
+        act(&mut page, &mut ctx, Action::Left);
+        assert_eq!(page.focus, Button::Speedrun, "Play can't take focus");
+        act(&mut page, &mut ctx, Action::Right);
         assert!(
             matches!(act(&mut page, &mut ctx, Action::Confirm), Transition::Push(_)),
             "Confirm opens the Options Menu, not Play"
@@ -873,7 +952,7 @@ mod tests {
             act(&mut page, &mut ctx, Action::Right),
             Transition::None
         ));
-        assert_eq!(page.focus, Button::Options, "input is handled while measuring");
+        assert_eq!(page.focus, Button::Speedrun, "input is handled while measuring");
         page.tick(&mut ctx);
         assert_eq!(stat(&page, "SIZE").as_deref(), Some("…"));
 
