@@ -2,8 +2,8 @@
 
 pkgname=panthalassa
 # The version as in Cargo.toml and the tag. A pkgver can't have a hyphen, and without it pacman still
-# sorts 0.2.0beta.3 before 0.2.0.
-_version=0.2.0-beta.3
+# sorts 0.3.0beta.1 before 0.3.0.
+_version=0.3.0-beta.1
 pkgver=${_version//-/}
 pkgrel=1
 pkgdesc='Game library for Nintendo and Sony Systems, with libretro Cores built in'

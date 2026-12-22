@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+## 0.3.0-beta.1 (2026-12-22)
+
+Switch plays inside Panthalassa, on a Core of Panthalassa's own, and Home and the grids are redesigned. This is
+the first release under the name Panthalassa.
+
 ### New
 - **Switch plays inside Panthalassa,** on swigino, Panthalassa's own fork of suyu's libretro Core, with the
   Pause Menu, one way to quit and Playtime like the other Embedded Systems. Panthalassa downloads the Core

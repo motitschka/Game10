@@ -51,6 +51,12 @@
   <content_rating type="oars-1.1"/>
 
   <releases>
+    <release type="development" version="0.3.0-beta.1" date="2026-12-22">
+      <url type="details">https://github.com/motitschka/Panthalassa/releases/tag/v0.3.0-beta.1</url>
+      <description>
+        <p>Switch plays inside Panthalassa, and Home and the grids are redesigned with bigger covers.</p>
+      </description>
+    </release>
     <release type="development" version="0.2.0-beta.3" date="2026-11-03">
       <url type="details">https://github.com/motitschka/Panthalassa/releases/tag/v0.2.0-beta.3</url>
       <description>

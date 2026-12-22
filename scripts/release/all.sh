@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Builds and checks everything a release needs, in order, and stops at the first step that fails:
-# build.sh for every distro, runtime-check.sh for the two tarballs, nix-check.sh for the flake.
+# build.sh for every distro, runtime-check.sh for the two tarballs, nix-check.sh for the flake,
+# aur-check.sh for the AUR package.
 #
 #   scripts/release/all.sh
 #
@@ -20,6 +21,7 @@ steps=(
     "runtime-check.sh arch"
     "runtime-check.sh ubuntu"
     "nix-check.sh"
+    "aur-check.sh"
 )
 
 summary=()
