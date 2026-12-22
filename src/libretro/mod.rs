@@ -21,6 +21,7 @@ use std::marker::PhantomData;
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
 
 use libloading::Library;
 use libloading::os::unix;
@@ -116,13 +117,38 @@ fn open_library(path: &Path) -> Result<unix::Library, libloading::Error> {
 ///
 /// Unmapping the closed Core instead would do as well, but Cemu's service threads can outlive
 /// `retro_deinit` for a moment, and could crash Panthalassa without their code.
+///
+/// Also deletes the [copies left behind](COPY_LEFT_BEHIND) there when Panthalassa was killed.
 fn copy_core(core_path: &Path, dir: &Path) -> std::io::Result<tempfile::TempPath> {
     let mut copy = tempfile::Builder::new()
-        .prefix(".core-")
-        .suffix(".so")
+        .prefix(COPY_NAME.0)
+        .suffix(COPY_NAME.1)
         .tempfile_in(dir)?;
+    delete_copies_left_behind(dir);
     std::io::copy(&mut std::fs::File::open(core_path)?, copy.as_file_mut())?;
     Ok(copy.into_temp_path())
+}
+
+/// What the name of a [`copy_core`] copy starts and ends with.
+const COPY_NAME: (&str, &str) = (".core-", ".so");
+
+/// How old a copy in the data dir must be to have been left behind by a Panthalassa that was killed: a
+/// living one deletes its own within seconds, and another Panthalassa may be making one now.
+const COPY_LEFT_BEHIND: Duration = Duration::from_secs(60 * 60);
+
+/// Deletes the copies of Cores in `dir` older than [`COPY_LEFT_BEHIND`]. One that can't be deleted
+/// is left for the next time.
+fn delete_copies_left_behind(dir: &Path) {
+    for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        let name = entry.file_name();
+        let is_copy = name
+            .to_str()
+            .is_some_and(|n| n.starts_with(COPY_NAME.0) && n.ends_with(COPY_NAME.1));
+        let age = entry.metadata().and_then(|m| m.modified()).map(|at| at.elapsed());
+        if is_copy && matches!(age, Ok(Ok(age)) if age > COPY_LEFT_BEHIND) {
+            let _ = std::fs::remove_file(entry.path());
+        }
+    }
 }
 
 /// Set while a [`Core`] exists anywhere in the process.

@@ -6,6 +6,7 @@ use std::ffi::{c_uint, c_void};
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
 
 use tempfile::TempDir;
 
@@ -554,4 +555,33 @@ fn each_private_copy_of_a_core_has_its_own_name_and_none_is_left_behind() {
     );
     assert_eq!(std::fs::read_dir(copies.path()).unwrap().count(), 0);
     assert_eq!(std::fs::read_dir(cores.path()).unwrap().count(), 1);
+}
+
+/// A Panthalassa killed while it opens a private copy leaves the copy: the next one deletes it once it is
+/// an hour old, and nothing else in the folder.
+#[test]
+fn a_private_copy_left_behind_is_deleted_an_hour_later_when_the_next_is_made() {
+    let dir = TempDir::new().unwrap();
+    let installed = dir.path().join("x_libretro.so");
+    std::fs::write(&installed, "not a library").unwrap();
+    let hour = Duration::from_secs(60 * 60);
+    for (name, age) in [
+        (".core-old.so", hour * 2),
+        (".core-new.so", hour / 2),
+        (".core-old.txt", hour * 2),
+        ("library.db", hour * 2),
+    ] {
+        let file = std::fs::File::create(dir.path().join(name)).unwrap();
+        file.set_modified(std::time::SystemTime::now() - age).unwrap();
+    }
+    drop(super::copy_core(&installed, dir.path()).unwrap());
+    let mut left: Vec<_> = std::fs::read_dir(dir.path())
+        .unwrap()
+        .map(|e| e.unwrap().file_name().into_string().unwrap())
+        .collect();
+    left.sort();
+    assert_eq!(
+        left,
+        [".core-new.so", ".core-old.txt", "library.db", "x_libretro.so"]
+    );
 }
