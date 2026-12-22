@@ -12,7 +12,6 @@ use super::bindings::{key_name, pad_name};
 use super::files;
 use super::timer::{Comparison, Phase, Timer};
 use crate::session::input::{PadState, is_chord};
-use crate::session::saves;
 use crate::ui::input::ButtonStyle;
 
 /// A second press of Split this soon after the last one is taken for a bounce and ignored.
@@ -179,12 +178,16 @@ impl LiveRun {
         }
     }
 
-    /// `pads` as the Game may see them: without the Split button. Select+Start keeps both, so it
-    /// opens the Pause Menu even when Select splits; it never reaches the Core either way.
+    /// `pads` as the Game may see them: without the Split button. Only Select stays while Start is
+    /// held with it, so that they open the Pause Menu even when Select splits; the two never reach
+    /// the Core together either way.
     pub fn for_game(&self, pads: &[(usize, PadState)]) -> Vec<(usize, PadState)> {
         let mut pads = pads.to_vec();
-        for (_, pad) in pads.iter_mut().filter(|(_, pad)| !is_chord(pad)) {
-            pad.release(self.bindings.pad_split);
+        let split = self.bindings.pad_split;
+        for (_, pad) in &mut pads {
+            if split != Pad::Back || !is_chord(pad) {
+                pad.release(split);
+            }
         }
         pads
     }
@@ -238,7 +241,7 @@ impl LiveRun {
     fn take_back(&mut self) -> bool {
         let Some(kept) = &self.kept else { return true };
         let same = fs::read(&self.path).is_ok_and(|now| now == kept.after);
-        if !same || saves::write(&self.path, &kept.before).is_err() {
+        if !same || files::write(&self.path, &kept.before).is_err() {
             eprintln!("panthalassa: can't take the Run out of {}", self.path.display());
             return false;
         }
@@ -417,6 +420,21 @@ mod tests {
         assert!(!seen.is_pressed(Pad::Back) && seen.is_pressed(Pad::Misc1));
         pad.press(Pad::Start);
         assert!(is_chord(&bench.run.for_game(&[(0, pad)])[0].1), "still pauses");
+    }
+
+    #[test]
+    fn a_split_button_other_than_select_is_kept_from_the_game_while_select_and_start_are_held() {
+        let mut bench = Bench::new();
+        let mut pad = PadState::default();
+        for button in [Pad::Back, Pad::Start, Pad::LeftShoulder] {
+            pad.press(button);
+        }
+        for (split, reaches_the_game) in [(Pad::LeftShoulder, false), (Pad::Back, true)] {
+            bench.run.bindings.set_pad_split(split).unwrap();
+            let seen = bench.run.for_game(&[(0, pad)])[0].1;
+            assert_eq!(seen.is_pressed(Pad::LeftShoulder), reaches_the_game);
+            assert!(is_chord(&seen), "still pauses");
+        }
     }
 
     #[test]

@@ -2,7 +2,7 @@
 //! reading and writing them.
 
 use std::fs;
-use std::io::{self, Read};
+use std::io::{self, Read, Write};
 use std::path::{Component, Path, PathBuf};
 
 use super::category::{Category, CategoryError, Run};
@@ -93,9 +93,34 @@ pub fn load(path: &Path) -> Result<Category, CategoryError> {
     Category::parse(&source)
 }
 
-/// Writes `category` to `path` so that a crash never leaves half a file.
+/// Writes `category` to `path`, as [`write`] does.
 pub fn save(path: &Path, category: &Category) -> io::Result<()> {
-    saves::write(path, category.to_lss().as_bytes())
+    write(path, category.to_lss().as_bytes())
+}
+
+/// Writes `data` to the Category file at `path`, or to the file it points to when it is a symbolic
+/// link, so that neither a crash nor a power cut leaves half a file or an empty one: it holds a
+/// Category's whole history. Unlike [`saves::write`], this waits for the disk.
+pub fn write(path: &Path, data: &[u8]) -> io::Result<()> {
+    let linked = fs::symlink_metadata(path).is_ok_and(|meta| meta.is_symlink());
+    let target = if linked {
+        fs::canonicalize(path)?
+    } else {
+        path.to_path_buf()
+    };
+    let folder = target.parent().unwrap_or(Path::new("/"));
+    fs::create_dir_all(folder)?;
+    let tmp = saves::tmp_path(&target);
+    let mut file = fs::File::create(&tmp)?;
+    file.write_all(data)?;
+    file.sync_all()?;
+    fs::rename(&tmp, &target)?;
+    // The new file is in place, so this is no failed write: a Run would be recorded twice. Not
+    // every file system can sync a folder.
+    if let Err(e) = fs::File::open(folder).and_then(|folder| folder.sync_all()) {
+        eprintln!("panthalassa: can't sync {}: {e}", folder.display());
+    }
+    Ok(())
 }
 
 /// Makes a new Category in a Game's `folder`, in a file named after it. `game` is the name
@@ -191,6 +216,30 @@ mod tests {
         delete(&first).unwrap();
         assert_eq!(list(&dir).unwrap().len(), 5);
         assert!(!list(&dir).unwrap().iter().any(|l| l.path == first));
+    }
+
+    #[test]
+    fn a_linked_file_stays_a_link_and_the_file_it_points_to_is_written() {
+        let root = tempfile::tempdir().unwrap();
+        let (dir, elsewhere) = (root.path().join("splits"), root.path().join("LiveSplit"));
+        let real = create(&elsewhere, "Alpha", "Any%", &["End"]).unwrap();
+        fs::create_dir(&dir).unwrap();
+        let link = dir.join("Linked.lss");
+        std::os::unix::fs::symlink("../LiveSplit/Any%.lss", &link).unwrap();
+
+        let mut category = load(&link).unwrap();
+        category.rename("100%");
+        save(&link, &category).unwrap();
+        assert!(fs::symlink_metadata(&link).unwrap().is_symlink());
+        assert_eq!(load(&real).unwrap().name(), "100%");
+        for dir in [dir, elsewhere] {
+            assert_eq!(fs::read_dir(dir).unwrap().count(), 1, "no temporary file stays");
+        }
+
+        // A link to nothing stays one too.
+        fs::remove_file(&real).unwrap();
+        assert!(save(&link, &category).is_err());
+        assert!(fs::symlink_metadata(&link).unwrap().is_symlink());
     }
 
     #[test]
