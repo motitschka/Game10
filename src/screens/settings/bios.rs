@@ -276,21 +276,22 @@ mod tests {
         let (_dir, ctx) = world();
         let bios = ctx.games_root.join("bios");
         let dir = tilde(&bios, dirs::home_dir().as_deref());
-        fs::write(bios.join("bios7.bin"), b"x").unwrap();
-        fs::write(bios.join("BIOS9.BIN"), b"x").unwrap();
+        let file = |name: &str, len| fs::File::create(bios.join(name)).unwrap().set_len(len).unwrap();
+        file("bios7.bin", 16_384);
+        file("BIOS9.BIN", 4_096);
         assert_eq!(
             value(&Bios::default().rows(&ctx), "nds"),
             format!("Optional: put bios9.bin and firmware.bin in {dir}/"),
             "melonDS DS opens them by exact name"
         );
-        fs::write(bios.join("bios9.bin"), b"x").unwrap();
-        fs::write(bios.join("firmware.bin"), b"").unwrap();
+        file("bios9.bin", 4_096);
+        file("firmware.bin", 1);
         assert_eq!(
             value(&Bios::default().rows(&ctx), "nds"),
             format!("Optional: put firmware.bin in {dir}/"),
-            "an empty file doesn't count"
+            "a file of a size the Core refuses doesn't count"
         );
-        fs::write(bios.join("firmware.bin"), b"x").unwrap();
+        file("firmware.bin", 262_144);
         assert_eq!(
             value(&Bios::default().rows(&ctx), "nds"),
             "Found bios7.bin, bios9.bin, firmware.bin"

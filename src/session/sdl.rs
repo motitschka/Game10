@@ -1837,13 +1837,16 @@ mod tests {
         let firmware = (cores::DS_FIRMWARE_OPTION, "firmware.bin");
         let options = |ctx: &Ctx| core_options(ctx, nds, &cores::MELONDS_DS, &game);
 
-        fs::write(bios.join("bios7.bin"), b"x").unwrap();
-        fs::write(bios.join("firmware.bin"), b"x").unwrap();
+        let file = |name: &str, len| fs::File::create(bios.join(name)).unwrap().set_len(len).unwrap();
+        file("bios7.bin", 16_384);
+        file("firmware.bin", 262_144);
         assert!(
             !options(&ctx).iter().any(|(k, _)| *k == cores::DS_FIRMWARE_OPTION),
-            "bios9.bin is missing, and melonDS DS doesn't mix its own files with the DS's"
+            "bios9.bin is missing, and melonDS DS would run the DS's firmware on FreeBIOS"
         );
-        fs::write(bios.join("bios9.bin"), b"x").unwrap();
+        file("bios9.bin", 1);
+        assert!(!options(&ctx).contains(&firmware), "a size melonDS DS refuses");
+        file("bios9.bin", 4_096);
         assert!(options(&ctx).contains(&firmware));
         let gba = core_options(&ctx, systems::by_id("gba").unwrap(), &cores::MGBA, &game);
         assert!(!gba.contains(&firmware), "only melonDS DS is told");

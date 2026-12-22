@@ -127,6 +127,7 @@ Built in milestone 8 (ADR 0016, research in [research/m8-newer-cores.md](researc
 - **FR-DS-1** How DS shows its two screens is a choice in Settings → Display, one of three layouts: Large and small (the default), one large screen and one small screen beside it at the bottom right: the large screen fills the display's height and the small one the width left over, so the large one is three times the small one on a 16:9 display and five times on 16:10; it is never less than three times nor more than six times the small one, and where that limit applies the pair fills the width or the height instead (ADR 0020); Side by side, both screens next to each other at the same size; or One screen, the top screen alone, filling the display. The choice applies from the next Game started.
 - **FR-DS-2** R3 (Tab on the keyboard) swaps the screens in every layout: which one is large, which one is on the left, or which one is shown.
 - **FR-DS-3** The touch screen accepts mouse clicks, and a right-stick cursor that L3 taps with. Holding R2 blows into the microphone.
+- **FR-DS-4** The DS's own BIOS and firmware are optional: with `bios7.bin`, `bios9.bin` and `firmware.bin` all in `<Games Root>/bios/`, at the sizes melonDS DS takes, DS Games run with them; otherwise with the Core's built-in ones. Play never asks for them; Settings → BIOS shows them as optional and names the missing ones.
 
 ### External play
 

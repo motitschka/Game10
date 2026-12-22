@@ -363,21 +363,31 @@ pub static BEETLE_PSX_HW: CoreInfo = CoreInfo {
 
 /// The DS's own BIOS and firmware, dumped from a DS. They're optional: without all three in
 /// `<Games Root>/bios/`, melonDS DS plays on its built-in FreeBIOS and firmware, which run most
-/// Games but are less compatible (issue #42). It uses none of them unless its firmware option names
-/// the firmware, and never mixes its own with these.
+/// Games (issue #42, `docs/research/ds-freeze.md`). It uses none of them unless its firmware option
+/// names the firmware, and with the firmware but not both BIOS files it would run the DS's firmware
+/// on FreeBIOS, so Panthalassa only names the firmware once all three are there.
 pub const DS_SYSFILES: [&str; 3] = ["bios7.bin", "bios9.bin", "firmware.bin"];
+
+/// The sizes in bytes melonDS DS takes for each of [`DS_SYSFILES`], in the same order: it refuses a
+/// BIOS of any other size, and lists only firmware of these three.
+const DS_SYSFILE_SIZES: [&[u64]; 3] = [&[16_384], &[4_096], &[131_072, 262_144, 524_288]];
 
 /// melonDS DS's option naming the DS firmware it loads from its system directory, `/notfound`
 /// (none) by default.
 pub const DS_FIRMWARE_OPTION: &str = "melonds_firmware_nds_path";
 
 /// The [`DS_SYSFILES`] missing from `<games_root>/bios/`, in order. melonDS DS opens them by these
-/// exact names, so case counts here, unlike for the PS1 and PS2 BIOS. Empty files don't count.
+/// exact names, so case counts here, unlike for the PS1 and PS2 BIOS. A file of a size it doesn't
+/// take counts as missing.
 pub fn missing_ds_sysfiles(games_root: &Path) -> Vec<&'static str> {
     let bios = games_root.join("bios");
     DS_SYSFILES
         .into_iter()
-        .filter(|name| !fs::metadata(bios.join(name)).is_ok_and(|m| m.is_file() && m.len() > 0))
+        .zip(DS_SYSFILE_SIZES)
+        .filter(|(name, sizes)| {
+            !fs::metadata(bios.join(name)).is_ok_and(|m| m.is_file() && sizes.contains(&m.len()))
+        })
+        .map(|(name, _)| name)
         .collect()
 }
 
@@ -2395,6 +2405,32 @@ mod tests {
             Some("b.rom"),
             "8 MiB is in range"
         );
+    }
+
+    /// #42: only files of the sizes melonDS DS takes count, under their exact names, so Settings
+    /// never says Found for one the Core would refuse.
+    #[test]
+    fn the_ds_files_count_only_at_the_sizes_melonds_ds_takes() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let bios = root.join("bios");
+        assert_eq!(missing_ds_sysfiles(root), DS_SYSFILES, "no folder");
+        fs::create_dir_all(&bios).unwrap();
+        file_of(&bios.join("bios7.bin"), 4_096);
+        file_of(&bios.join("bios9.bin"), 16_384);
+        file_of(&bios.join("firmware.bin"), 131_073);
+        assert_eq!(
+            missing_ds_sysfiles(root),
+            DS_SYSFILES,
+            "the two BIOS files swapped"
+        );
+        file_of(&bios.join("bios7.bin"), 16_384);
+        file_of(&bios.join("bios9.bin"), 4_096);
+        assert_eq!(missing_ds_sysfiles(root), ["firmware.bin"]);
+        for size in [131_072, 262_144, 524_288] {
+            file_of(&bios.join("firmware.bin"), size);
+            assert!(missing_ds_sysfiles(root).is_empty(), "{size}");
+        }
     }
 
     #[test]
