@@ -500,7 +500,7 @@ impl Core {
             .map_err(|e| CoreError::Copy(core_path.to_path_buf(), e))?;
         let open = || open_library(copy.as_deref().unwrap_or(core_path));
         let lib: Library = match &claim.window {
-            Some(window) => window.load(open),
+            Some(window) => window.load(core_path, open),
             None => open(),
         }
         .map_err(|e| CoreError::Open(core_path.to_path_buf(), e))?
