@@ -55,7 +55,8 @@ pub fn application_id(game: &Path, prod_keys: &Path) -> Result<Option<u64>, Stri
 /// The folders holding the In-game Saves of application `id` in swigino's NAND under `save_dir`
 /// (the System's save folder, `<Games Root>/saves/switch`): every directory
 /// `<save_dir>/suyu/nand/user/save/0000000000000000/<any user folder>/<id as 16 uppercase hex digits>`,
-/// sorted. Empty when there are none or the NAND doesn't exist.
+/// sorted. Empty when there are none or the NAND doesn't exist. A symbolic link in place of a user's
+/// or the application's folder is left out: these folders get deleted, and suyu makes no links.
 pub fn save_folders(save_dir: &Path, id: u64) -> Vec<PathBuf> {
     let users = save_dir.join("suyu/nand/user/save/0000000000000000");
     let Ok(entries) = fs::read_dir(users) else {
@@ -64,8 +65,9 @@ pub fn save_folders(save_dir: &Path, id: u64) -> Vec<PathBuf> {
     let name = format!("{id:016X}");
     let mut folders: Vec<PathBuf> = entries
         .flatten()
+        .filter(|user| user.file_type().is_ok_and(|t| t.is_dir()))
         .map(|user| user.path().join(&name))
-        .filter(|folder| folder.is_dir())
+        .filter(|folder| fs::symlink_metadata(folder).is_ok_and(|m| m.is_dir()))
         .collect();
     folders.sort();
     folders
@@ -267,7 +269,7 @@ fn u64_at(bytes: &[u8]) -> u64 {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     /// A made-up header_key, not Nintendo's.
@@ -289,7 +291,8 @@ mod tests {
         path
     }
 
-    fn good_keys(dir: &Path) -> PathBuf {
+    /// Writes a made-up `prod.keys` into `dir`.
+    pub(crate) fn good_keys(dir: &Path) -> PathBuf {
         let text = format!(
             concat!(
                 "; made-up keys\n# another comment\nheader_kek_source = {}\n",
@@ -349,6 +352,11 @@ mod tests {
 
     fn hfs0(files: &[(&str, Vec<u8>)]) -> Vec<u8> {
         file_list(b"HFS0", 0x40, files)
+    }
+
+    /// The bytes of an `.nsp` of application `id` that [`good_keys`] opens.
+    pub(crate) fn nsp(id: u64) -> Vec<u8> {
+        pfs0(&[("game.nca", nca(PROGRAM, id))])
     }
 
     /// An XCI whose root HFS0 at 0x1000 holds `partitions`.
@@ -621,5 +629,20 @@ mod tests {
             save_folders(&dir.path().join("missing"), GAME_ID),
             Vec::<PathBuf>::new()
         );
+    }
+
+    #[test]
+    fn save_folders_leaves_out_symbolic_links() {
+        let dir = tempfile::tempdir().unwrap();
+        let users = dir.path().join("suyu/nand/user/save/0000000000000000");
+        let name = format!("{GAME_ID:016X}");
+        let real = users.join("A").join(&name);
+        let outside = dir.path().join("outside");
+        fs::create_dir_all(&real).unwrap();
+        fs::create_dir_all(users.join("B")).unwrap();
+        fs::create_dir_all(outside.join(&name)).unwrap();
+        std::os::unix::fs::symlink(&outside, users.join("B").join(&name)).unwrap();
+        std::os::unix::fs::symlink(&outside, users.join("C")).unwrap();
+        assert_eq!(save_folders(dir.path(), GAME_ID), [real]);
     }
 }

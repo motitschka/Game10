@@ -38,7 +38,7 @@ pub fn srm_path(games_root: &Path, system: &str, rel_path: &Path) -> PathBuf {
 
 /// The file holding the In-game Save of the Game at `rel_path`, whose Core keeps its saves the
 /// way `kept` says: its `.srm`, or the Core's own file for that Game. `None` when the Core keeps
-/// them in files every Game of the System shares.
+/// them in files every Game of the System shares, or in folders ([`super::switch_saves`]).
 pub fn in_game_save_path(
     kept: InGameSaves,
     games_root: &Path,
@@ -47,7 +47,7 @@ pub fn in_game_save_path(
 ) -> Option<PathBuf> {
     match kept {
         InGameSaves::SaveMemory => Some(srm_path(games_root, system, rel_path)),
-        InGameSaves::Shared => None,
+        InGameSaves::Shared | InGameSaves::PerApplication => None,
         InGameSaves::PerGame { extension } => {
             let mut name = per_game_stem(rel_path);
             name.push(".");
@@ -202,6 +202,7 @@ mod tests {
         for kept in [
             InGameSaves::SaveMemory,
             InGameSaves::Shared,
+            InGameSaves::PerApplication,
             InGameSaves::PerGame { extension: "sav" },
         ] {
             assert!(!give_first_save(kept, root.path(), "x", Path::new("x/Game.bin")).unwrap());

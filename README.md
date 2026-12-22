@@ -23,8 +23,8 @@
 
 ---
 
-Panthalassa plays thirteen Systems itself, from NES to PS2, 3DS and Wii, through libretro Cores inside its
-own window. Wii U, Switch, PS3 and PS4 are handed to their Standalone Emulators. Drop your games into
+Panthalassa plays fourteen Systems itself, from NES to PS2, Wii and Switch, through libretro Cores inside
+its own window. Wii U, PS3 and PS4 are handed to their Standalone Emulators. Drop your games into
 one folder and browse them all from a single console-style menu, with a controller or with mouse and
 keyboard.
 
@@ -69,11 +69,11 @@ Details are in [docs/milestones.md](docs/milestones.md), and the current state i
 - **Carousel:** every System in a fixed order, shown by its logo and themed per System, opening that
   System's Console Page: a grid of its Games, 6 to 10 per row as you like, sorted A–Z, Z–A, by Last
   played, Most played, Recently added, Newest release or Oldest release.
-- **Thirteen Systems play inside Panthalassa,** from NES to PS2, 3DS and Wii. Each Core downloads
+- **Fourteen Systems play inside Panthalassa,** from NES to PS2, Wii and Switch. Each Core downloads
   automatically the first time you play that System. You get a Pause Menu, three Save State slots with
   screenshots, a Resume State written on quit, and In-game Saves that are always kept. Up to four
   controllers are supported, and a keyboard layout for playing without one.
-- **Wii U, Switch, PS3 and PS4 open in their emulator.** Panthalassa starts the right Flatpak emulator
+- **Wii U, PS3 and PS4 open in their emulator.** Panthalassa starts the right Flatpak emulator
   fullscreen with the Game, steps aside while you play, and comes back when the emulator closes. If an
   emulator isn't installed, its System says so and shows the install command.
 - **Playtime and last played** are tracked for every Game, embedded and external.
@@ -115,7 +115,7 @@ Listed in System Order: Nintendo first, then Sony, each by European release date
 | PlayStation 4 | `ps4` | shadPS4 | a game folder with `eboot.bin` and `sce_sys/` |
 | PlayStation 5 | `ps5` | not playable yet | a game folder with `eboot.bin` and `sce_sys/` |
 
-Systems played with a Core are **Embedded Systems**; Wii U, Switch, PS3 and PS4 are **External
+Systems played with a Core are **Embedded Systems**; Wii U, PS3 and PS4 are **External
 Systems**. Switch 2 and PS5 are **Upcoming Systems**: no emulator can play them yet, so Panthalassa makes
 their folders and lists their Games, and Play says they aren't playable yet. `.dol`
 and `.elf` files on GameCube, Wii and PS2, and `.3dsx`, `.elf` and `.axf` on 3DS, are homebrew. 3DS
@@ -139,8 +139,8 @@ There are three ways to get it:
 - **OpenGL**, which every desktop has.
 - **fontconfig's `fc-match`**, to find the Adwaita Sans font (GNOME's interface font). fontconfig picks
   another font if Adwaita Sans is missing, but Panthalassa won't start without `fc-match`.
-- **Flatpak with Flathub**, for the Standalone Emulators of the four External Systems (Wii U, Switch,
-  PS3 and PS4). Embedded Systems don't need it.
+- **Flatpak with Flathub**, for the Standalone Emulators of the three External Systems (Wii U, PS3
+  and PS4). Embedded Systems don't need it.
 - **XWayland or an X session**, for PSP only. GNOME has XWayland.
 
 ### Prebuilt binary (Arch Linux and Ubuntu)
@@ -604,8 +604,13 @@ Oldest release on screen, once per Game.
 - shadPS4 stays open in its own game list when a game stops, so Playtime keeps counting until you
   close the emulator's window.
 - Switch has no Save States or Resume State: the swigino Core can't save the emulated Switch's
-  state. Restart game works; it starts the Game again, which takes a moment. Your In-game Saves are kept as usual. Switch is only confirmed with homebrew so
-  far, not with a commercial game.
+  state. Restart game works; it starts the Game again, which takes a moment. Your In-game Saves are
+  kept as usual. Quitting in a Game's first seconds waits for its first picture, because the Core can
+  freeze if it is stopped before. Switch is only confirmed with homebrew so far, not with a commercial
+  game.
+- Switch: Delete save data removes that Game's In-game Save, for every user of the emulated Switch. It
+  needs your `prod.keys` to tell which save is the Game's. Homebrew (`.nro`) keeps its files on the
+  emulated SD card (`~/Games/saves/switch/`), where Panthalassa can't tell whose they are and deletes none.
 - Embedded Systems render with OpenGL only, not Vulkan, so some PS2, 3DS, GameCube and Wii Games may
   run slower than in their standalone emulators.
 - PS2: after loading a Save State on a screen that doesn't change by itself, such as a still menu, the

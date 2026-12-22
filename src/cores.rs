@@ -121,6 +121,9 @@ pub enum InGameSaves {
     Shared,
     /// It writes them itself, one file per Game: `<save dir>/<Game file stem>.<extension>`.
     PerGame { extension: &'static str },
+    /// It writes them itself, in folders per application ID in an emulated Switch's NAND
+    /// ([`crate::session::switch_saves`]).
+    PerApplication,
 }
 
 /// Where a Core's BIOS goes and which files count as one (FR-EMB-12), with how Panthalassa words it for
@@ -519,7 +522,7 @@ pub static SWIGINO: CoreInfo = CoreInfo {
     ],
     bios: None,
     assets: None,
-    saves: InGameSaves::Shared,
+    saves: InGameSaves::PerApplication,
     touch: None,
 };
 

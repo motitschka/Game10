@@ -10,7 +10,7 @@ step's Status changes in the commit that finishes it.
 | 1 | M9: Switch Restart and Delete save data | Claude, then the owner merges | In progress (S1 of S3 done) |
 | 2 | B3: automatic checks, release script, app metadata, then **0.3.0-beta.1** | Claude, the owner approves the release | Not started |
 | 3 | Bug clean-up before 1.0 | Claude | Not started |
-| 4 | B2: the 62 manual checks | The owner; Claude fixes what fails | Not started |
+| 4 | B2: the 65 manual checks | The owner; Claude fixes what fails | Not started |
 | 5 | **1.0.0-rc.1**, then **1.0.0** | Claude, the owner approves each release | Not started |
 | 6 | **1.1**: M7 Speedrun timer, and the issues deferred past 1.0 | Claude | Not started |
 | 7 | **1.2**: M10 PS3, and Switch Game updates (M14, proposed) | Claude, needs the owner's PS3 firmware file | Not started |
@@ -66,8 +66,8 @@ fails, Claude opens the issue and fixes it, and only that check is repeated.
 | 1 Fresh start | 1, and the two downloads in 10 | 3 | A new user account on the computer |
 | 2 Controls and window | 5, 6, 9 | 11 | Controllers of each button style, a keyboard |
 | 3 Home and artwork | 4, 11 | 17 | The SteamGridDB key |
-| 4 Real Games | 2, 7, 8, 12 | 21 | Real Games, PS1 and PS2 BIOS, two controllers |
-| 5 Switch and external emulators | 3, the rest of 10 | 10 | `prod.keys` and a Switch Game; Cemu, RPCS3 and shadPS4 with a Game each |
+| 4 Real Games | 2, 7, 8, 12 | 22 | Real Games, PS1 and PS2 BIOS, two controllers |
+| 5 Switch and external emulators | 3, the rest of 10 | 12 | `prod.keys` and a Switch Game; Cemu, RPCS3 and shadPS4 with a Game each |
 
 Claude tries two of sitting 5's checks first: building the Core on a fresh checkout, and loading the
 published Core on Fedora or Ubuntu, in a container.

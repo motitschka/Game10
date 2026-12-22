@@ -12,7 +12,7 @@ Cores: [roadmap-external-systems.md](roadmap-external-systems.md),
 
 | Milestone | System | Status | Branch |
 |---|---|---|---|
-| M9 | Switch: Restart and Delete save data | S1 of S3 done | `m9-switch-saves` |
+| M9 | Switch: Restart and Delete save data | S1 to S3 done; review left | `m9-switch-saves` |
 | M10 | PS3 inside Panthalassa | Not started | `m10-ps3` |
 | M11 | PS4 inside Panthalassa | Not started | `m11-ps4` |
 | M12 | Wii U inside Panthalassa | Not started | `m12-wiiu` |
@@ -117,6 +117,14 @@ those would need new code inside suyu, and Panthalassa is written in Rust only.
   runs on two CPU cores). Fixed on Panthalassa's side, since `swigino/` takes no new C++ (ADR 0023):
   `CoreSetup::boot_before_unload` runs the Game to its first picture, at most 10 s, before unloading
   it (`Core::finish_booting`); then 12 of 12 runs ended. If a suyu release fixes it, this can go.
+- **S2 done (2026-12-22).** `session::switch_saves` reads the application ID and finds its folders;
+  `InGameSaves::PerApplication` is swigino's, and `states::InGameSave::Folders` is the only thing
+  `states::delete` removes as folders. It never deletes through a symbolic link. When a save can't be
+  told apart, the greyed Options Menu item says why. Two files of one Game (a base and its update, or
+  an `.nsp` and an `.xci`) have one ID and so one save: deleting it from either deletes it for both,
+  without a warning. Checked with made-up Games and keys only; a real one is the owner's check.
+- **S3 done (2026-12-22).** FR-NEW-5, FR-EMB-15, ADR 0019, README, CHANGELOG and manual checks. The
+  README had still called Switch an External System in five places.
 
 ---
 

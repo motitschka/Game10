@@ -107,6 +107,11 @@ The Switch controller in PlayStation Games is checked in section 5.
       Game (and its sound) stops while the menu is open, then carries on with Resume.
 - [ ] Restart game over a Switch Game starts it again from the beginning within a few seconds, and it
       plays on with sound; an In-game Save made before is still there after.
+- [ ] Quitting a Switch Game within its first second closes it after a few seconds at most, never freezes
+      Panthalassa, and it starts again afterwards.
+- [ ] Options Menu → Delete save data on one of your own Switch Games with a save: it starts as new, and
+      another Switch Game's save is still there. On a homebrew `.nro` the item is greyed and says "On the
+      emulated SD card".
 - [ ] An In-game Save made in a Switch Game is there after quitting and starting it again, and lives
       under `~/Games/saves/switch/suyu/nand/`. Nothing appears in `~/.local/share/suyu`.
 

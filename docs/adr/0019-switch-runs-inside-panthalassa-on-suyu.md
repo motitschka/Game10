@@ -28,9 +28,13 @@ download that release like any other Core.
 - Switch is the only Embedded System whose Core isn't downloaded: `CoreInfo::downloads` is false
   for it. Setup's Cores step and Settings → Cores list only downloaded Cores; Play before the Core
   is built says how to build it, and Settings → BIOS shows whether it is built.
-- suyu has no Save States and no `retro_reset`. The Pause Menu greys Save state, Load state and
-  Restart game with a note, the Options Menu leaves out Load save state and Start from power-on,
-  Details shows no Save States count, and no Resume State is written.
+- suyu has no Save States and no `retro_reset`. The Pause Menu greys Save state and Load state with a
+  note, the Options Menu leaves out Load save state and Start from power-on, Details shows no Save
+  States count, and no Resume State is written. Restart game, greyed at first, loads the Core again
+  (ADR 0023).
+- suyu keeps every Game's In-game Save in one NAND, in folders named by application ID. Panthalassa reads
+  that ID from the Game file with the player's own `header_key`, so Delete save data removes one
+  Game's folders and no other's (M9). Homebrew has no such ID and keeps its files on the SD card.
 - Encrypted Games (`.nsp`, `.xci`) need the player's own `prod.keys` in `<Games Root>/bios/switch/`,
   checked before Play like a BIOS and copied to the Core before each start. Homebrew (`.nro`) needs
   none.

@@ -7,6 +7,7 @@
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::time::SystemTime;
 
 use super::saves;
 use crate::libretro::{Frame, PixelFormat};
@@ -87,16 +88,54 @@ pub enum SaveData {
     Everything,
 }
 
+/// Where a Game's In-game Save is, as far as Panthalassa can delete it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum InGameSave {
+    /// Not Panthalassa's to delete: its Core keeps it among every Game's, or it is unknown which is this
+    /// Game's.
+    Kept,
+    /// One file: its `.srm`, or the file its Core keeps for it.
+    File(PathBuf),
+    /// Folders that hold only this Game's saves: a Switch Game's in swigino's NAND, one per user.
+    /// The only folders [`delete`] ever removes.
+    Folders(Vec<PathBuf>),
+}
+
+impl InGameSave {
+    fn paths(&self) -> &[PathBuf] {
+        match self {
+            InGameSave::Kept => &[],
+            InGameSave::File(file) => std::slice::from_ref(file),
+            InGameSave::Folders(folders) => folders,
+        }
+    }
+
+    /// When it was last written; `None` when there is nothing in it.
+    pub fn modified(&self) -> Option<SystemTime> {
+        let written = |path: &Path| fs::metadata(path).ok().filter(|m| m.is_file())?.modified().ok();
+        match self {
+            InGameSave::Kept => None,
+            InGameSave::File(file) => written(file),
+            // The Core makes an empty folder for a Game that never saved.
+            InGameSave::Folders(folders) => folders
+                .iter()
+                .flat_map(walkdir::WalkDir::new)
+                .flatten()
+                .filter_map(|entry| written(entry.path()))
+                .max(),
+        }
+    }
+}
+
 impl SaveData {
-    /// The files deleting it removes for the Game whose states are at `states` and whose In-game
-    /// Save is the file `save` (`None` when its Core keeps In-game Saves every Game shares, which
-    /// stay), in the order they go. The Resume State goes before the In-game Save, so a failure in
+    /// What deleting it removes for the Game whose states are at `states` and whose In-game Save is
+    /// `save`, in the order they go. The Resume State goes before the In-game Save, so a failure in
     /// between never leaves one over a new save file.
-    pub fn paths(self, states: &StatePaths, save: Option<&Path>) -> Vec<PathBuf> {
+    pub fn paths(self, states: &StatePaths, save: &InGameSave) -> Vec<PathBuf> {
         let slots = || (1..=SLOTS).flat_map(|n| [states.slot(n), states.thumb(n)]);
         // A Resume State holds the old save memory: resuming would bring the old progress back
         // and write it over the new save file.
-        let resume_and_save = || [states.resume()].into_iter().chain(save.map(Path::to_path_buf));
+        let resume_and_save = || [states.resume()].into_iter().chain(save.paths().iter().cloned());
         match self {
             SaveData::ResumeState => vec![states.resume()],
             SaveData::SaveStates => slots().collect(),
@@ -106,12 +145,19 @@ impl SaveData {
     }
 }
 
-/// Deletes `what` for good: exactly the files [`SaveData::paths`] names, no folder and nothing
-/// else. A file that isn't there is fine. Stops at the first file that can't be deleted, and
+/// Deletes `what` for good: exactly what [`SaveData::paths`] names, and nothing else. Only the
+/// folders of [`InGameSave::Folders`] go as folders, with what is in them but not what a symbolic
+/// link in them points to. What isn't there is fine. Stops at the first that can't be deleted, and
 /// returns the error, naming it.
-pub fn delete(what: SaveData, states: &StatePaths, save: Option<&Path>) -> Result<(), String> {
+pub fn delete(what: SaveData, states: &StatePaths, save: &InGameSave) -> Result<(), String> {
+    let is_folder = |path: &PathBuf| matches!(save, InGameSave::Folders(folders) if folders.contains(path));
     for path in what.paths(states, save) {
-        match fs::remove_file(&path) {
+        let removed = if is_folder(&path) {
+            fs::remove_dir_all(&path)
+        } else {
+            fs::remove_file(&path)
+        };
+        match removed {
             Ok(()) => {}
             Err(e) if e.kind() == io::ErrorKind::NotFound => {}
             Err(e) => {
@@ -358,7 +404,7 @@ mod tests {
                     fill(&p, &srm)
                 })
                 .collect();
-            delete(what, &p, Some(&srm)).unwrap();
+            delete(what, &p, &InGameSave::File(srm.clone())).unwrap();
             for path in &mine {
                 assert_eq!(
                     path.exists(),
@@ -371,7 +417,7 @@ mod tests {
                 assert!(path.exists(), "{what:?} deleted {}", path.display());
             }
             assert!(root.join("states/nds").is_dir() && root.join("saves/nds").is_dir());
-            delete(what, &p, Some(&srm)).expect("deleting what is already gone is fine");
+            delete(what, &p, &InGameSave::File(srm.clone())).expect("deleting what is already gone is fine");
         }
     }
 
@@ -382,7 +428,7 @@ mod tests {
         let p = StatePaths::new(dir.path(), "nds", rel);
         let srm = saves::srm_path(dir.path(), "nds", rel);
         fill(&p, &srm);
-        delete(SaveData::InGameSave, &p, Some(&srm)).unwrap();
+        delete(SaveData::InGameSave, &p, &InGameSave::File(srm.clone())).unwrap();
         assert!(!srm.exists());
         assert!(!p.resume().exists(), "resuming would bring the old save back");
         assert!(p.slot(1).exists(), "the Save States stay");
@@ -397,11 +443,11 @@ mod tests {
         saves::write(&shared, b"x").unwrap();
         let mut all = vec![p.resume()];
         all.extend((1..=SLOTS).flat_map(|n| [p.slot(n), p.thumb(n)]));
-        assert_eq!(SaveData::Everything.paths(&p, None), all);
+        assert_eq!(SaveData::Everything.paths(&p, &InGameSave::Kept), all);
         for path in &all {
             saves::write(path, b"x").unwrap();
         }
-        delete(SaveData::Everything, &p, None).unwrap();
+        delete(SaveData::Everything, &p, &InGameSave::Kept).unwrap();
         assert!(all.iter().all(|path| !path.exists()));
         assert!(shared.exists(), "the Core's own saves stay");
     }
@@ -415,7 +461,7 @@ mod tests {
         // A folder where the Resume State would be: `remove_file` refuses it.
         fs::create_dir_all(p.resume()).unwrap();
         saves::write(&srm, b"x").unwrap();
-        let e = delete(SaveData::InGameSave, &p, Some(&srm)).unwrap_err();
+        let e = delete(SaveData::InGameSave, &p, &InGameSave::File(srm.clone())).unwrap_err();
         assert!(e.contains("T.resume.state couldn't be deleted"), "{e}");
         assert!(srm.exists(), "the In-game Save stays while the Resume State does");
     }
@@ -471,5 +517,29 @@ mod tests {
         let path = dir.path().join("t.png");
         fs::write(&path, encode_png(&rgb).unwrap()).unwrap();
         assert_eq!(read_png(&path).unwrap(), rgb);
+    }
+
+    #[test]
+    fn only_a_switch_games_own_folders_are_deleted_as_folders() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = StatePaths::new(dir.path(), "switch", Path::new("switch/G.nsp"));
+        let (mine, outside) = (dir.path().join("mine"), dir.path().join("outside"));
+        saves::write(&mine.join("slot/save.dat"), b"x").unwrap();
+        saves::write(&outside.join("kept.dat"), b"x").unwrap();
+        std::os::unix::fs::symlink(&outside, mine.join("link")).unwrap();
+
+        // As the one file of another System's Game, a folder is refused.
+        assert!(delete(SaveData::InGameSave, &p, &InGameSave::File(mine.clone())).is_err());
+        assert!(mine.join("slot/save.dat").exists());
+
+        let save = InGameSave::Folders(vec![mine.clone()]);
+        assert!(save.modified().is_some());
+        delete(SaveData::SaveStates, &p, &save).unwrap();
+        assert!(mine.exists(), "the Save States aren't it");
+        delete(SaveData::Everything, &p, &save).unwrap();
+        assert!(!mine.exists());
+        assert!(outside.join("kept.dat").exists(), "a link isn't followed");
+        assert_eq!(save.modified(), None);
+        delete(SaveData::InGameSave, &p, &save).expect("deleting what is already gone is fine");
     }
 }

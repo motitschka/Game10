@@ -11,8 +11,7 @@
 //! Remote and Nunchuk or the Classic Controller, changes in place and is kept for the Game.
 
 use std::cell::RefCell;
-use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::rc::Rc;
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 
@@ -23,8 +22,8 @@ use crate::library::db::GameRow;
 use crate::screens::artwork_picker::ArtworkPicker;
 use crate::screens::confirm::Confirm;
 use crate::screens::message::Message;
-use crate::session::states::{self, Rgb, SLOTS, SaveData, StatePaths};
-use crate::session::{saves, sdl};
+use crate::session::states::{self, InGameSave, Rgb, SLOTS, SaveData, StatePaths};
+use crate::session::{saves, sdl, switch_saves};
 use crate::systems::{self, Kind};
 use crate::ui::anim::{Eased, FADE_TAU, FOCUS_TAU};
 use crate::ui::cover::{self, ellipsize, playtime_label};
@@ -180,12 +179,10 @@ pub struct OptionsMenu {
     srm_when: Option<String>,
     /// Where the Game's Save States are.
     states: StatePaths,
-    /// The Game's In-game Save file: its `.srm`, or the file its Core keeps for it. `None` when
-    /// the Core keeps In-game Saves every Game of the System shares.
-    srm: Option<PathBuf>,
-    /// The Core's name when it keeps In-game Saves every Game of the System shares
-    /// ([`InGameSaves::Shared`]), so there is no In-game Save to delete.
-    own_saves: Option<&'static str>,
+    /// The Game's In-game Save, as far as it can be deleted.
+    save: InGameSave,
+    /// Why there is no In-game Save to delete, when `save` is [`InGameSave::Kept`].
+    kept: Option<Kept>,
     /// The Display Title of another Game in the library whose Core names its In-game Save file
     /// the same ([`InGameSaves::PerGame`], same file stem), so it can't be deleted on its own.
     shared_with: Option<String>,
@@ -264,16 +261,13 @@ impl OptionsMenu {
         let rel_path = Path::new(&game.rel_path);
         let states = StatePaths::new(games_root, &game.system, rel_path);
         let kept = core.map_or(InGameSaves::SaveMemory, |core| core.saves);
-        let srm = saves::in_game_save_path(kept, games_root, &game.system, rel_path);
-        let own_saves = core
-            .filter(|core| core.saves == InGameSaves::Shared)
-            .map(|core| core.name);
+        let (save, why_kept) = in_game_save(kept, core, games_root, &game);
         let shared_with = match kept {
             InGameSaves::PerGame { .. } => shared_save_game(ctx, &game, rel_path),
-            InGameSaves::SaveMemory | InGameSaves::Shared => None,
+            InGameSaves::SaveMemory | InGameSaves::Shared | InGameSaves::PerApplication => None,
         };
         let (filled, resume_when, srm_when) = if embedded {
-            read_save_data(&states, srm.as_deref())
+            read_save_data(&states, &save)
         } else {
             (Vec::new(), None, None)
         };
@@ -297,8 +291,8 @@ impl OptionsMenu {
             resume_when,
             srm_when,
             states,
-            srm,
-            own_saves,
+            save,
+            kept: why_kept,
             shared_with,
             same_stem,
             strays,
@@ -330,13 +324,22 @@ impl OptionsMenu {
         }
     }
 
+    /// Why `item` is greyed, beside its label: a Game with nothing to delete because its In-game
+    /// Save can't be told apart from other Games'.
+    fn item_note(&self, item: Item) -> Option<String> {
+        let kept = self
+            .kept
+            .filter(|_| item == Item::DeleteSaveData && !self.enabled(item))?;
+        Some(kept.label())
+    }
+
     /// Whether the Game has `what` to delete; `Everything` when it has any of it.
     fn has(&self, what: SaveData) -> bool {
         match what {
             SaveData::ResumeState => self.resume_when.is_some(),
             SaveData::SaveStates => self.leftover() > 0,
             SaveData::InGameSave => {
-                self.own_saves.is_none() && self.shared_with.is_none() && self.srm_when.is_some()
+                self.kept.is_none() && self.shared_with.is_none() && self.srm_when.is_some()
             }
             SaveData::Everything => DELETE_ROWS[..3].iter().any(|&w| self.has(w)),
         }
@@ -352,8 +355,8 @@ impl OptionsMenu {
                 0 => none(),
                 n => format!("{n} of {SLOTS}"),
             }),
-            SaveData::InGameSave => Some(match (self.own_saves, &self.shared_with) {
-                (Some(core), _) => format!("Kept by {core}"),
+            SaveData::InGameSave => Some(match (&self.kept, &self.shared_with) {
+                (Some(kept), _) => kept.label(),
                 (None, Some(title)) => format!("Shared with {title}"),
                 (None, None) => self.srm_when.clone().unwrap_or_else(none),
             }),
@@ -374,12 +377,15 @@ impl OptionsMenu {
         };
         let body = self.delete_body(what);
         // A save file shared with another Game is never deleted, even under Everything.
-        let srm = self.srm.clone().filter(|_| self.shared_with.is_none());
+        let save = match self.shared_with {
+            Some(_) => InGameSave::Kept,
+            None => self.save.clone(),
+        };
         let (states, deleted) = (self.states.clone(), self.deleted.clone());
         // Hold mode (the owner's call): the row that opens this is itself chosen with Confirm, so
         // a double tap must not also delete it (see `screens::confirm` module docs).
         Confirm::hold(title, body, "Delete", "Hold to delete", move |ctx| {
-            *deleted.borrow_mut() = Some(states::delete(what, &states, srm.as_deref()));
+            *deleted.borrow_mut() = Some(states::delete(what, &states, &save));
             // The Details Page's Save State count reloads.
             ctx.revision += 1;
         })
@@ -401,6 +407,12 @@ impl OptionsMenu {
     /// What deleting `what` deletes, in a sentence.
     fn delete_what(&self, what: SaveData) -> String {
         match what {
+            // A Switch Game: its Core has no states, and its NAND has a folder per user.
+            SaveData::InGameSave | SaveData::Everything if matches!(self.save, InGameSave::Folders(_)) => {
+                "This Game's progress is deleted for good, for every user of the emulated Switch. The next \
+                 launch starts a new save file."
+                    .to_owned()
+            }
             SaveData::ResumeState => {
                 "The next launch starts from power-on. Your In-game Save and Save States stay.".to_owned()
             }
@@ -408,13 +420,14 @@ impl OptionsMenu {
             SaveData::InGameSave => "Your in-game progress is deleted for good, and so is the Resume \
                  State. The next launch starts a new save file."
                 .to_owned(),
-            SaveData::Everything => match (self.own_saves, &self.shared_with) {
+            SaveData::Everything => match (&self.kept, &self.shared_with) {
                 (None, None) => "The In-game Save, the Resume State and every Save State are \
                      deleted for good. The next launch starts a new save file."
                     .to_owned(),
-                (Some(core), _) => format!(
+                (Some(kept), _) => format!(
                     "The Resume State and every Save State are deleted for good. In-game Saves stay: \
-                     {core} keeps them itself."
+                     {}.",
+                    kept.reason()
                 ),
                 (None, Some(title)) => format!(
                     "The Resume State and every Save State are deleted for good. In-game Saves stay: \
@@ -430,7 +443,7 @@ impl OptionsMenu {
         let Some(done) = self.deleted.borrow_mut().take() else {
             return Transition::None;
         };
-        (self.filled, self.resume_when, self.srm_when) = read_save_data(&self.states, self.srm.as_deref());
+        (self.filled, self.resume_when, self.srm_when) = read_save_data(&self.states, &self.save);
         self.strays = stray_thumbs(&self.states);
         // The slot picker reads its slots afresh, and forgets the old screenshots.
         self.reading = None;
@@ -767,6 +780,10 @@ impl OptionsMenu {
                 let style = TextStyle::new(18, Weight::Medium, side);
                 gfx.text(W - 76.0, y + 45.0, &count, style, Align::Right);
             }
+            if let Some(why) = self.item_note(item) {
+                let style = TextStyle::new(18, Weight::Medium, side);
+                gfx.text(W - 76.0, y + 45.0, &why, style, Align::Right);
+            }
             if item.opens_view() {
                 let arrow = TextStyle::new(26, Weight::SemiBold, side);
                 gfx.text(W - 48.0, y + 45.0, "›", arrow, Align::Right);
@@ -901,16 +918,89 @@ impl OptionsMenu {
     }
 }
 
+/// Why a Game's In-game Save can't be deleted here.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Kept {
+    /// This Core keeps the In-game Saves of every Game of the System together
+    /// ([`InGameSaves::Shared`]).
+    ByCore(&'static str),
+    /// Switch homebrew writes its files to the emulated SD card, where nothing says whose they are.
+    OnSdCard,
+    /// Which folder is this Switch Game's can only be read with the player's keys.
+    NeedsKeys,
+    /// The Switch Game's file doesn't say which folder is its own.
+    Unknown,
+}
+
+impl Kept {
+    /// The line under the delete view's In-game Save.
+    fn label(self) -> String {
+        match self {
+            Kept::ByCore(core) => format!("Kept by {core}"),
+            Kept::OnSdCard => "On the emulated SD card".to_owned(),
+            Kept::NeedsKeys => "Needs your prod.keys".to_owned(),
+            Kept::Unknown => "This file can't be read".to_owned(),
+        }
+    }
+
+    /// Why In-game Saves stay when everything else goes, as the end of a sentence.
+    fn reason(self) -> String {
+        match self {
+            Kept::ByCore(core) => format!("{core} keeps them itself"),
+            Kept::OnSdCard => "homebrew keeps its files on the emulated SD card".to_owned(),
+            Kept::NeedsKeys => "Panthalassa needs your prod.keys to find them".to_owned(),
+            Kept::Unknown => "Panthalassa can't read from this file which are its own".to_owned(),
+        }
+    }
+}
+
+/// The In-game Save of `game`, whose Core `core` keeps them the way `saves` says, or why it can't be
+/// deleted. A Switch Game's file headers are read for it, a few kilobytes.
+fn in_game_save(
+    saves: InGameSaves,
+    core: Option<&'static CoreInfo>,
+    games_root: &Path,
+    game: &GameRow,
+) -> (InGameSave, Option<Kept>) {
+    let rel_path = Path::new(&game.rel_path);
+    if let Some(file) = saves::in_game_save_path(saves, games_root, &game.system, rel_path) {
+        return (InGameSave::File(file), None);
+    }
+    let kept = |why| (InGameSave::Kept, Some(why));
+    if saves != InGameSaves::PerApplication {
+        return kept(Kept::ByCore(core.map_or("its Core", |core| core.name)));
+    }
+    let path = games_root.join(rel_path);
+    let prod_keys = cores::SWITCH_KEYS.dir(games_root).join("prod.keys");
+    if core.is_some_and(|core| core.keys_for(&path).is_none()) {
+        return kept(Kept::OnSdCard);
+    }
+    if !prod_keys.is_file() {
+        return kept(Kept::NeedsKeys);
+    }
+    match switch_saves::application_id(&path, &prod_keys) {
+        Ok(Some(id)) => {
+            let nand = saves::save_dir(games_root, &game.system);
+            (InGameSave::Folders(switch_saves::save_folders(&nand, id)), None)
+        }
+        Ok(None) => kept(Kept::Unknown),
+        Err(e) => {
+            eprintln!("panthalassa: can't tell which In-game Save is {}'s: {e}", game.title);
+            kept(Kept::Unknown)
+        }
+    }
+}
+
 /// Whether each Save State slot of `states` is filled, and when the Resume State and the In-game
-/// Save file `srm`, if it has one, were written, if they exist: file metadata only, cheap enough
-/// for the UI thread.
-fn read_save_data(states: &StatePaths, srm: Option<&Path>) -> (Vec<bool>, Option<String>, Option<String>) {
-    let written = |path: &Path| {
-        let modified = fs::metadata(path).ok().filter(|m| m.is_file())?.modified().ok()?;
-        Some(sdl::when_label(modified))
-    };
+/// Save `save` were written, if they exist: file metadata only, cheap enough for the UI thread.
+fn read_save_data(states: &StatePaths, save: &InGameSave) -> (Vec<bool>, Option<String>, Option<String>) {
     let filled = (1..=SLOTS).map(|n| states.slot(n).is_file()).collect();
-    (filled, written(&states.resume()), srm.and_then(written))
+    let resume = InGameSave::File(states.resume()).modified();
+    (
+        filled,
+        resume.map(sdl::when_label),
+        save.modified().map(sdl::when_label),
+    )
 }
 
 /// The Display Title of another Game of `game`'s System in the library whose file has the same
@@ -1191,6 +1281,9 @@ impl OptionsMenu {
 
 #[cfg(test)]
 mod tests {
+    use std::fs;
+    use std::path::PathBuf;
+
     use super::*;
     use crate::library::FoundGame;
     use crate::library::db::{Shelf, SortOrder};
@@ -2469,5 +2562,90 @@ mod tests {
             assert_eq!(dim_rect(), Rect::new(0.0, 0.0, W, 1200.0));
             assert_eq!(panel_rect(), Rect::new(PANEL_X, 0.0, PANEL_W, 1200.0));
         });
+    }
+
+    /// A Games Root whose `switch/` holds `files`, in title order, with made-up keys when `keys`.
+    fn switch_world(files: &[(&str, Vec<u8>)], keys: bool) -> (tempfile::TempDir, Ctx, Vec<GameRow>) {
+        let dir = tempfile::tempdir().unwrap();
+        let mut ctx = Ctx::empty();
+        ctx.games_root = dir.path().join("Games");
+        let found: Vec<_> = files
+            .iter()
+            .map(|(name, bytes)| {
+                let rel_path = format!("switch/{name}");
+                saves::write(&ctx.games_root.join(&rel_path), bytes).unwrap();
+                FoundGame {
+                    system: "switch",
+                    title: (*name).into(),
+                    rel_path,
+                }
+            })
+            .collect();
+        if keys {
+            let bios = cores::SWITCH_KEYS.dir(&ctx.games_root);
+            fs::create_dir_all(&bios).unwrap();
+            switch_saves::tests::good_keys(&bios);
+        }
+        ctx.library.sync_system("switch", &found, 0).unwrap();
+        let games = ctx.library.system_games("switch", SortOrder::AZ).unwrap();
+        (dir, ctx, games)
+    }
+
+    #[test]
+    fn a_switch_games_save_data_is_its_own_folders_in_the_nand() {
+        use switch_saves::tests::nsp;
+        let (one, two) = (0x0100_ABCD_0001_0000, 0x0100_ABCD_0002_0000);
+        let (_dir, mut ctx, games) = switch_world(&[("One.nsp", nsp(one)), ("Two.nsp", nsp(two))], true);
+        let nand = ctx
+            .games_root
+            .join("saves/switch/suyu/nand/user/save/0000000000000000");
+        let save = |user: &str, id: u64| nand.join(user).join(format!("{id:016X}")).join("slot/save.dat");
+        // suyu makes a Game's folder when it starts, before it ever saves.
+        fs::create_dir_all(save("A", one).parent().unwrap()).unwrap();
+        let menu = OptionsMenu::new(games[0].clone(), &ctx);
+        assert!(!menu.enabled(Item::DeleteSaveData), "an empty folder is no save");
+        assert_eq!(menu.item_note(Item::DeleteSaveData), None);
+
+        for (user, id) in [("A", one), ("B", one), ("A", two)] {
+            saves::write(&save(user, id), b"save").unwrap();
+        }
+        let mut menu = OptionsMenu::new(games[0].clone(), &ctx);
+        open_delete(&mut menu, &mut ctx);
+        assert_eq!(pickable_rows(&menu), [false, false, true, true]);
+        assert!(menu.delete_body(SaveData::InGameSave).contains("every user"));
+        assert!(!menu.delete_body(SaveData::Everything).contains("Resume State"));
+        let (title, next) = answer(&mut menu, &mut ctx, true);
+        assert_eq!(title, "Delete the In-game Save?");
+        assert!(matches!(next, Transition::None), "no error");
+        assert!(!save("A", one).exists() && !save("B", one).exists());
+        assert!(!nand.join("A").join(format!("{one:016X}")).exists());
+        assert!(save("A", two).exists(), "another Game's save stays");
+        assert!(nand.join("B").is_dir(), "and so does the user");
+        assert!(!menu.enabled(Item::DeleteSaveData), "nothing is left");
+    }
+
+    #[test]
+    fn a_switch_game_whose_save_cant_be_told_apart_says_why() {
+        use switch_saves::tests::nsp;
+        let id = 0x0100_ABCD_0001_0000;
+        let note = |file: &str, bytes: Vec<u8>, keys: bool| {
+            let (_dir, ctx, games) = switch_world(&[(file, bytes)], keys);
+            let menu = OptionsMenu::new(games[0].clone(), &ctx);
+            assert!(!menu.enabled(Item::DeleteSaveData), "{file}");
+            menu.item_note(Item::DeleteSaveData)
+        };
+        assert_eq!(
+            note("G.nro", b"x".to_vec(), true).as_deref(),
+            Some("On the emulated SD card")
+        );
+        assert_eq!(
+            note("G.nsp", nsp(id), false).as_deref(),
+            Some("Needs your prod.keys")
+        );
+        assert_eq!(
+            note("G.nsp", b"x".to_vec(), true).as_deref(),
+            Some("This file can't be read")
+        );
+        assert_eq!(note("G.nsp", nsp(id), true), None, "it can, and has never saved");
     }
 }
