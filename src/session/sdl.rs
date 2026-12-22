@@ -289,6 +289,7 @@ struct LoadAgain {
     device: PortDevice,
     reread_timing: bool,
     address_window: bool,
+    boot_before_unload: bool,
     /// The Core's name and the Display Title, for the message when it can't load again.
     core_name: &'static str,
 }
@@ -351,6 +352,7 @@ impl Session {
             device: port_device(ctx, system, core_info, game),
             reread_timing: core_info.rereads_timing(),
             address_window: core_info.needs_address_window(),
+            boot_before_unload: core_info.boots_before_unload(),
         };
         // When the Core says why (a missing BIOS, an encrypted dump), that is the reason shown
         // (FR-EMB-14).
@@ -362,6 +364,7 @@ impl Session {
             device: setup.device,
             reread_timing: setup.reread_timing,
             address_window: setup.address_window,
+            boot_before_unload: setup.boot_before_unload,
             core_name: core_info.name,
         });
         let mut core = Core::load(&core_path, &game_path, dirs, setup, gl).map_err(|e| {
@@ -663,6 +666,7 @@ impl Session {
             device: again.device,
             reread_timing: again.reread_timing,
             address_window: again.address_window,
+            boot_before_unload: again.boot_before_unload,
         };
         let core = Core::load(
             &again.core_path,
@@ -2560,8 +2564,10 @@ mod tests {
     /// Restart game over a Switch Game (M9 S1, ADR 0023), through the Pause Menu: with Save state
     /// and Load state greyed, Down from Resume reaches Restart game, and confirming it shuts
     /// swigino down and loads it again in the same session, within a few seconds. Space NX boots
-    /// again from the start on a Core that hasn't drawn yet, then draws and plays on; its NAND
-    /// stays.
+    /// again from the start on a Core that hasn't drawn yet, then the new Core draws its own docked
+    /// picture (not the old Core's, which the renderer would still show) and runs on; its NAND
+    /// stays. Space NX shows no motion without play, so moving play after a restart is a manual
+    /// check.
     #[test]
     #[ignore = "needs /home/matei/Panthalassa/.testdata"]
     fn hw_swigino_restart_boots_the_game_again_and_it_plays_on() {
@@ -2631,14 +2637,30 @@ mod tests {
         for _ in 0..360 {
             tick(&mut nav, &mut ctx, &mut gfx, &none);
         }
-        let booted = shown(running(&mut nav).unwrap(), &mut gfx, &ctx, &shot);
-        assert_a_picture(&booted, "booted again");
+        // The new Core's own frame, not only what the renderer still holds from the old one.
+        let frame = running(&mut nav).unwrap().core().frame().clone();
+        assert_eq!(
+            (frame.width, frame.height),
+            (1280, 720),
+            "the new Core draws, docked"
+        );
+        assert!(
+            frame.data.iter().any(|&b| b != 0),
+            "the new Core's frame isn't black"
+        );
+        assert_a_picture(
+            &shown(running(&mut nav).unwrap(), &mut gfx, &ctx, &shot),
+            "booted again",
+        );
+        // Space NX then sits on a still screen and sends no new frames, at its first boot too, so
+        // playing on is: more frames run without a hang, and the new Core's picture stays.
         for _ in 0..120 {
             tick(&mut nav, &mut ctx, &mut gfx, &none);
         }
-        assert_a_picture(
-            &shown(running(&mut nav).unwrap(), &mut gfx, &ctx, &shot),
-            "plays on",
+        let frame = running(&mut nav).unwrap().core().frame().clone();
+        assert!(
+            frame.width == 1280 && frame.data.iter().any(|&b| b != 0),
+            "the new Core still holds its picture"
         );
         assert!(
             root.path().join("saves/switch/suyu/nand").is_dir(),
@@ -2646,6 +2668,51 @@ mod tests {
         );
         end(&mut nav, &mut ctx);
         assert!(running(&mut nav).is_none());
+    }
+
+    /// Restart game over a Switch Game whose Core can't load again (the fake Core, which never
+    /// loads a Game, stands in for it): the session ends and the player reads "Couldn't restart
+    /// the Game" instead of a Game that stopped.
+    #[test]
+    #[ignore = "needs /home/matei/Panthalassa/.testdata"]
+    fn hw_swigino_restart_that_cannot_load_again_ends_the_session_with_a_message() {
+        use crate::screens::Stub;
+        use crate::ui::input::Action;
+        use crate::ui::nav::Hits;
+
+        let _serial = serial();
+        let (_root, data, mut ctx, game) = space_nx_world();
+        let fake = crate::libretro::tests::fake_core(data.path());
+        let mut nav = Nav::single(Box::new(Stub::new("Home")));
+        let none = |_: Scancode| false;
+        let esc = |k: Scancode| k == Scancode::Escape;
+        let tick = |nav: &mut Nav, ctx: &mut Ctx, down: &dyn Fn(Scancode) -> bool| {
+            tick(nav, ctx, &mut NoPicture, 1.0 / 60.0, &[], Mouse::default(), down)
+        };
+        let act = |nav: &mut Nav, ctx: &mut Ctx, action: Action| {
+            nav.handle(Input::Action(action), &Hits::default(), ctx);
+        };
+        start(&Play::resume(game), &mut nav, &ctx, None, None, Some(60.0));
+        let session = running(&mut nav).expect("Space NX starts");
+        session
+            .load_again
+            .as_mut()
+            .expect("swigino loads again")
+            .core_path = fake;
+        for _ in 0..30 {
+            tick(&mut nav, &mut ctx, &none);
+        }
+
+        tick(&mut nav, &mut ctx, &esc);
+        tick(&mut nav, &mut ctx, &none);
+        for action in [Action::Down, Action::Confirm, Action::Right, Action::Confirm] {
+            act(&mut nav, &mut ctx, action);
+        }
+        tick(&mut nav, &mut ctx, &none);
+
+        assert!(running(&mut nav).is_none(), "the session ended");
+        assert!(nav.top().pause_menu().is_none(), "the Pause Menu is gone with it");
+        assert_eq!(nav.top().title(), RESTART_FAILED_TITLE);
     }
 
     /// 3DS with Azahar (FR-NEW-2, ADR 0020): ftpd boots through a 3DS session on the SDL OpenGL

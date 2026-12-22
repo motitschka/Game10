@@ -884,6 +884,13 @@ impl CoreInfo {
         std::ptr::eq(self, &LRPS2)
     }
 
+    /// Whether a Game on this Core must have shown a picture before it is unloaded
+    /// ([`crate::libretro::CoreSetup::boot_before_unload`]): swigino, which can hang for good when
+    /// a Game goes while suyu's emulated services still start.
+    pub fn boots_before_unload(&self) -> bool {
+        std::ptr::eq(self, &SWIGINO)
+    }
+
     /// The controller this Core is told sits in each port for a Game of `system`: a RetroPad, but
     /// on Wii the Dolphin device for the Game's `wii` controller.
     pub fn port_device(&self, system: &System, wii: WiiController) -> PortDevice {
@@ -1852,6 +1859,7 @@ mod tests {
             }
             assert_eq!(core.rereads_timing(), core.name == "Dolphin", "{}", system.id);
             assert_eq!(core.needs_address_window(), system.id == "ps2", "{}", system.id);
+            assert_eq!(core.boots_before_unload(), system.id == "switch", "{}", system.id);
         }
         assert_eq!(
             DOLPHIN_WII_REMOTE_AND_NUNCHUK.id(),
@@ -3026,6 +3034,18 @@ mod tests {
         for core in [&MESEN, &BSNES, &DOLPHIN, &LRPS2, &AZAHAR, &PPSSPP] {
             assert!(core.has_states(), "{}", core.name);
             assert_eq!(core.restart(), Restart::Reset, "{}", core.name);
+        }
+    }
+
+    /// What restarting by loading again leaves out holds for every Core restarted that way: no
+    /// save memory to write first and read back, no touch controls or border cut to carry over.
+    #[test]
+    fn a_core_restarted_by_loading_again_has_no_state_a_restart_would_drop() {
+        for core in crate::systems::SYSTEMS.iter().filter_map(for_system) {
+            if core.restart() == Restart::LoadAgain {
+                assert_ne!(core.saves, InGameSaves::SaveMemory, "{}", core.name);
+                assert!(core.touch.is_none() && !core.cuts_own_border(), "{}", core.name);
+            }
         }
     }
 

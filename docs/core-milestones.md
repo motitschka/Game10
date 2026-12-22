@@ -110,6 +110,13 @@ those would need new code inside suyu, and Panthalassa is written in Rust only.
   Core's first frame comes one tick after it. `hw_swigino_restart_boots_the_game_again_and_it_plays_on`
   goes through the real Pause Menu and fails with swigino restarted by `retro_reset`. README,
   CHANGELOG and manual-checks.md are updated for Restart; FR-NEW-5 and ADR 0019 wait for S3.
+- **suyu can hang when unloaded while it boots (2026-12-22).** suyu's `KernelCore::CloseServices`
+  destroys its services holding the lock that a service still starting needs (`RunServer`); the
+  services share one emulated CPU core, so the one being stopped never runs and `retro_unload_game`
+  never returns. Seen by quitting or restarting in the first half second on a busy machine (2 of 6
+  runs on two CPU cores). Fixed on Panthalassa's side, since `swigino/` takes no new C++ (ADR 0023):
+  `CoreSetup::boot_before_unload` runs the Game to its first picture, at most 10 s, before unloading
+  it (`Core::finish_booting`); then 12 of 12 runs ended. If a suyu release fixes it, this can go.
 
 ---
 

@@ -9,7 +9,7 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use super::ffi::{
     self, Api, AudioSampleBatchFn, EnvironmentFn, InputStateFn, RetroGameInfo, RetroSystemAvInfo,
-    RetroSystemInfo,
+    RetroSystemInfo, VideoRefreshFn,
 };
 use super::tests::serial;
 use super::{Button, Claim, Core, CoreDirs, CoreSetup, InputState};
@@ -453,4 +453,65 @@ fn other_cores_restore_their_state_without_a_first_frame() {
         "this fake Core refuses before a frame"
     );
     assert_eq!(calls(), ["unserialize"], "no frame run for it");
+}
+
+static VIDEO_REFRESH: Mutex<Option<VideoRefreshFn>> = Mutex::new(None);
+/// The run from which the fake Core draws; it sends black frames before, as swigino does.
+static DRAWS_FROM_RUN: AtomicU64 = AtomicU64::new(0);
+
+unsafe extern "C" fn set_video_refresh(f: VideoRefreshFn) {
+    *lock(&VIDEO_REFRESH) = Some(f);
+}
+unsafe extern "C" fn run_black_then_drawing() {
+    note("run".into());
+    let runs = calls().iter().filter(|c| *c == "run").count() as u64;
+    let shade = u16::from(runs >= DRAWS_FROM_RUN.load(Ordering::Relaxed));
+    let frame = [shade; 4];
+    if let Some(video) = *lock(&VIDEO_REFRESH) {
+        // SAFETY: the host's video callback, given 2×2 pixels of 2 bytes each, the default format.
+        unsafe { video(frame.as_ptr().cast(), 2, 2, 4) };
+    }
+}
+unsafe extern "C" fn unload_noted() {
+    note("unload".into());
+}
+
+/// Starts the fake Core that draws from run `draws_from`, set up with `boot_before_unload`.
+fn start_booting(boot_before_unload: bool, draws_from: u64) -> Core {
+    reset();
+    DRAWS_FROM_RUN.store(draws_from, Ordering::Relaxed);
+    let mut core = start(Api {
+        set_video_refresh,
+        run: run_black_then_drawing,
+        unload_game: unload_noted,
+        ..api()
+    });
+    core.boot_before_unload = boot_before_unload;
+    lock(&CALLS).clear();
+    core
+}
+
+/// suyu hangs when its Game is unloaded while it boots (`Core::finish_booting`).
+#[test]
+fn a_core_that_must_boot_before_unload_runs_to_its_first_picture_and_no_further() {
+    let _serial = serial();
+    drop(start_booting(true, 3));
+    assert_eq!(calls(), ["run", "run", "run", "unload"]);
+
+    let mut core = start_booting(true, 1);
+    core.run_frame(&InputState::default());
+    drop(core);
+    assert_eq!(calls(), ["run", "unload"], "it has already drawn");
+
+    drop(start_booting(false, 3));
+    assert_eq!(calls(), ["unload"], "other Cores go at once");
+}
+
+#[test]
+fn a_game_that_never_draws_is_unloaded_when_its_time_to_boot_is_up() {
+    let _serial = serial();
+    let mut core = start_booting(true, u64::MAX);
+    core.ran = super::BOOT_FRAMES - 2;
+    drop(core);
+    assert_eq!(calls(), ["run", "run", "unload"]);
 }

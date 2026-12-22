@@ -61,13 +61,16 @@ impl PortDevice {
 /// (`retro_get_system_av_info`), for a Core whose rates follow the Game without it ever announcing
 /// a change (`SET_SYSTEM_AV_INFO`). With `address_window`, the Core's library is loaded into an
 /// address window kept free for the maps it places within reach of its image when it loads a Game
-/// (LRPS2's, see `window`).
+/// (LRPS2's, see `window`). With `boot_before_unload`, the Game has shown a picture before it is
+/// unloaded, for a Core that can hang for good when a Game goes while it still boots
+/// ([`Core::finish_booting`]).
 #[derive(Debug, Clone, Copy)]
 pub struct CoreSetup<'a> {
     pub options: &'a [(&'a str, &'a str)],
     pub device: PortDevice,
     pub reread_timing: bool,
     pub address_window: bool,
+    pub boot_before_unload: bool,
 }
 
 impl Default for CoreSetup<'_> {
@@ -78,9 +81,14 @@ impl Default for CoreSetup<'_> {
             device: PortDevice::RETROPAD,
             reread_timing: false,
             address_window: false,
+            boot_before_unload: false,
         }
     }
 }
+
+/// How many frames a Game gets to show its first picture before [`CoreSetup::boot_before_unload`]
+/// unloads it anyway: 10 s, for a Game that never draws.
+const BOOT_FRAMES: u32 = 600;
 
 /// `RTLD_NOW | RTLD_LOCAL`, plus glibc's `RTLD_NODELETE`: a Core's code stays mapped after it is
 /// unloaded. Cores may leave threads behind (bsnes's OpenMP workers in libgomp) that crash the
@@ -235,6 +243,19 @@ pub struct Frame {
     pub data: Vec<u8>,
 }
 
+impl Frame {
+    /// Whether nothing is drawn: every pixel black, or no pixels.
+    fn is_black(&self) -> bool {
+        match self.format {
+            // The fourth byte is unused, and a Core may fill it.
+            PixelFormat::Xrgb8888 | PixelFormat::Rgba32 => {
+                self.data.as_chunks::<4>().0.iter().all(|p| p[..3] == [0; 3])
+            }
+            PixelFormat::Rgb565 | PixelFormat::Xrgb1555 => self.data.iter().all(|&b| b == 0),
+        }
+    }
+}
+
 /// What one [`Core::run_frame`] produced.
 #[derive(Debug)]
 pub struct FrameOutput<'a> {
@@ -369,11 +390,13 @@ pub struct Core {
     video: Frame,
     /// The Core's OpenGL rendering, when it asked for it.
     hw: Option<Hw>,
-    /// `retro_run` has run at least once.
-    ran: bool,
+    /// How often `retro_run` has run, up to [`BOOT_FRAMES`].
+    ran: u32,
     duped: bool,
     /// [`CoreSetup::reread_timing`].
     reread_timing: bool,
+    /// [`CoreSetup::boot_before_unload`].
+    boot_before_unload: bool,
     audio: Vec<i16>,
     game_path: CString,
     /// The Game's contents when the Core takes them from memory; it may read them until unload.
@@ -479,9 +502,10 @@ impl Core {
             game_loaded: false,
             video: Frame::default(),
             hw: None,
-            ran: false,
+            ran: 0,
             duped: false,
             reread_timing: setup.reread_timing,
+            boot_before_unload: setup.boot_before_unload,
             audio: Vec::new(),
             game_path: game_cpath,
             game_data: None,
@@ -568,7 +592,7 @@ impl Core {
             Some(hw) => hw.run(run),
             None => run(),
         }
-        self.ran = true;
+        self.ran = BOOT_FRAMES.min(self.ran + 1);
         let timing = self.reread_timing.then(|| {
             let mut av = RetroSystemAvInfo::default();
             // SAFETY: `av` is a valid, writable `retro_system_av_info` for the duration of the call.
@@ -633,7 +657,7 @@ impl Core {
     /// picture and sound are dropped: the player gets the restored state's instead.
     fn initialise_for_states(&mut self) {
         let must = ffi::RETRO_SERIALIZATION_QUIRK_MUST_INITIALIZE;
-        if self.ran || !callbacks::with(|s| s.serialization_quirks & must != 0).unwrap_or(false) {
+        if self.ran > 0 || !callbacks::with(|s| s.serialization_quirks & must != 0).unwrap_or(false) {
             return;
         }
         self.run_frame(&InputState::default());
@@ -696,10 +720,27 @@ impl Core {
 }
 
 impl Core {
+    /// Runs a Game that still boots until it shows its first picture, or for [`BOOT_FRAMES`].
+    ///
+    /// suyu deadlocks when a Game is unloaded while its emulated system services start: the unload
+    /// holds a lock that the next service waits for on the one emulated CPU core they all share, so
+    /// the service being stopped never gets to run. They start in turn, before any of them answers
+    /// the Game, so a picture means they have all started. (Until its first picture, swigino sends
+    /// black frames of its own; it repeats a frame only after one the Game drew.)
+    fn finish_booting(&mut self) {
+        while self.ran < BOOT_FRAMES && !self.duped && self.video.is_black() {
+            self.run_frame(&InputState::default());
+            std::thread::sleep(std::time::Duration::from_secs(1) / 60);
+        }
+    }
+
     /// Unloads the Game and deinitialises the Core, once.
     fn shut_down(&mut self) {
         if !self.initialised {
             return;
+        }
+        if self.boot_before_unload && self.game_loaded {
+            self.finish_booting();
         }
         // SAFETY: `retro_init` ran in `load` and `retro_deinit` hasn't, and `retro_load_game`
         // succeeded when `game_loaded` is set; libretro.h orders unload, then deinit. The library
