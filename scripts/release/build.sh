@@ -4,10 +4,10 @@
 #
 #   scripts/release/build.sh <arch|ubuntu|fedora|debian>
 #
-# The container uses the host's rustup stable toolchain and a `cargo vendor` copy of the crates, so it
-# builds offline with `--locked`. Writes target/release-check/out/<distro>.log and <distro>.png, and
-# for arch and ubuntu, which ship prebuilt binaries, the tarball and its .sha256 in
-# target/release-check/pkg/. The log ends in "RESULT_OK <distro>" when everything passed.
+# The container uses the host's rustup stable toolchain (on arch, the README's `rust` package if the
+# host has none) and a `cargo vendor` copy of the crates, so it builds offline with `--locked`. Writes
+# target/release-check/out/<distro>.log and <distro>.png, and for arch and ubuntu, which ship prebuilt
+# binaries, the tarball and its .sha256 in target/release-check/pkg/. The log ends in "RESULT_OK <distro>" when everything passed.
 set -euo pipefail
 source "$(dirname "$0")/common.sh"
 
@@ -15,6 +15,13 @@ distro=${1:?usage: build.sh <arch|ubuntu|fedora|debian>}
 image=$(image_of "$distro")
 install=$(readme_install '#### 1. Install the build tools and libraries' "$distro")
 toolchain=$HOME/.rustup/toolchains/stable-x86_64-unknown-linux-gnu
+# Docker would make a missing folder, as root, in the home folder. Arch's README line installs Rust.
+rust=()
+if [ -x "$toolchain/bin/cargo" ]; then
+    rust=(-v "$toolchain:/rust:ro")
+elif [ "$distro" != arch ]; then
+    echo "no $toolchain: install Rust's stable toolchain with rustup first" >&2 && exit 1
+fi
 
 main() {
     echo "panthalassa $version from $(git -C "$repo" describe --always --dirty), $distro in $image"
@@ -25,7 +32,7 @@ main() {
         -v "$out/src-$distro.tar:/src.tar:ro" \
         -v "$out/work-$distro:/build" \
         -v "$out/cache-$distro:$(pkg_cache "$distro")" \
-        -v "$toolchain:/rust:ro" \
+        "${rust[@]}" \
         -v "$out/vendor:/vendor:ro" \
         -v "$out/out:/out" \
         -e PATH=/rust/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \

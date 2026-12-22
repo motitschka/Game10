@@ -15,7 +15,8 @@ These scripts build and check the release files in clean Docker containers. They
 | `nix-check.sh` | The flake builds with its tests, and Panthalassa from it shows the menu and plays an N64 and a PSP Game. Needs `.testdata/` in the main checkout. |
 
 `build.sh` and `runtime-check.sh` take the install command from `README.md` itself, so they also check that the
-commands people copy work. The distro builds use the host's rustup stable toolchain.
+commands people copy work. The distro builds use the host's rustup stable
+toolchain; only arch builds without one, with its own `rust` package.
 
 ## Steps
 
