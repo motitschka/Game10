@@ -166,7 +166,7 @@ The owner's `~/.config/panthalassa/secrets.toml` holds a real SteamGridDB key (m
     API) or three connection failures in a row stop requests for the run; a file host's error only
     fails that file.
   - Record: JSON in the library's `artwork` column (game id, the title it was searched for,
-    automatic or chosen cover and hero, or "no match"). Renaming re-searches automatic matches;
+    automatic or chosen cover and hero, or "no match" and when, which holds for 30 days). Renaming re-searches automatic matches;
     hand-chosen Artwork stays. Cache: `<data dir>/artwork/<cover|hero>/<SteamGridDB id>.<png|jpg>`.
   - Only PNG and JPEG (`image` crate), only https URLs on SteamGridDB hosts. A top file that won't
     decode gives way to the next candidate; all bad is recorded as no Artwork.
@@ -230,8 +230,6 @@ The owner's `~/.config/panthalassa/secrets.toml` holds a real SteamGridDB key (m
     timeouts, then cleans up.
   - #54: if `~/Games` is itself a mount point, the watcher misses the unmount and the remount. Rescan
     finds the Games, but later changes go unnoticed until a restart.
-  - #55: "No match" from SteamGridDB never expires; only a changed file name asks again. Neither a
-    rename in Panthalassa nor Choose artwork does.
   - #56: the Artwork picker lists only the first page of results.
   - #57: Settings and the Controller test draw the Home/Consoles tabs; the mockups show only the crumb.
 - **By design:** two Games in the same folder with the same stem but different extensions share save

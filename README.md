@@ -624,8 +624,8 @@ Oldest release on screen, once per Game.
   PS2, Games whose file names match apart from the extension share one memory card, whatever their
   folders, and Delete save data leaves a shared card alone.
 - Hiding a Game also removes it from Favorites.
-- When SteamGridDB has no Artwork for a Game, Panthalassa remembers that and doesn't ask again unless you
-  rename its file.
+- When SteamGridDB has no match for a Game, Panthalassa remembers that for 30 days. To ask sooner, open Choose
+  artwork on the Game or rename its file.
 
 ## Development
 

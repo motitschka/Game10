@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Fixed
+- **A Game SteamGridDB didn't know is looked up again after 30 days,** the next time it is on screen;
+  before, only a new file name did that. Choose artwork on such a Game looks again at once.
+
 ## 0.3.0-beta.1 (2026-12-22)
 
 Switch plays inside Panthalassa, on a Core of Panthalassa's own, and Home and the grids are redesigned. This is

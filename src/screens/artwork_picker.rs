@@ -114,8 +114,8 @@ pub struct ArtworkPicker {
     scroll_h: f32,
     /// Whether the open tab had previews to choose from, as of the last look, for the hints.
     choosable: bool,
-    /// Whether the candidates were asked for yet: the first ask tries again lists that failed to
-    /// arrive when the picker was open before.
+    /// Whether the candidates were asked for yet: the first ask tries again what found no match, or
+    /// failed to arrive when the picker was open before.
     asked: Cell<bool>,
     cell_hits: Vec<(Rect, usize)>,
     tab_hits: Vec<(Rect, Kind)>,
@@ -153,7 +153,7 @@ impl ArtworkPicker {
     /// The open tab's SteamGridDB results; asking queues the lookup the first time.
     pub fn candidates(&self, ctx: &Ctx) -> Candidates {
         if !self.asked.replace(true) {
-            ctx.artwork.retry_failed(&self.game);
+            ctx.artwork.ask_again(&self.game);
         }
         ctx.artwork.candidates(&ctx.library, &self.game, self.tab)
     }
@@ -210,7 +210,8 @@ impl ArtworkPicker {
             ),
             Candidates::Unavailable(Reason::NoMatch) => notice(
                 &format!("SteamGridDB has no match for “{}”", self.game.title),
-                "Renaming the Game to its official title searches again.",
+                "Giving its file the official title searches again. Panthalassa also looks again by itself \
+                 after 30 days.",
             ),
             Candidates::Unavailable(Reason::Failed) => notice(
                 "Couldn't reach SteamGridDB",
