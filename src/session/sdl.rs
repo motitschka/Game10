@@ -279,9 +279,12 @@ impl Display for StartError {
 }
 
 /// What [`Session::restart`] needs to load a [`cores::Restart::LoadAgain`] Core again for the same
-/// Game, as [`Session::start`] loaded it. It is loaded without an OpenGL host: swigino, the one
-/// Core restarted this way, renders with its own Vulkan device and never asks for one.
+/// Game, as [`Session::start`] loaded it.
 struct LoadAgain {
+    core: &'static CoreInfo,
+    /// The SDL renderer's window and context, for a new OpenGL host: the Core's own goes with it.
+    /// They outlive the session, as the first host needs too.
+    frontend: Option<(Window, SDL_GLContext)>,
     core_path: PathBuf,
     game_path: PathBuf,
     dirs: CoreDirs,
@@ -290,8 +293,7 @@ struct LoadAgain {
     reread_timing: bool,
     address_window: bool,
     boot_before_unload: bool,
-    /// The Core's name and the Display Title, for the message when it can't load again.
-    core_name: &'static str,
+    private_copy: Option<PathBuf>,
 }
 
 /// The file `core` loads for the Game at `game_path`: a file inside it for a folder Game (Wii U),
@@ -336,7 +338,7 @@ impl Session {
                 message: launch::missing_bios_message(&ctx.games_root, rule),
             });
         }
-        let gl = open_gl(core_info, frontend, None, system.name)?;
+        let gl = open_gl(core_info, frontend.clone(), None, system.name)?;
         let fail = |e: &dyn Display| format!("{} couldn't start {}: {e}.", core_info.name, game.title);
         let root = &ctx.games_root;
         let dirs = CoreDirs {
@@ -365,10 +367,14 @@ impl Session {
             reread_timing: core_info.rereads_timing(),
             address_window: core_info.needs_address_window(),
             boot_before_unload: core_info.boots_before_unload(),
+            // The data dir holds the installed Cores, so libraries can be loaded from it.
+            private_copy: core_info.needs_private_copy().then_some(&ctx.data_dir),
         };
         // When the Core says why (a missing BIOS, an encrypted dump), that is the reason shown
         // (FR-EMB-14).
         let load_again = (core_info.restart() == cores::Restart::LoadAgain).then(|| LoadAgain {
+            core: core_info,
+            frontend,
             core_path: core_path.clone(),
             game_path: game_path.clone(),
             dirs: dirs.clone(),
@@ -377,7 +383,7 @@ impl Session {
             reread_timing: setup.reread_timing,
             address_window: setup.address_window,
             boot_before_unload: setup.boot_before_unload,
-            core_name: core_info.name,
+            private_copy: setup.private_copy.map(Path::to_path_buf),
         });
         let mut core = Core::load(&core_path, &game_path, dirs, setup, gl).map_err(|e| {
             StartError::generic(match e.core_message() {
@@ -658,39 +664,36 @@ impl Session {
     /// Restarts the Game (FR-EMB-4): resets the Core, as the power button would, or for a Core
     /// restarted by [loading it again](cores::Restart::LoadAgain), shuts it down as quitting does
     /// and loads it again for the same Game, in this session. Nothing on disk changes beyond what
-    /// the Core writes itself as it shuts down (swigino its NAND, with the In-game Saves). `Err` is
-    /// the message to show when the Core couldn't load again; the session has no Core then and
-    /// must end.
+    /// the Core writes itself as it shuts down (swigino its NAND, Cemu its MLC, with the In-game
+    /// Saves). `Err` is the message to show when the Core couldn't load again; the session has no
+    /// Core then and must end.
     fn restart(&mut self) -> Result<(), String> {
         let Some(again) = &self.load_again else {
             self.core_mut().reset();
             return Ok(());
         };
-        // swigino keeps its saves in its NAND, not in save memory Panthalassa would write first.
+        // swigino and Cemu keep their saves in files, not in save memory Panthalassa would write first.
         debug_assert!(
             self.save.is_none(),
             "a Core loaded again has no save memory to write"
         );
-        // Only one Core may be loaded at a time, so this one goes first.
+        // Only one Core may be loaded at a time, so this one goes first, with its OpenGL host.
         drop(self.core.take());
+        let gl =
+            open_gl(again.core, again.frontend.clone(), None, self.system.name).map_err(|e| e.message)?;
         let setup = CoreSetup {
             options: &again.options,
             device: again.device,
             reread_timing: again.reread_timing,
             address_window: again.address_window,
             boot_before_unload: again.boot_before_unload,
+            private_copy: again.private_copy.as_deref(),
         };
-        let core = Core::load(
-            &again.core_path,
-            &again.game_path,
-            again.dirs.clone(),
-            setup,
-            None,
-        )
-        .map_err(|e| {
-            let why = e.core_message().map_or_else(|| e.to_string(), str::to_owned);
-            format!("{} couldn't start {} again: {why}", again.core_name, self.title)
-        })?;
+        let core =
+            Core::load(&again.core_path, &again.game_path, again.dirs.clone(), setup, gl).map_err(|e| {
+                let why = e.core_message().map_or_else(|| e.to_string(), str::to_owned);
+                format!("{} couldn't start {} again: {why}", again.core.name, self.title)
+            })?;
         self.core = Some(core);
         self.follow_av_info();
         self.scheduler.reset();
@@ -3743,19 +3746,22 @@ mod tests {
         );
     }
 
-    /// The homebrew Game in `.testdata/games/wiiu/` that takes input.
+    /// Tank Trap and DrawU, the homebrew Games in `.testdata/games/wiiu/`.
     const TANK_TRAP: &str = "Tank Trap (Homebrew).wua";
+    const DRAWU: &str = "DrawU (Homebrew).rpx";
 
-    /// A Games Root with [`TANK_TRAP`], a data dir with the test data's Cemu, and a
+    /// A Games Root with [`TANK_TRAP`] and [`DRAWU`], a data dir with the test data's Cemu, and a
     /// Ctx on both.
     fn wiiu_world() -> (TempDir, TempDir, Ctx) {
         let root = TempDir::new().unwrap();
         fs::create_dir_all(root.path().join("wiiu")).unwrap();
-        fs::copy(
-            Path::new(TESTDATA).join("games/wiiu").join(TANK_TRAP),
-            root.path().join("wiiu").join(TANK_TRAP),
-        )
-        .unwrap();
+        for file in [TANK_TRAP, DRAWU] {
+            fs::copy(
+                Path::new(TESTDATA).join("games/wiiu").join(file),
+                root.path().join("wiiu").join(file),
+            )
+            .unwrap();
+        }
         let data = TempDir::new().unwrap();
         let core = cores::installed_path(data.path(), &cores::CEMU);
         fs::create_dir_all(core.parent().unwrap()).unwrap();
@@ -3851,6 +3857,36 @@ mod tests {
         );
     }
 
+    /// Wii U with Cemu (M12): Tank Trap, a `.wua`, boots through a Session beside the opengl
+    /// renderer, its title shows on the renderer, and the pad's A starts a level from it. The Core
+    /// gives no Save States, as [`cores::CoreInfo::has_states`] says, and quits promptly.
+    #[test]
+    #[ignore = "needs /home/matei/Panthalassa/.testdata"]
+    fn hw_cemu_plays_tank_trap_on_the_renderer_and_takes_input() {
+        use crate::ui::text::Fonts;
+
+        let _serial = serial();
+        let (_root, _data, ctx) = wiiu_world();
+        let (_sdl, canvas) = offscreen_renderer();
+        let creator = canvas.texture_creator();
+        let mut gfx = Gfx::new(canvas, &creator, Fonts::new().unwrap());
+        let play = Play::resume(wiiu_game(TANK_TRAP));
+        let mut session =
+            Session::start(&play, &ctx, gfx.gl_context(), None, Some(60.0)).unwrap_or_else(|e| panic!("{e}"));
+
+        let title = tank_trap_title(&mut session, &mut gfx, &ctx);
+        let frame = session.core().frame();
+        assert_eq!((frame.width, frame.height), (1280, 720), "the TV screen");
+        start_sandbox(&mut session, &mut gfx, &ctx, &title);
+
+        assert!(!session.has_states);
+        assert!(
+            session.core_mut().serialize().is_err(),
+            "Cemu saves states now: CoreInfo::has_states can offer them"
+        );
+        quit_promptly(session);
+    }
+
     /// The names in `dir`, sorted; none when it isn't there.
     fn names_in(dir: &Path) -> Vec<String> {
         let mut names: Vec<_> = fs::read_dir(dir)
@@ -3862,16 +3898,14 @@ mod tests {
         names
     }
 
-    /// Wii U with Cemu (M12): Tank Trap, a `.wua`, boots through a Session beside the opengl
-    /// renderer, its title shows on the renderer, and the pad's A starts a level from it. The Core
-    /// gives no Save States, as [`cores::CoreInfo::has_states`] says, and quits promptly.
-    /// It keeps its MLC, where In-game Saves go, under `saves/wiiu/`, and its own files under the
-    /// data dir's system folder. It writes nothing else in the Games Root, the BIOS folder
-    /// included, and makes no folder of its own in the player's home. Cemu runs only one Game per
-    /// process so far (M12's Notes), so no other test may load it.
+    /// Two Wii U Games one after the other in one process (M12): DrawU, an `.rpx`, shows its
+    /// picture after Tank Trap has quit. Cemu keeps its MLC, where In-game Saves go, under
+    /// `saves/wiiu/`, and its own files under the data dir's system folder. It writes nothing else
+    /// in the Games Root, the BIOS folder included, and makes no folder of its own in the player's
+    /// home.
     #[test]
     #[ignore = "needs /home/matei/Panthalassa/.testdata"]
-    fn hw_cemu_plays_tank_trap_takes_input_and_keeps_its_files_in_panthalassas_folders() {
+    fn hw_cemu_plays_a_second_game_and_keeps_its_files_in_panthalassas_folders() {
         use crate::ui::text::Fonts;
 
         let _serial = serial();
@@ -3891,17 +3925,16 @@ mod tests {
         let play = Play::resume(wiiu_game(TANK_TRAP));
         let mut session =
             Session::start(&play, &ctx, gfx.gl_context(), None, Some(60.0)).unwrap_or_else(|e| panic!("{e}"));
-
         let title = tank_trap_title(&mut session, &mut gfx, &ctx);
-        let frame = session.core().frame();
-        assert_eq!((frame.width, frame.height), (1280, 720), "the TV screen");
-        start_sandbox(&mut session, &mut gfx, &ctx, &title);
+        quit_promptly(session);
 
-        assert!(!session.has_states);
-        assert!(
-            session.core_mut().serialize().is_err(),
-            "Cemu saves states now: CoreInfo::has_states can offer them"
-        );
+        let play = Play::resume(wiiu_game(DRAWU));
+        let mut session =
+            Session::start(&play, &ctx, gfx.gl_context(), None, Some(60.0)).unwrap_or_else(|e| panic!("{e}"));
+        // The renderer still holds Tank Trap's last picture until DrawU draws.
+        wait_until_shown(&mut session, &mut gfx, &ctx, "DrawU's picture", |s| {
+            lit(s) && !same_screen(s, &title)
+        });
         quit_promptly(session);
 
         assert_eq!(names_in(root.path()), ["bios", "saves", "wiiu"]);
@@ -3911,7 +3944,7 @@ mod tests {
             root.path().join("saves/wiiu/Cemu/mlc01/usr/save").is_dir(),
             "its MLC with the saves"
         );
-        assert_eq!(names_in(&root.path().join("wiiu")), [TANK_TRAP]);
+        assert_eq!(names_in(&root.path().join("wiiu")), [DRAWU, TANK_TRAP]);
         assert_eq!(names_in(&root.path().join("bios")), ["wiiu"]);
         assert!(
             names_in(&root.path().join("bios/wiiu")).is_empty(),
@@ -3924,5 +3957,63 @@ mod tests {
         }
         assert_eq!(homes(), homes_before, "no Cemu folder in the player's home");
         assert_untouched(&Path::new(TESTDATA).join("games/wiiu"), since);
+    }
+
+    /// Restart game over a Wii U Game (M12), through the Pause Menu, from a Tank Trap level: Cemu
+    /// is shut down and loaded again in the same session, on a new OpenGL host, so a Core that
+    /// hasn't drawn yet boots the Game, its title shows on the renderer again, and A starts a level
+    /// again. (After its `retro_reset`, Cemu's new GPU thread has no OpenGL context, and the picture
+    /// stays as it was.)
+    #[test]
+    #[ignore = "needs /home/matei/Panthalassa/.testdata"]
+    fn hw_cemu_restart_boots_the_game_again_and_it_plays_on() {
+        use crate::screens::Stub;
+        use crate::ui::input::Action;
+        use crate::ui::nav::Hits;
+        use crate::ui::text::Fonts;
+
+        let _serial = serial();
+        let (_root, _data, mut ctx) = wiiu_world();
+        let (_sdl, canvas) = offscreen_renderer();
+        let creator = canvas.texture_creator();
+        let mut gfx = Gfx::new(canvas, &creator, Fonts::new().unwrap());
+        let mut nav = Nav::single(Box::new(Stub::new("Home")));
+        let play = Play::resume(wiiu_game(TANK_TRAP));
+        start(&play, &mut nav, &ctx, gfx.gl_context(), None, Some(60.0));
+        let session = running(&mut nav).expect("Tank Trap starts");
+        let title = tank_trap_title(session, &mut gfx, &ctx);
+        start_sandbox(session, &mut gfx, &ctx, &title);
+
+        let tick = |nav: &mut Nav, ctx: &mut Ctx, gfx: &mut Gfx<'_>, esc: bool| {
+            tick(nav, ctx, gfx, 1.0 / 60.0, &[], Mouse::default(), |k| {
+                esc && k == Scancode::Escape
+            });
+        };
+        tick(&mut nav, &mut ctx, &mut gfx, true);
+        tick(&mut nav, &mut ctx, &mut gfx, false);
+        assert!(nav.top().pause_menu().is_some(), "Esc pauses");
+        // Save state and Load state are greyed and skipped: Down goes straight to Restart game.
+        // In its confirmation, Right moves focus from Cancel to Restart.
+        for action in [Action::Down, Action::Confirm, Action::Right, Action::Confirm] {
+            nav.handle(Input::Action(action), &Hits::default(), &mut ctx);
+        }
+        let restarting = Instant::now();
+        tick(&mut nav, &mut ctx, &mut gfx, false);
+        assert!(
+            restarting.elapsed().as_secs() < 5,
+            "restart took {:?}",
+            restarting.elapsed()
+        );
+        assert!(nav.top().pause_menu().is_none(), "Restart closes the Pause Menu");
+
+        let session = running(&mut nav).expect("the Game still runs, in the same session");
+        // The renderer still holds the level until the new Core draws.
+        wait_until_shown(session, &mut gfx, &ctx, "Tank Trap's title again", |s| {
+            same_screen(s, &title)
+        });
+        tick_n(session, &mut gfx, 60);
+        start_sandbox(session, &mut gfx, &ctx, &title);
+        end(&mut nav, &mut ctx);
+        assert!(running(&mut nav).is_none());
     }
 }

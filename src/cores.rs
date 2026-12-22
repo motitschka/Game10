@@ -813,7 +813,8 @@ pub enum Restart {
     Reset,
     /// The Core shut down as quitting does and loaded again for the same Game: swigino, whose
     /// `retro_reset` does nothing and which draws nothing once its Game is unloaded and loaded
-    /// again in the same Core (ADR 0023).
+    /// again in the same Core (ADR 0023), and Cemu, whose `retro_reset` leaves its GPU thread
+    /// without an OpenGL context, so the picture freezes.
     LoadAgain,
 }
 
@@ -912,7 +913,7 @@ impl CoreInfo {
 
     /// How Panthalassa restarts a Game on this Core, for the Pause Menu's Restart game (FR-EMB-4).
     pub fn restart(&self) -> Restart {
-        if std::ptr::eq(self, &SWIGINO) {
+        if std::ptr::eq(self, &SWIGINO) || std::ptr::eq(self, &CEMU) {
             Restart::LoadAgain
         } else {
             Restart::Reset
@@ -967,6 +968,13 @@ impl CoreInfo {
     /// a Game goes while suyu's emulated services still start.
     pub fn boots_before_unload(&self) -> bool {
         std::ptr::eq(self, &SWIGINO)
+    }
+
+    /// Whether this Core is loaded from a new copy of its file for each Game
+    /// ([`crate::libretro::CoreSetup::private_copy`]): Cemu, which shows no picture for a second
+    /// Game in the same loaded library.
+    pub fn needs_private_copy(&self) -> bool {
+        std::ptr::eq(self, &CEMU)
     }
 
     /// The controller this Core is told sits in each port for a Game of `system`: a RetroPad, but
@@ -1949,6 +1957,7 @@ mod tests {
             assert_eq!(core.rereads_timing(), core.name == "Dolphin", "{}", system.id);
             assert_eq!(core.needs_address_window(), system.id == "ps2", "{}", system.id);
             assert_eq!(core.boots_before_unload(), system.id == "switch", "{}", system.id);
+            assert_eq!(core.needs_private_copy(), system.id == "wiiu", "{}", system.id);
         }
         assert_eq!(
             DOLPHIN_WII_REMOTE_AND_NUNCHUK.id(),
@@ -3143,9 +3152,11 @@ mod tests {
     }
 
     #[test]
-    fn swigino_has_no_save_states_and_restarts_by_loading_again() {
-        assert!(!SWIGINO.has_states());
-        assert_eq!(SWIGINO.restart(), Restart::LoadAgain);
+    fn swigino_and_cemu_have_no_save_states_and_restart_by_loading_again() {
+        for core in [&SWIGINO, &CEMU] {
+            assert!(!core.has_states(), "{}", core.name);
+            assert_eq!(core.restart(), Restart::LoadAgain, "{}", core.name);
+        }
         for core in [&MESEN, &BSNES, &DOLPHIN, &LRPS2, &AZAHAR, &PPSSPP] {
             assert!(core.has_states(), "{}", core.name);
             assert_eq!(core.restart(), Restart::Reset, "{}", core.name);

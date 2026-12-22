@@ -63,7 +63,8 @@ impl PortDevice {
 /// address window kept free for the maps it places within reach of its image when it loads a Game
 /// (LRPS2's, see `window`). With `boot_before_unload`, the Game has shown a picture before it is
 /// unloaded, for a Core that can hang for good when a Game goes while it still boots
-/// ([`Core::finish_booting`]).
+/// ([`Core::finish_booting`]). With `private_copy`, the library is loaded from a new copy of its
+/// file in that folder, for a Core that can't load a second Game in one process ([`copy_core`]).
 #[derive(Debug, Clone, Copy)]
 pub struct CoreSetup<'a> {
     pub options: &'a [(&'a str, &'a str)],
@@ -71,6 +72,7 @@ pub struct CoreSetup<'a> {
     pub reread_timing: bool,
     pub address_window: bool,
     pub boot_before_unload: bool,
+    pub private_copy: Option<&'a Path>,
 }
 
 impl Default for CoreSetup<'_> {
@@ -82,6 +84,7 @@ impl Default for CoreSetup<'_> {
             reread_timing: false,
             address_window: false,
             boot_before_unload: false,
+            private_copy: None,
         }
     }
 }
@@ -96,6 +99,31 @@ const BOOT_FRAMES: u32 = 600;
 /// libretro.h requires Cores to cope with that.
 const DLOPEN_FLAGS: c_int = unix::RTLD_NOW | unix::RTLD_LOCAL | RTLD_NODELETE;
 const RTLD_NODELETE: c_int = 0x1000;
+
+/// Opens the library at `path` as a Core.
+fn open_library(path: &Path) -> Result<unix::Library, libloading::Error> {
+    // SAFETY: loading a shared library runs its initialisers. A Core is a plain C library and
+    // its initialisers only set up its own statics; this is the trust any frontend places in
+    // the Core it was given.
+    unsafe { unix::Library::open(Some(path), DLOPEN_FLAGS) }
+}
+
+/// Copies the Core at `core_path` into `dir` for [`CoreSetup::private_copy`]. As the mapping of a
+/// closed Core stays ([`DLOPEN_FLAGS`]), loading the same file again finds its statics as the last
+/// Game left them. With Cemu's, its new GPU thread can't make its OpenGL context current, and
+/// nothing is drawn. glibc tells libraries apart by path and file, so a copy under a name of its own
+/// starts with fresh statics. The copy is deleted when dropped, which its mapping survives.
+///
+/// Unmapping the closed Core instead would do as well, but Cemu's service threads can outlive
+/// `retro_deinit` for a moment, and could crash Panthalassa without their code.
+fn copy_core(core_path: &Path, dir: &Path) -> std::io::Result<tempfile::TempPath> {
+    let mut copy = tempfile::Builder::new()
+        .prefix(".core-")
+        .suffix(".so")
+        .tempfile_in(dir)?;
+    std::io::copy(&mut std::fs::File::open(core_path)?, copy.as_file_mut())?;
+    Ok(copy.into_temp_path())
+}
 
 /// Set while a [`Core`] exists anywhere in the process.
 static LOADED: AtomicBool = AtomicBool::new(false);
@@ -112,6 +140,8 @@ pub enum CoreError {
     /// Another Core is still loaded; drop it first.
     AlreadyLoaded,
     Open(PathBuf, libloading::Error),
+    /// The Core's [private copy](CoreSetup::private_copy) couldn't be made.
+    Copy(PathBuf, std::io::Error),
     /// The library lacks this libretro entry point.
     NotACore(PathBuf, &'static str),
     ApiVersion(PathBuf, u32),
@@ -132,6 +162,7 @@ impl fmt::Display for CoreError {
         match self {
             CoreError::AlreadyLoaded => write!(f, "Another Core is already running"),
             CoreError::Open(path, e) => write!(f, "Can't open the Core {}: {e}", path.display()),
+            CoreError::Copy(path, e) => write!(f, "Can't copy the Core {}: {e}", path.display()),
             CoreError::NotACore(path, symbol) => {
                 write!(f, "{} is not a libretro Core (no {symbol})", path.display())
             }
@@ -433,16 +464,19 @@ impl Core {
                 );
             }
         }
-        // SAFETY: loading a shared library runs its initialisers. A Core is a plain C library and
-        // its initialisers only set up its own statics; this is the trust any frontend places in
-        // the Core it was given.
-        let open = || unsafe { unix::Library::open(Some(core_path), DLOPEN_FLAGS) };
+        let copy = setup
+            .private_copy
+            .map(|dir| copy_core(core_path, dir))
+            .transpose()
+            .map_err(|e| CoreError::Copy(core_path.to_path_buf(), e))?;
+        let open = || open_library(copy.as_deref().unwrap_or(core_path));
         let lib: Library = match &claim.window {
             Some(window) => window.load(open),
             None => open(),
         }
         .map_err(|e| CoreError::Open(core_path.to_path_buf(), e))?
         .into();
+        drop(copy);
         // SAFETY: the library is treated as a libretro Core, and `api` is stored next to `lib` in the
         // `Core`, which unloads `lib` only after its last call through `api`.
         let api = unsafe { Api::load(&lib) }.map_err(|s| CoreError::NotACore(core_path.to_path_buf(), s))?;
