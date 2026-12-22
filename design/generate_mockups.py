@@ -431,11 +431,11 @@ def console_card(sv, cx, cy, size, sysid, opacity=1.0):
 
 WARN = "#FFB020"
 # The Standalone Emulator of each External System; every other System is Embedded.
-# Switch plays inside Panthalassa on the suyu Core (ADR 0019).
-EMULATORS = {"wiiu": "Cemu", "ps3": "RPCS3", "ps4": "shadPS4"}
+# Switch plays inside Panthalassa on swigino (ADR 0022), Wii U on the Cemu Core (ADR 0024).
+EMULATORS = {"ps3": "RPCS3", "ps4": "shadPS4"}
 
 
-def screen_carousel(focus="3ds", missing={"wiiu": "Cemu"}, games=12):
+def screen_carousel(focus="ps2", missing={"ps3": "RPCS3"}, games=12):
     sv = Svg("03-carousel", "Carousel")
     order = [s[0] for s in SYSTEMS]
     idx = order.index(focus)
@@ -554,19 +554,19 @@ def screen_see_all():
     sv.save()
 
 
-WIIU = [game(t, "wiiu") for t in [
-    "Xenoblade Chronicles X", "Breath of the Wild", "Mario Kart 8", "Splatoon", "Pikmin 3", "Bayonetta 2",
-    "Super Mario 3D World", "Wind Waker HD", "Tropical Freeze", "Twilight Princess HD"]]
+PS3 = [game(t, "ps3") for t in [
+    "Demon's Souls", "Valkyria Chronicles", "Uncharted 2", "Infamous", "Journey", "Ni no Kuni",
+    "Metal Gear Solid 4", "Gran Turismo 5", "Killzone 2", "Heavy Rain"]]
 
 
 def screen_console_missing_emulator():
     sv = Svg("09-console-page-emulator-missing", "Console Page (emulator missing)")
-    color = SYS["wiiu"][3]
+    color = SYS["ps3"][3]
     background(sv, glow=color, glow_opacity=0.35)
     topbar(sv, active="consoles")
     sv.add(rect(M, 152, 8, 76, color, rx=4),
-           system_logo_area("wiiu", M + 30, 171 - 48, 440, 96, 22000, align="xMin"),
-           text(M + 32, 246, f"{len(WIIU)} games  ·  Plays in Cemu", 20, 500, fill=C["muted"]))
+           system_logo_area("ps3", M + 30, 171 - 48, 440, 96, 22000, align="xMin"),
+           text(M + 32, 246, f"{len(PS3)} games  ·  Plays in RPCS3", 20, 500, fill=C["muted"]))
     chip_w = 330
     cx = W - M - chip_w
     sv.add(rect(cx, 168, chip_w, 52, C["surface"], rx=26, stroke=C["line"], sw=1))
@@ -578,11 +578,11 @@ def screen_console_missing_emulator():
     sv.add(rect(M, by, W - 2 * M, bh, WARN, rx=18, opacity=0.1),
            rect(M, by, W - 2 * M, bh, "none", rx=18, stroke=WARN, sw=2, opacity=0.55),
            circle(M + 52, by + 52, 24, WARN), text(M + 52, by + 62, "!", 28, 800, fill=C["bg"], anchor="middle"),
-           text(M + 100, by + 50, "Cemu isn't installed", 26, 700),
-           text(M + 100, by + 82, "Wii U games need Cemu to play. You can still browse, favorite, rename and pick "
-                                  "artwork. Play stays off until Cemu is installed.", 18, 400, fill=C["muted"]))
+           text(M + 100, by + 50, "RPCS3 isn't installed", 26, 700),
+           text(M + 100, by + 82, "PlayStation 3 games need RPCS3 to play. You can still browse, favorite, rename and pick "
+                                  "artwork. Play stays off until RPCS3 is installed.", 18, 400, fill=C["muted"]))
     cy = by + 106
-    cmd = "flatpak install flathub info.cemu.Cemu"
+    cmd = "flatpak install flathub net.rpcs3.RPCS3"
     sv.add(rect(M + 100, cy, 640, 48, "#000000", rx=10, opacity=0.4),
            text(M + 120, cy + 31, "$", 18, 600, fill=C["dim"], font=MONO),
            text(M + 142, cy + 31, cmd, 18, 500, font=MONO))
@@ -601,7 +601,7 @@ def screen_console_missing_emulator():
            text(bx2 + 52, cy + 31, "Check again", 18, 600))
     # games stay browsable
     cols, top, pitch = GRID_COLS, by + bh + 40, GH + 72
-    for i, g in enumerate(WIIU):
+    for i, g in enumerate(PS3):
         r, c = divmod(i, cols)
         x, y = M + c * (GW + GAP), top + r * pitch
         cover(sv, x, y, GW, GH, g, show_sys=False)
@@ -679,10 +679,10 @@ def screen_details():
 
 
 def screen_details_missing_emulator():
-    details_page("10-details-emulator-missing", "Details Page (emulator missing)", WIIU[0], "wiiu", "Cemu",
-                 [("PLAYTIME", "—"), ("LAST PLAYED", "Never"), ("RELEASED", "2015"),
-                  ("ADDED", "17 Oct 2026"), ("SIZE", "22.4 GB")],
-                 "~/Games/wiiu/Xenoblade Chronicles X/", missing=True)
+    details_page("10-details-emulator-missing", "Details Page (emulator missing)", PS3[0], "ps3", "RPCS3",
+                 [("PLAYTIME", "—"), ("LAST PLAYED", "Never"), ("RELEASED", "2009"),
+                  ("ADDED", "17 Oct 2026"), ("SIZE", "8.1 GB")],
+                 "~/Games/ps3/Demon's Souls/", missing=True)
 
 
 def screen_details_speedrun():
@@ -1367,7 +1367,8 @@ def screen_settings_library():
 BIOS_MISSING = {"ps1": "Missing: put scph5500.bin, scph5501.bin or scph5502.bin in ~/Games/bios/",
                 "ps2": "Missing: put your own BIOS dump, any file name, in ~/Games/bios/pcsx2/bios/"}
 # Optional files: the System plays without them, and plays more with them.
-BIOS_OPTIONAL = {"switch": "Optional: put your own prod.keys (for .nsp and .xci), in ~/Games/bios/switch/"}
+BIOS_OPTIONAL = {"wiiu": "Optional: put your own keys.txt (for .wud and .wux), in ~/Games/bios/wiiu/",
+                 "switch": "Optional: put your own prod.keys (for .nsp and .xci), in ~/Games/bios/switch/"}
 
 
 def screen_settings_bios():
@@ -1767,7 +1768,7 @@ def screen_search_empty():
 SETUP_STEPS = 5
 SETUP_W = 1200  # width of the lists and boxes below the title, left-aligned at M
 # The Standalone Emulator each External System needs; every other System is Embedded.
-EXTERNAL = {"wiiu": "Cemu", "ps3": "RPCS3", "ps4": "shadPS4"}
+EXTERNAL = {"ps3": "RPCS3", "ps4": "shadPS4"}
 SETUP_TICKED = ["nes", "snes", "gba", "wiiu", "switch", "ps1", "ps2", "psp"]  # in System Order
 
 
@@ -1876,8 +1877,7 @@ def command_box(sv, x, y, cmd, focus="Copy"):
 def screen_setup_emulators():
     sv = Svg("27-setup-emulators", "First-run Setup: emulators")
     setup_frame(sv, 2, "Install the emulators", "These Systems run in their own emulator, installed with Flatpak.")
-    rows = [("wiiu", "info.cemu.Cemu", True), ("ps3", "net.rpcs3.RPCS3", False),
-            ("ps4", "net.shadps4.shadPS4", False)]
+    rows = [("ps3", "net.rpcs3.RPCS3", True), ("ps4", "net.shadps4.shadPS4", False)]
     for i, (sysid, app_id, installed) in enumerate(rows):
         x, y = M, 296 + i * 112
         sv.add(rect(x, y, SETUP_W, 96, C["surface"], rx=14, stroke=C["line"], sw=1))
@@ -1893,9 +1893,10 @@ def screen_setup_emulators():
             sv.add(text(r, y + 56, "Not installed", 20, 600, fill=WARN, anchor="end"),
                    circle(r - tw("Not installed", 20, 600) * 1.1 - 18, y + 49, 6, WARN))
     missing = [app_id for _, app_id, installed in rows if not installed]
-    sv.add(text(M, 676, "INSTALL THE MISSING ONES", 14, 700, fill=C["muted"], ls=1.5))
-    command_box(sv, M, 696, "flatpak install flathub " + " ".join(missing))
-    sv.add(text(M, 800, "You can continue now and install them later. Missing emulators show on the Carousel.",
+    y = 296 + len(rows) * 112 - 16 + 60  # the command follows the rows
+    sv.add(text(M, y, "INSTALL THE MISSING ONES", 14, 700, fill=C["muted"], ls=1.5))
+    command_box(sv, M, y + 20, "flatpak install flathub " + " ".join(missing))
+    sv.add(text(M, y + 124, "You can continue now and install them later. Missing emulators show on the Carousel.",
                 18, 500, fill=C["muted"]))
     setup_buttons(sv, [("Back", "normal"), ("Continue", "primary")])
     hintbar(sv, [(["A"], "Copy"), (["Y"], "Check again"), (["+"], "Continue"), (["B"], "Back")])
