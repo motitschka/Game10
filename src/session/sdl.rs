@@ -1003,10 +1003,16 @@ fn needs_copy(
 const RESTART_FAILED_TITLE: &str = "Couldn't restart the Game";
 
 /// The title of the message shown when a Run's Category can't be used.
-const RUN_FAILED_TITLE: &str = "Couldn't start the Run";
+pub(crate) const RUN_FAILED_TITLE: &str = "Couldn't start the Run";
 
 /// The title of the message pushed when the session's last Run couldn't be recorded.
 const RUN_LOST_TITLE: &str = "Couldn't save the Run";
+
+/// The message for a Run that couldn't be recorded.
+pub(crate) fn run_lost() -> Message {
+    let text = "Its Category's file couldn't be written, so this Run isn't in the history.";
+    Message::new(RUN_LOST_TITLE, text.to_owned())
+}
 
 /// The title of the message pushed when a chosen Save State slot couldn't be loaded.
 const SLOT_FAILED_TITLE: &str = "Couldn't load the save";
@@ -1204,8 +1210,7 @@ pub fn end(nav: &mut Nav, ctx: &mut Ctx) {
         }
         nav.pop();
         if lost {
-            let text = "Its Category's file couldn't be written, so this Run isn't in the history.";
-            nav.push(Box::new(Message::new(RUN_LOST_TITLE, text.to_owned())));
+            nav.push(Box::new(run_lost()));
         }
     }
 }

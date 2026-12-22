@@ -18,7 +18,6 @@ use super::details::date_label;
 use super::message::Message;
 use super::options::draw_name_panel;
 use super::splits_editor::SplitsEditor;
-use crate::cores;
 use crate::ctx::{Ctx, Play, Start};
 use crate::launch;
 use crate::library::db::GameRow;
@@ -433,13 +432,10 @@ impl SpeedrunPage {
         shown.map(rect).collect()
     }
 
-    /// Whether the selected Category can be run: its file is readable and the Game runs in
-    /// Panthalassa's own window.
+    /// Whether the selected Category can be run: its file is readable. Whether the Game can be
+    /// played is said when starting it, as by Play.
     fn can_run(&self) -> bool {
-        let embedded = self
-            .system
-            .is_some_and(|system| cores::for_system(system).is_some());
-        embedded && self.detail().is_some()
+        self.detail().is_some()
     }
 
     fn start_run(&self, ctx: &mut Ctx) -> Transition {

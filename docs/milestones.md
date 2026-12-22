@@ -273,7 +273,7 @@ A release candidate (1.0.0-rc.1) once B1–B3 are done, then 1.0.0 if nothing ne
 - The Timer Window for every Run, remembering its position and size.
 - Embedded Runs: fresh boot without the Resume State, an in-game splits panel beside or over the picture, game keys that still work while the Timer Window has focus, Pause Menu run actions, and separate In-game Saves under `~/Games/saves/<system>/speedrun/`.
 - External Runs: controller split input while the emulator has focus.
-- Verify whether GNOME's global shortcuts portal delivers keyboard split keys while an emulator has focus. If it doesn't, External Runs split with the controller only, and the Timer Window says so.
+- External Runs split with the controller, or with the keys while the Timer Window has focus, and the Timer Window says so. Still open: whether GNOME's global shortcuts portal could deliver the keys while an emulator has focus. That needs D-Bus, which Panthalassa doesn't use yet.
 
 **Delivers:** US-40, US-41, US-42, US-43, US-44, US-45
 **Requirements:** FR-RUN-1–14

@@ -187,3 +187,10 @@ The Switch controller in PlayStation Games is checked in section 5.
       where it was; on Wayland the desktop chooses the place.
 - [ ] Close the Timer Window during a Run: the Game and its timer go on. Close Panthalassa's own window with
       the Timer Window open: both go, and the Run is in the history once.
+- [ ] Click a comparison in the Timer Window's switch: the times ahead or behind change at once.
+- [ ] Minimise Panthalassa's own window during a Run and press Split in the Timer Window: it splits at that
+      moment, and once only.
+- [ ] A Run of a PS3 or PS4 Game: Panthalassa's window minimises, the Timer Window stays beside the emulator,
+      and the controller's Split button splits while the emulator has the focus. (FR-RUN-13, FR-RUN-14)
+- [ ] Quit that emulator with a direction or the stick still held: the Run is reset and counted once,
+      and Panthalassa's menus stay where they were.

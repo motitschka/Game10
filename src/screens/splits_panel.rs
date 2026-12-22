@@ -16,6 +16,9 @@ use crate::ui::{Rect, chrome};
 /// The full panel's height above and below its rows.
 const HEADER_H: f32 = 96.0;
 const FOOTER_H: f32 = 328.0;
+/// The last line of an external Run's footer (FR-RUN-14), which is this much taller for it.
+const KEYS_NOTE: &str = "Keys need this window focused. The controller always splits.";
+const KEYS_NOTE_H: f32 = 28.0;
 
 /// The compact panel's row height, its height above and below its rows, and the most rows it has:
 /// few, as it covers the Game.
@@ -74,7 +77,7 @@ pub fn draw(gfx: &mut Gfx<'_>, r: Rect, row_h: f32, game: &str, run: &LiveRun, n
         delta_font: 18,
     };
     let top = r.y + HEADER_H;
-    rows(gfx, Rect { y: top, ..r }, fit(r, row_h), &look, timer);
+    rows(gfx, Rect { y: top, ..r }, fit(r, row_h, run), &look, timer);
     let t = footer_top(r, row_h, run);
 
     gfx.fill_rect(Rect::new(left, t, w, 1.0), LINE);
@@ -125,16 +128,24 @@ pub fn draw(gfx: &mut Gfx<'_>, r: Rect, row_h: f32, game: &str, run: &LiveRun, n
     x += chrome::glyph(gfx, x, t + 300.0, &run.key_label(Control::Split)) + 14.0;
     let split = TextStyle::new(16, Weight::Medium, MUTED);
     gfx.text(x, t + 306.0, "Split", split, Align::Left);
+    if run.external {
+        gfx.text(left, t + 338.0, KEYS_NOTE, keys_note(), Align::Left);
+    }
 }
 
-/// How many Splits, each `row_h` tall, the full panel has room for in `r`.
-fn fit(r: Rect, row_h: f32) -> usize {
-    ((r.h - HEADER_H - FOOTER_H) / row_h).max(0.0) as usize
+fn keys_note() -> TextStyle {
+    TextStyle::new(14, Weight::Medium, DIM)
+}
+
+/// How many Splits, each `row_h` tall, `run`'s full panel has room for in `r`.
+fn fit(r: Rect, row_h: f32, run: &LiveRun) -> usize {
+    let footer = FOOTER_H + if run.external { KEYS_NOTE_H } else { 0.0 };
+    ((r.h - HEADER_H - footer) / row_h).max(0.0) as usize
 }
 
 /// Where what is below the full panel's Splits starts.
 fn footer_top(r: Rect, row_h: f32, run: &LiveRun) -> f32 {
-    r.y + HEADER_H + shown(run.timer().split_count(), fit(r, row_h)) as f32 * row_h + 8.0
+    r.y + HEADER_H + shown(run.timer().split_count(), fit(r, row_h, run)) as f32 * row_h + 8.0
 }
 
 /// The halves of the full panel's comparison switch in `r`, with its footer at `t`.
@@ -341,6 +352,54 @@ mod tests {
                 assert!(shown.is_sorted_by(|a, b| a < b), "{shown:?}");
                 assert!(shown.contains(&current) && shown.ends_with(&[total - 1]));
             }
+        }
+    }
+
+    /// FR-RUN-14: only an external Run's panel says when the keys work, on a line that fits below
+    /// everything else however many Splits there are.
+    #[test]
+    fn an_external_runs_panel_says_when_the_keys_work() {
+        use crate::speedrun::files;
+        use crate::ui::gfx::tests::{Shot, offscreen_canvas};
+        use crate::ui::text::Fonts;
+
+        let _serial = crate::libretro::tests::serial();
+        let dir = tempfile::tempdir().unwrap();
+        let (_sdl, canvas) = offscreen_canvas(1920, 1080);
+        let creator = canvas.texture_creator();
+        let mut gfx = Gfx::new(canvas, &creator, Fonts::new().unwrap());
+        let w = gfx.measure(KEYS_NOTE, keys_note());
+        assert!(w <= 480.0 - 48.0, "{w} wide");
+        // The shorter one has room for eight Splits, but not for the note below them too.
+        for (splits, h) in [(1, 800.0), (8, 800.0), (30, 800.0), (8, 776.0), (30, 776.0)] {
+            let r = Rect::new(0.0, 0.0, 480.0, h);
+            let path = files::create(
+                dir.path(),
+                "Alpha",
+                &format!("{splits} {h}"),
+                &vec!["Split"; splits],
+            )
+            .unwrap();
+            let mut run = LiveRun::new(path).unwrap();
+            // The lowest row of pixels drawn on, and the footer's top.
+            let mut drawn = |external| {
+                run.external = external;
+                gfx.clear(Colour::hex(0x000000));
+                draw(&mut gfx, r, 44.0, "Alpha", &run, Instant::now());
+                let shot = Shot::take(&mut gfx, dir.path());
+                let ink = |y: &u32| (0..480).any(|x| shot.at(x, *y) != [0; 3]);
+                (
+                    (0..1080).rev().find(ink).unwrap() as f32,
+                    footer_top(r, 44.0, &run),
+                )
+            };
+            let (bottom, top) = drawn(false);
+            assert!(bottom < top + 320.0, "{splits} Splits: nothing below Split");
+            let (bottom, top) = drawn(true);
+            assert!(
+                bottom > top + 320.0 && bottom < r.h - 4.0,
+                "{splits} Splits: {bottom}"
+            );
         }
     }
 

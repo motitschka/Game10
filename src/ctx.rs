@@ -17,12 +17,14 @@ use crate::ui::gfx::WindowMode;
 use crate::ui::grid;
 use crate::ui::input::{ButtonStyle, InputKind};
 
-/// A request to play a Game of an Embedded System from `start`.
+/// A request to play a Game: an Embedded System's from `start`, an External System's as its
+/// Standalone Emulator starts it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Play {
     pub game: GameRow,
     pub start: Start,
-    /// The Category file to do a Run of (FR-RUN-10), always from power-on: `start` is not used.
+    /// The Category file to do a Run of (FR-RUN-10, FR-RUN-13), always from power-on: `start` is not
+    /// used.
     pub run: Option<PathBuf>,
 }
 
@@ -116,7 +118,7 @@ pub struct Ctx {
     /// and carries it out, so no screen or test starts a process.
     pub show_file_request: Option<PathBuf>,
     /// A Game a screen asked to play; `app.rs` takes it and starts its Standalone Emulator.
-    pub launch: Option<GameRow>,
+    pub launch: Option<Play>,
     /// A Game of an Embedded System a screen asked to play; `app.rs` takes it and starts it on
     /// its Core.
     pub play: Option<Play>,

@@ -3,7 +3,7 @@
 //!
 //! Screens only ask for a launch through `Ctx::launch`; `app.rs` hands the request to a
 //! [`Launcher`], which spawns through an injectable [`Spawner`] so tests and screenshot mode never
-//! start an emulator.
+//! start an emulator. A Run's timer runs here too (FR-RUN-13), fed by `app.rs`.
 
 use std::ffi::OsString;
 use std::fs::{self, File, OpenOptions};
@@ -23,6 +23,8 @@ use crate::screens::download_core::DownloadCore;
 use crate::screens::home::tilde;
 use crate::screens::message::Message;
 use crate::screens::playing::Playing;
+use crate::session::sdl::{RUN_FAILED_TITLE, run_lost};
+use crate::speedrun::live::LiveRun;
 use crate::systems::{self, Kind, System};
 use crate::ui::nav::{Nav, Transition};
 
@@ -112,7 +114,7 @@ fn why_not_playable(play: Play, ctx: &mut Ctx) -> Option<String> {
                 missing.name, system.name, system.name
             ),
             (Some(_), None) => {
-                ctx.launch = Some(game.clone());
+                ctx.launch = Some(play);
                 return None;
             }
         },
@@ -301,6 +303,8 @@ struct Running {
     log: PathBuf,
     started: Instant,
     exits: Receiver<Exited>,
+    /// The Run being done, or ready to.
+    run: Option<LiveRun>,
 }
 
 /// Starts Games in their Standalone Emulators and records Playtime when they exit.
@@ -329,10 +333,34 @@ impl Launcher {
         self.running.is_some()
     }
 
-    /// Starts `game` and pushes the Playing screen; on failure pushes a message and returns false.
-    pub fn start(&mut self, game: &GameRow, nav: &mut Nav, ctx: &Ctx) -> bool {
+    /// The Run of the Game that runs, if it is one.
+    pub fn run(&mut self) -> Option<&mut LiveRun> {
+        self.running.as_mut()?.run.as_mut()
+    }
+
+    /// [`Launcher::run`] and its Game's Display Title, for the Timer Window.
+    pub fn timed(&mut self) -> Option<(&str, &mut LiveRun)> {
+        let running = self.running.as_mut()?;
+        Some((&running.title, running.run.as_mut()?))
+    }
+
+    /// Starts `play`'s Game, with its Run ready if it is one, and pushes the Playing screen; on
+    /// failure pushes a message and returns false.
+    pub fn start(&mut self, play: &Play, nav: &mut Nav, ctx: &Ctx) -> bool {
+        let game = &play.game;
         let Some(emulator) = systems::by_id(&game.system).and_then(emulators::for_system) else {
             return false;
+        };
+        let run = match play.run.clone().map(LiveRun::new).transpose() {
+            Ok(run) => run.map(|run| {
+                let mut run = run.with_bindings(ctx.speedrun_controls, ctx.button_style);
+                run.external = true;
+                run
+            }),
+            Err(message) => {
+                nav.push(Box::new(Message::new(RUN_FAILED_TITLE, message)));
+                return false;
+            }
         };
         let log = self.log_dir.join(format!("{}.log", emulator.flatpak_id));
         let spawned = game_file(
@@ -356,6 +384,7 @@ impl Launcher {
                     log,
                     started: Instant::now(),
                     exits,
+                    run,
                 });
                 true
             }
@@ -367,7 +396,8 @@ impl Launcher {
     }
 
     /// Checks whether the emulator exited. If it did: records the play (unless it failed to
-    /// start), pops the Playing screen and returns the outcome: `Err` holds the failure message.
+    /// start), ends its Run, pops the Playing screen and returns the outcome: `Err` holds the
+    /// failure message.
     pub fn poll(&mut self, nav: &mut Nav, ctx: &mut Ctx, now: i64) -> Option<Result<(), String>> {
         let exited = match self.running.as_ref()?.exits.try_recv() {
             Ok(exited) => exited,
@@ -377,24 +407,35 @@ impl Launcher {
                 at: Instant::now(),
             },
         };
-        let run = self.running.take()?;
+        let mut running = self.running.take()?;
         nav.pop();
-        let elapsed = exited.at.saturating_duration_since(run.started);
-        if elapsed < self.early && exited.code != Some(0) {
+        let elapsed = exited.at.saturating_duration_since(running.started);
+        let outcome = if elapsed < self.early && exited.code != Some(0) {
             let reason = exit_reason(exited.code);
-            return Some(Err(self.fail(nav, run.emulator, &run.title, &reason, &run.log)));
+            Err(self.fail(nav, running.emulator, &running.title, &reason, &running.log))
+        } else {
+            record(ctx, running.game_id, now, elapsed);
+            Ok(())
+        };
+        if let Some(run) = &mut running.run {
+            run.end(exited.at);
+            if run.failed() {
+                nav.push(Box::new(run_lost()));
+            }
         }
-        record(ctx, run.game_id, now, elapsed);
-        Some(Ok(()))
+        Some(outcome)
     }
 
-    /// Panthalassa is quitting: records Playtime up to now, leaving the emulator running.
+    /// Panthalassa is quitting: ends the Run and records Playtime up to now, leaving the emulator running.
     pub fn quit(&mut self, nav: &mut Nav, ctx: &mut Ctx, now: i64) {
         if self.poll(nav, ctx, now).is_some() {
             return;
         }
-        if let Some(run) = self.running.take() {
-            record(ctx, run.game_id, now, run.started.elapsed());
+        if let Some(mut running) = self.running.take() {
+            record(ctx, running.game_id, now, running.started.elapsed());
+            if let Some(run) = &mut running.run {
+                run.end(Instant::now());
+            }
         }
     }
 
@@ -419,13 +460,53 @@ pub fn record(ctx: &mut Ctx, game_id: i64, ended_at: i64, elapsed: Duration) {
 }
 
 #[cfg(test)]
+pub(crate) mod testing {
+    use super::*;
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    /// Starts nothing: notes the commands, and has the last one exit when told to.
+    #[derive(Clone, Default)]
+    pub struct Recorder(Rc<RefCell<Vec<Recorded>>>);
+
+    struct Recorded {
+        argv: Vec<OsString>,
+        exit: Sender<Exited>,
+    }
+
+    impl Recorder {
+        pub fn commands(&self) -> Vec<Vec<OsString>> {
+            self.0.borrow().iter().map(|run| run.argv.clone()).collect()
+        }
+
+        pub fn exit(&self, code: i32, at: Instant) {
+            let code = Some(code);
+            let runs = self.0.borrow();
+            runs.last().unwrap().exit.send(Exited { code, at }).unwrap();
+        }
+    }
+
+    impl Spawner for Recorder {
+        fn spawn(&mut self, argv: &[OsString], _: &Path) -> io::Result<Receiver<Exited>> {
+            let (exit, rx) = mpsc::channel();
+            let argv = argv.to_vec();
+            self.0.borrow_mut().push(Recorded { argv, exit });
+            Ok(rx)
+        }
+    }
+}
+
+#[cfg(test)]
 mod tests {
+    use super::testing::Recorder;
     use super::*;
     use crate::ctx::Start;
     use crate::emulators::{CEMU, RPCS3, SHADPS4};
     use crate::library::FoundGame;
     use crate::library::db::SortOrder;
     use crate::screens::{Home, Stub};
+    use crate::speedrun::live::Control;
+    use crate::speedrun::{Phase, files};
     use crate::ui::input::{Action, Input, Pointer};
     use crate::ui::nav::Hits;
 
@@ -557,6 +638,8 @@ mod tests {
         nav: Nav,
         launcher: Launcher,
         game: GameRow,
+        /// The Category to do a Run of.
+        category: Option<PathBuf>,
     }
 
     fn world(script: &'static str) -> World {
@@ -583,12 +666,17 @@ mod tests {
             nav,
             launcher,
             game,
+            category: None,
         }
     }
 
     impl World {
         fn start(&mut self) -> bool {
-            self.launcher.start(&self.game, &mut self.nav, &self.ctx)
+            let play = Play {
+                run: self.category.clone(),
+                ..Play::resume(self.game.clone())
+            };
+            self.launcher.start(&play, &mut self.nav, &self.ctx)
         }
 
         fn wait(&mut self) -> Result<(), String> {
@@ -631,6 +719,112 @@ mod tests {
 
     fn kill_on_drop(w: &World) -> KillOnDrop {
         KillOnDrop(w._dir.path().join("data/logs/info.cemu.Cemu.log"))
+    }
+
+    /// A Wii U Game with a Category of two Splits, whose emulator exits when the test says so.
+    fn run_world() -> (World, Recorder) {
+        let mut w = world("exit 1");
+        let recorder = Recorder::default();
+        w.launcher = Launcher::new(Box::new(recorder.clone()), w._dir.path().join("data/logs"));
+        let folder = files::folder(&w.ctx.games_root, "wiiu", Path::new(&w.game.rel_path));
+        w.category = Some(files::create(&folder, "Zelda", "Any%", &["One", "End"]).unwrap());
+        (w, recorder)
+    }
+
+    impl World {
+        fn split(&mut self, at: Instant) {
+            let run = self.launcher.run().unwrap();
+            run.apply(Control::Split, at, std::time::SystemTime::now());
+        }
+
+        /// The attempts in the Category's file, and how many of them finished.
+        fn attempts(&self) -> (u32, usize) {
+            let category = files::load(self.category.as_ref().unwrap()).unwrap();
+            (category.attempt_count(), category.finished_runs().len())
+        }
+    }
+
+    /// FR-RUN-13: a Run starts the emulator as Play does, with its timer ready.
+    #[test]
+    fn a_run_runs_exactly_plays_command() {
+        let (mut w, recorder) = run_world();
+        let category = w.category.take();
+        assert!(w.start());
+        assert!(w.launcher.run().is_none() && w.launcher.timed().is_none());
+        recorder.exit(0, Instant::now());
+        assert_eq!(w.wait(), Ok(()));
+
+        w.category = category;
+        assert!(w.start());
+        assert_eq!(w.nav.top().title(), "Playing");
+        let (title, run) = w.launcher.timed().unwrap();
+        assert_eq!((title, run.timer().phase()), ("Zelda", Phase::Ready));
+        assert!(run.external);
+        let commands = recorder.commands();
+        let file = w.ctx.games_root.join("wiiu/Zelda.wua");
+        assert_eq!(commands[0], command(&CEMU, &w.ctx.games_root, &file));
+        assert_eq!(commands[1..], commands[..1]);
+    }
+
+    /// FR-RUN-13: a Run is one attempt, once its timer started, and the time with the emulator is
+    /// Playtime either way.
+    #[test]
+    fn a_run_counts_once_when_the_emulator_exits_before_or_after_it_finishes() {
+        for (splits, attempts) in [(0, (0, 0)), (1, (1, 0)), (2, (1, 0)), (3, (1, 1))] {
+            let (mut w, recorder) = run_world();
+            assert!(w.start());
+            let started = Instant::now();
+            for i in 0..splits {
+                w.split(started + Duration::from_secs(i));
+            }
+            recorder.exit(0, started + Duration::from_secs(10));
+            assert_eq!(w.wait(), Ok(()));
+            assert_eq!(w.attempts(), attempts, "{splits} presses of Split");
+            assert!(w.launcher.timed().is_none() && !w.launcher.is_running());
+            assert_eq!(w.nav.depth(), 1, "the Playing screen is gone, without a message");
+            assert_eq!((w.row().playtime_secs, w.row().last_played), (10, Some(1000)));
+            assert_eq!(w.launcher.poll(&mut w.nav, &mut w.ctx, 2000), None);
+            w.launcher.quit(&mut w.nav, &mut w.ctx, 2000);
+            assert_eq!((w.attempts(), w.row().playtime_secs), (attempts, 10));
+        }
+    }
+
+    #[test]
+    fn a_run_counts_once_when_the_emulator_fails_or_panthalassa_quits() {
+        let (mut w, recorder) = run_world();
+        assert!(w.start());
+        w.split(Instant::now());
+        recorder.exit(1, Instant::now());
+        assert!(w.wait().is_err());
+        assert_eq!(w.nav.top().title(), FAILED_TITLE);
+        assert_eq!((w.attempts(), w.row().playtime_secs), ((1, 0), 0));
+
+        assert!(w.start());
+        w.split(Instant::now());
+        w.launcher.quit(&mut w.nav, &mut w.ctx, 3000);
+        assert_eq!((w.attempts(), w.row().last_played), ((2, 0), Some(3000)));
+        assert!(!w.launcher.is_running());
+    }
+
+    #[test]
+    fn a_category_that_cant_be_read_starts_nothing_and_one_that_cant_be_written_says_so() {
+        let (mut w, recorder) = run_world();
+        let path = w.category.clone().unwrap();
+        let readable = fs::read(&path).unwrap();
+        fs::write(&path, "<Run").unwrap();
+        assert!(!w.start());
+        assert_eq!(w.nav.top().title(), RUN_FAILED_TITLE);
+        assert!(recorder.commands().is_empty() && !w.launcher.is_running());
+        w.nav.pop();
+
+        fs::write(&path, readable).unwrap();
+        assert!(w.start());
+        w.split(Instant::now());
+        fs::remove_file(&path).unwrap();
+        recorder.exit(0, Instant::now());
+        assert_eq!(w.wait(), Ok(()));
+        assert_eq!(w.nav.top().title(), "Couldn't save the Run");
+        assert_eq!(w.nav.depth(), 2, "the message replaced the Playing screen");
     }
 
     #[test]
@@ -747,7 +941,7 @@ mod tests {
         let mut w = world("exit 0");
         let game = w.game.clone();
         assert!(matches!(confirm_game(&game, &mut w.ctx), Transition::None));
-        assert_eq!(w.ctx.launch.take().map(|g| g.id), Some(game.id));
+        assert_eq!(w.ctx.launch.take(), Some(Play::resume(game.clone())));
         assert!(w.ctx.play.is_none());
 
         w.ctx.emulators = crate::emulators::Emulators::from_installed(Vec::<String>::new());

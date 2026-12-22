@@ -5,6 +5,7 @@ use std::fs;
 use std::path::PathBuf;
 use std::time::{Duration, Instant, SystemTime};
 
+use sdl3::event::Event;
 use sdl3::gamepad::Button as Pad;
 use sdl3::keyboard::Scancode;
 
@@ -73,6 +74,9 @@ pub struct LiveRun {
     /// Set while the finished Run on the timer is in the file already.
     kept: Option<Kept>,
     failed: bool,
+    /// Whether the Game runs in its Standalone Emulator, beside which the keys work only while a
+    /// window of Panthalassa's has the focus (FR-RUN-14).
+    pub external: bool,
     /// Whether the splits panel shows over the Game (FR-RUN-11).
     pub panel_shown: bool,
     /// Whether the player closed the Timer Window, which stays closed until the next Run started
@@ -97,6 +101,7 @@ impl LiveRun {
             last_split: None,
             kept: None,
             failed: false,
+            external: false,
             panel_shown: true,
             window_closed: false,
         })
@@ -167,6 +172,16 @@ impl LiveRun {
         now: Instant,
         date: SystemTime,
     ) {
+        let mut held = self.held_in(pads, down);
+        let before = self.held.replace(held.clone()).unwrap_or_else(|| held.clone());
+        held.dedup();
+        for control in held.into_iter().filter(|control| !before.contains(control)) {
+            self.apply(control, now, date);
+        }
+    }
+
+    /// The controls held on `pads` and the keys `down` reports held.
+    fn held_in(&self, pads: &[(usize, PadState)], down: impl Fn(Scancode) -> bool) -> Vec<Control> {
         let keys = self.bindings.keys.iter().filter(|(key, _)| down(*key));
         let mut held: Vec<Control> = keys.map(|(_, control)| *control).collect();
         if pads
@@ -175,10 +190,34 @@ impl LiveRun {
         {
             held.push(Control::Split);
         }
-        let before = self.held.replace(held.clone()).unwrap_or_else(|| held.clone());
-        held.dedup();
-        for control in held.into_iter().filter(|control| !before.contains(control)) {
-            self.apply(control, now, date);
+        held
+    }
+
+    /// Notes the controls held without carrying them out, after the [`LiveRun::event`]s that did:
+    /// one still held when polling goes on isn't pressed again.
+    pub fn note_held(&mut self, pads: &[(usize, PadState)], down: impl Fn(Scancode) -> bool) {
+        self.held = Some(self.held_in(pads, down));
+    }
+
+    /// Carries out the control that `event`, which happened at `at`, presses, if any: what
+    /// [`LiveRun::poll`] is for a Run without frames of its own to poll in.
+    pub fn event(&mut self, event: &Event, at: Instant, date: SystemTime) {
+        let control = match *event {
+            Event::GamepadButtonDown { button, .. } if button == self.bindings.pad_split => {
+                Some(Control::Split)
+            }
+            Event::KeyDown {
+                scancode: Some(pressed),
+                repeat: false,
+                ..
+            } => {
+                let bound = self.bindings.keys.iter().find(|(key, _)| *key == pressed);
+                bound.map(|(_, control)| *control)
+            }
+            _ => None,
+        };
+        if let Some(control) = control {
+            self.apply(control, at, date);
         }
     }
 
@@ -452,6 +491,50 @@ mod tests {
         assert_eq!(bench.times()[0], None);
         bench.key(Scancode::Kp1, 1300);
         assert_eq!(bench.times()[0], ms(300));
+    }
+
+    /// FR-RUN-14: beside an emulator, or while Panthalassa's window is minimised, presses come as events.
+    #[test]
+    fn events_split_at_their_own_time_and_a_press_still_held_afterwards_isnt_one_more() {
+        let mut bench = Bench::new();
+        bench.run.bindings.set_key(Control::Undo, Scancode::U).unwrap();
+        let key = |key, repeat| Event::KeyDown {
+            timestamp: 0,
+            window_id: 1,
+            keycode: None,
+            scancode: Some(key),
+            keymod: sdl3::keyboard::Mod::NOMOD,
+            repeat,
+            which: 0,
+            raw: 0,
+        };
+        let button = |button| Event::GamepadButtonDown {
+            timestamp: 0,
+            which: sdl3::sys::joystick::SDL_JoystickID(1).into(),
+            button,
+        };
+        for (event, millis) in [
+            (button(Pad::South), 0),
+            (button(Pad::Misc1), 100),
+            (button(Pad::Misc1), 1100),
+            (key(Scancode::Kp1, true), 1500),
+            (key(Scancode::A, false), 1600),
+            (key(Scancode::Kp1, false), 2100),
+        ] {
+            bench.run.event(&event, bench.at(millis), UNIX_EPOCH);
+        }
+        assert_eq!(bench.times(), [ms(1000), ms(2000), None]);
+
+        bench
+            .run
+            .event(&key(Scancode::U, false), bench.at(2200), UNIX_EPOCH);
+        bench.run.note_held(&[], |k| k == Scancode::U);
+        bench
+            .run
+            .poll(&[], |k| k == Scancode::U, bench.at(2300), UNIX_EPOCH);
+        assert_eq!(bench.times(), [ms(1000), None, None], "one Undo split");
+        bench.key(Scancode::Kp1, 3100);
+        assert_eq!(bench.times(), [ms(1000), ms(3000), None]);
     }
 
     fn finish(bench: &mut Bench) {

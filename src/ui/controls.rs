@@ -86,6 +86,8 @@ struct Stick {
     x: i16,
     y: i16,
     dir: Option<Action>,
+    /// Held since raw controller input was on: it is no direction until it is let go.
+    held_over: bool,
 }
 
 impl Stick {
@@ -95,6 +97,10 @@ impl Stick {
         match axis {
             StickAxis::X => self.x = value,
             StickAxis::Y => self.y = value,
+        }
+        if self.held_over {
+            self.held_over = stick_direction(self.x, self.y).is_some();
+            return None;
         }
         let (fx, fy) = (self.x as f32 / i16::MAX as f32, self.y as f32 / i16::MAX as f32);
         if let Some(dir) = self.dir
@@ -164,6 +170,7 @@ impl Controls {
 
     /// Drops pad-sourced held directions when `raw` turns on, so a direction held as the screen
     /// opens never repeats; stick directions are cleared the same way, through [`Self::follow`].
+    /// When it turns off, a stick still held waits until it is let go.
     fn sync_raw(&mut self, at: u64) {
         if self.raw == self.synced_raw {
             return;
@@ -175,6 +182,10 @@ impl Controls {
             self.follow(driver, at);
             for stick in self.sticks.values_mut() {
                 stick.dir = None;
+            }
+        } else {
+            for stick in self.sticks.values_mut() {
+                stick.held_over = stick_direction(stick.x, stick.y).is_some();
             }
         }
     }
@@ -790,6 +801,22 @@ mod tests {
         controls.raw = false;
         controls.handle(10, ControlEvent::PadButtonUp { pad, button }, &mut out);
         assert_eq!(out, [], "no Back leaks to the screen below");
+    }
+
+    #[test]
+    fn a_stick_held_raw_does_nothing_after_raw_goes_off_until_it_is_let_go() {
+        let mut controls = Controls::new(InputKind::Controller);
+        controls.raw = true;
+        let mut out = Vec::new();
+        controls.handle(0, stick(StickAxis::X, 0.9), &mut out);
+        controls.raw = false;
+        controls.handle(10, stick(StickAxis::X, 0.95), &mut out);
+        controls.handle(20, stick(StickAxis::Y, 0.1), &mut out);
+        out.extend(controls.poll(2000));
+        assert_eq!(out, []);
+        controls.handle(2010, stick(StickAxis::X, 0.0), &mut out);
+        controls.handle(2020, stick(StickAxis::X, 0.9), &mut out);
+        assert_eq!(out, [Input::Action(Action::Right)]);
     }
 
     #[test]
