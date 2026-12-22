@@ -9,6 +9,7 @@ These scripts build and check the release files in clean Docker containers. They
 
 | Script | What it checks |
 | --- | --- |
+| `all.sh` | Everything below, in order. Stops at the first step that fails and ends with each step's result and the files to upload. |
 | `build.sh <arch\|ubuntu\|fedora\|debian>` | The README's "Build from source" packages, `cargo build --release --locked --offline`, `ldd`, one headless screenshot. For arch and ubuntu it also writes the tarball. |
 | `runtime-check.sh <arch\|ubuntu>` | The tarball with only the README's "Prebuilt binary" packages: `sha256sum -c`, unpack, `ldd`, one headless screenshot. |
 | `nix-check.sh` | The flake builds with its tests, and Panthalassa from it shows the menu and plays an N64 and a PSP Game. Needs `.testdata/` in the main checkout. |
@@ -21,23 +22,17 @@ commands people copy work. The distro builds use the host's rustup stable toolch
 1. Set the version in `Cargo.toml` (and `Cargo.lock`, with `cargo build`), update `CHANGELOG.md` and the
    version in the README's Install section, and commit. The scripts build what git tracks, as it is in
    the working tree; each log's first line names the commit, with `-dirty` if a tracked file changed.
-2. Build on every distro the README lists, one at a time (each takes about two minutes):
+2. Build and check everything:
 
    ```bash
-   for d in arch ubuntu fedora debian; do scripts/release/build.sh $d || break; done
+   scripts/release/all.sh
    ```
 
-3. Check the two tarballs as a user gets them:
+   It runs these steps, one at a time, and each also works on its own, to repeat one that failed:
 
-   ```bash
-   scripts/release/runtime-check.sh arch && scripts/release/runtime-check.sh ubuntu
-   ```
-
-4. Check the flake (the first run takes several minutes, later ones reuse the `/nix` volume):
-
-   ```bash
-   scripts/release/nix-check.sh
-   ```
+   - `build.sh` for arch, ubuntu, fedora and debian (about two minutes each);
+   - `runtime-check.sh` for arch and ubuntu, the two tarballs as a user gets them;
+   - `nix-check.sh` (the first run takes several minutes, later ones reuse the `/nix` volume).
 
 ## What to look at
 
@@ -54,8 +49,8 @@ commands people copy work. The distro builds use the host's rustup stable toolch
 - The tarball contents: `tar -tzvf target/release-check/pkg/panthalassa-<version>-x86_64-arch.tar.gz` lists
   `panthalassa-<version>/` with `panthalassa` (`rwxr-xr-x`), `README.md` and `LICENSE`, all `root/root`.
 
-Then upload the two tarballs and the two `.sha256` files from `pkg/` to the GitHub release for the tag
-`v<version>`.
+Then upload the files `all.sh` listed, the two tarballs and their `.sha256` files from `pkg/`, to the
+GitHub release for the tag `v<version>`.
 
 ## Cleaning up
 
