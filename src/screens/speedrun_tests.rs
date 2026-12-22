@@ -86,7 +86,7 @@ fn a_controller_alone_adds_renames_and_deletes_a_category() {
 
     act(&mut page, &mut ctx, Action::Down);
     assert_eq!(page.selected, 1);
-    for dir in [Action::Up, Action::Up, Action::Right] {
+    for dir in [Action::Up, Action::Up, Action::Right, Action::Right] {
         act(&mut page, &mut ctx, dir);
     }
     assert_eq!((page.focus, page.selected), (Focus::Button(Button::Rename), 0));
@@ -303,4 +303,34 @@ fn the_page_leaves_once_its_game_is_hidden() {
     ctx.library.set_hidden(page.game.id, true).unwrap();
     ctx.revision += 1;
     assert!(matches!(page.tick(&mut ctx), Transition::Pop));
+}
+
+#[test]
+fn x_opens_the_splits_editor_and_the_page_shows_what_it_changed() {
+    let (_dir, mut ctx, mut page) = world();
+    assert!(matches!(act(&mut page, &mut ctx, Action::Sort), Transition::None));
+    make(&page, "100%");
+    let path = make(&page, "Any%");
+    check(&mut page, &mut ctx);
+    page.select(1);
+    let mut editor = pushed(act(&mut page, &mut ctx, Action::Sort));
+    assert_eq!(editor.title(), "Edit splits");
+    let mut dialog = pushed(act(&mut *editor, &mut ctx, Action::Sort));
+    act(&mut *dialog, &mut ctx, Action::Confirm);
+    act(&mut *dialog, &mut ctx, Action::Start);
+    page.tick(&mut ctx);
+    let names: Vec<_> = page
+        .detail()
+        .unwrap()
+        .splits
+        .iter()
+        .map(|s| s.name.as_str())
+        .collect();
+    assert_eq!((names, page.selected), (vec!["Finish", "q"], 1));
+
+    let edit = button(&page, Button::EditSplits);
+    assert_eq!(pushed(page.handle(click(edit), &mut ctx)).title(), "Edit splits");
+    fs::write(path, "<Run").unwrap();
+    let message = pushed(act(&mut page, &mut ctx, Action::Sort));
+    assert_eq!(message.title(), "That didn't work");
 }
