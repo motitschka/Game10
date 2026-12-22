@@ -11,5 +11,6 @@ pub mod library;
 pub mod libretro;
 pub mod screens;
 pub mod session;
+pub mod speedrun;
 pub mod systems;
 pub mod ui;
