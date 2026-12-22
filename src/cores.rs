@@ -560,6 +560,45 @@ pub static SWITCH_KEYS: BiosRule = BiosRule {
 /// The Switch keys files Panthalassa copies into swigino's own folder before it loads a Game.
 pub const SWITCH_KEY_FILES: [&str; 2] = ["prod.keys", "title.keys"];
 
+/// Cemu, for Wii U (M12), with the values its own option list offers: OpenGL, as Panthalassa has no
+/// Vulkan host; shaders compiled in the background; each Game's own resolution, since the Core's
+/// scaling resizes every screen-shaped picture, which breaks some Games. It shows the TV screen
+/// alone, and its own button combination for another layout is off. It keeps its graphic packs,
+/// logs and shader cache in a `Cemu/` folder in its own system folder
+/// ([`CoreInfo::own_system_dir`]) and In-game Saves in `<save dir>/Cemu/mlc01/`. It has no Save
+/// States ([`CoreInfo::has_states`]). Disc images need the player's keys ([`WIIU_KEYS`]).
+pub static CEMU: CoreInfo = CoreInfo {
+    source: CoreSource::Buildbot,
+    name: "Cemu",
+    file: "cemu_libretro.so",
+    options: &[
+        ("cemu_gpu_api", "OpenGL"),
+        ("cemu_async_shader_compile", "enabled"),
+        ("cemu_internal_resolution", "native"),
+        ("cemu_number_of_screen_layouts", "1"),
+        ("cemu_screen_layout1", "Default Screen"),
+        ("cemu_next_screen_layout_button", "Disabled"),
+    ],
+    bios: None,
+    assets: None,
+    saves: InGameSaves::Shared,
+    touch: None,
+};
+
+/// The player's own Wii U disc keys: `keys.txt` in `<Games Root>/bios/wiiu/`. Only disc images
+/// (`.wud`, `.wux`) need them. The Core writes a `keys.txt` with an example key into its own
+/// folder; that one never counts.
+pub static WIIU_KEYS: BiosRule = BiosRule {
+    folder: "wiiu",
+    files: BiosFiles::Named(&["keys.txt"]),
+    wording: BiosWording {
+        title: "Wii U keys missing",
+        message: "Wii U disc images (.wud and .wux) need the disc keys dumped from your own Wii U. Put \
+                  your keys.txt in {dir}.",
+        ask_for: "your own keys.txt (for .wud and .wux),",
+    },
+};
+
 /// Dolphin's Wii Remote with a Nunchuk (`RETRO_DEVICE_WIIMOTE_NC` in its `Input.cpp`): what most
 /// Wii Games play with. The left stick is the Nunchuk's stick and the right stick points the
 /// Wii Remote at the screen; RetroPad A and B are the Wii Remote's, X and Y the Nunchuk's C and Z
@@ -825,21 +864,29 @@ impl CoreInfo {
     /// Whether this Core can't run a Game without an OpenGL host beside the SDL renderer, which
     /// only the `opengl` renderer gives: once `SET_HW_RENDER` is refused, Mupen64Plus-Next and
     /// Azahar refuse to load the Game, and Dolphin does too but then crashes Panthalassa (issue #43).
-    /// LRPS2 is set to its OpenGL renderer. Beetle PSX HW and melonDS DS fall back to their own
-    /// software renderers, and PPSSPP's host is GLX's, made apart from the renderer.
+    /// LRPS2 and Cemu are set to their OpenGL renderers. Beetle PSX HW and melonDS DS fall back to
+    /// their own software renderers, and PPSSPP's host is GLX's, made apart from the renderer.
     pub fn needs_gl(&self) -> bool {
-        [&MUPEN64PLUS_NEXT, &AZAHAR, &DOLPHIN, &LRPS2]
+        [&MUPEN64PLUS_NEXT, &AZAHAR, &DOLPHIN, &LRPS2, &CEMU]
             .iter()
             .any(|core| std::ptr::eq(self, *core))
     }
 
     /// Whether the left stick also presses the d-pad: for Systems without an analog stick. N64,
-    /// GameCube, Wii (the Nunchuk's), PSP, PS2 and 3DS have one, so their Cores read it as analog
-    /// only.
+    /// GameCube, Wii (the Nunchuk's), PSP, PS2, 3DS, Switch and Wii U have one, so their Cores
+    /// read it as analog only.
     pub fn stick_is_dpad(&self) -> bool {
-        ![&MUPEN64PLUS_NEXT, &PPSSPP, &LRPS2, &AZAHAR, &DOLPHIN, &SWIGINO]
-            .iter()
-            .any(|core| std::ptr::eq(self, *core))
+        ![
+            &MUPEN64PLUS_NEXT,
+            &PPSSPP,
+            &LRPS2,
+            &AZAHAR,
+            &DOLPHIN,
+            &SWIGINO,
+            &CEMU,
+        ]
+        .iter()
+        .any(|core| std::ptr::eq(self, *core))
     }
 
     /// Whether Panthalassa reads this Core's frame rate and sample rate again after every frame
@@ -858,9 +905,9 @@ impl CoreInfo {
     }
 
     /// Whether this Core can save and load states, and so have Save States and a Resume State
-    /// (FR-EMB-5, FR-EMB-6). swigino can't.
+    /// (FR-EMB-5, FR-EMB-6). swigino and Cemu can't.
     pub fn has_states(&self) -> bool {
-        !std::ptr::eq(self, &SWIGINO)
+        !std::ptr::eq(self, &SWIGINO) && !std::ptr::eq(self, &CEMU)
     }
 
     /// How Panthalassa restarts a Game on this Core, for the Pause Menu's Restart game (FR-EMB-4).
@@ -873,20 +920,38 @@ impl CoreInfo {
     }
 
     /// Whether this Core keeps its system directory under the data dir though it has no assets:
-    /// swigino writes its config, caches and logs there, which don't belong with the player's BIOS
-    /// files.
+    /// swigino and Cemu write their config, caches and logs there, which don't belong with the
+    /// player's BIOS files.
     pub fn own_system_dir(&self) -> bool {
-        std::ptr::eq(self, &SWIGINO)
+        std::ptr::eq(self, &SWIGINO) || std::ptr::eq(self, &CEMU)
     }
 
     /// The keys a Game at `game` needs before this Core can start it: swigino's encrypted Games
-    /// (`.nsp`, `.xci`) need [`SWITCH_KEYS`]; homebrew needs none.
+    /// (`.nsp`, `.xci`) need [`SWITCH_KEYS`], Cemu's disc images (`.wud`, `.wux`) [`WIIU_KEYS`];
+    /// other Games need none.
     pub fn keys_for(&self, game: &Path) -> Option<&'static BiosRule> {
-        let encrypted = game
-            .extension()
-            .and_then(|e| e.to_str())
-            .is_some_and(|e| e.eq_ignore_ascii_case("nsp") || e.eq_ignore_ascii_case("xci"));
-        (std::ptr::eq(self, &SWIGINO) && encrypted).then_some(&SWITCH_KEYS)
+        let (encrypted, keys) = if std::ptr::eq(self, &SWIGINO) {
+            (["nsp", "xci"], &SWITCH_KEYS)
+        } else if std::ptr::eq(self, &CEMU) {
+            (["wud", "wux"], &WIIU_KEYS)
+        } else {
+            return None;
+        };
+        let extension = game.extension()?.to_str()?;
+        encrypted
+            .iter()
+            .any(|e| extension.eq_ignore_ascii_case(e))
+            .then_some(keys)
+    }
+
+    /// For a folder Game: the file inside the folder this Core loads, as
+    /// [`crate::emulators::Emulator::folder_file`]. Empty for a Core whose Games are all files.
+    pub fn folder_file(&self) -> &'static [&'static [&'static str]] {
+        if std::ptr::eq(self, &CEMU) {
+            &[&["code", "*.rpx"]]
+        } else {
+            &[]
+        }
     }
 
     /// Whether this Core is loaded into an address window
@@ -932,6 +997,7 @@ pub fn for_system(system: &System) -> Option<&'static CoreInfo> {
         "3ds" => Some(&AZAHAR),
         "ps2" => Some(&LRPS2),
         "psp" => Some(&PPSSPP),
+        "wiiu" => Some(&CEMU),
         "switch" => Some(&SWIGINO),
         _ => None,
     }
@@ -985,9 +1051,19 @@ pub fn has_required_bios(games_root: &Path, core: &CoreInfo) -> bool {
 
 /// Copies the player's Switch keys ([`SWITCH_KEY_FILES`] in [`SWITCH_KEYS`]' folder) to where
 /// swigino reads them, `<system dir>/suyu/keys/` (the folder keeps suyu's name), before it loads a Game, replacing older copies so a
-/// new dump takes effect. Does nothing for any other Core, or for a key file that isn't there.
-/// The files are copied, never read or logged.
+/// new dump takes effect; for Cemu, the player's `keys.txt` ([`WIIU_KEYS`]) goes to
+/// `<system dir>/Cemu/keys.txt`, over the Core's template. Does nothing for any other Core, or for a
+/// key file that isn't there. The files are copied, never read or logged.
 pub fn stage_keys(core: &CoreInfo, games_root: &Path, system_dir: &Path) -> io::Result<()> {
+    if std::ptr::eq(core, &CEMU) {
+        // Named as on disk, whose case may differ from the name the Core opens.
+        if let Some(name) = WIIU_KEYS.found(games_root) {
+            let to = system_dir.join("Cemu");
+            fs::create_dir_all(&to)?;
+            fs::copy(WIIU_KEYS.dir(games_root).join(name), to.join("keys.txt"))?;
+        }
+        return Ok(());
+    }
     if !std::ptr::eq(core, &SWIGINO) {
         return Ok(());
     }
@@ -3182,6 +3258,46 @@ mod tests {
         stage_keys(&SWIGINO, &root, &system).unwrap();
         assert_eq!(fs::read_to_string(staged.join("prod.keys")).unwrap(), "new");
         assert_eq!(fs::read_to_string(staged.join("title.keys")).unwrap(), "titles");
+    }
+
+    #[test]
+    fn wii_u_plays_on_cemu_from_the_build_server_without_save_states() {
+        assert_eq!(for_system(by_id("wiiu").unwrap()), Some(&CEMU));
+        assert_eq!(CEMU.source, CoreSource::Buildbot);
+        assert!(!CEMU.has_states() && CEMU.needs_gl() && !CEMU.stick_is_dpad());
+        let (data, root) = (Path::new("/data"), Path::new("/Games"));
+        assert_eq!(system_dir(&CEMU, data, root), Path::new("/data/system"));
+        for game in ["wiiu/A.wud", "wiiu/B.WUX"] {
+            assert_eq!(CEMU.keys_for(Path::new(game)), Some(&WIIU_KEYS), "{game}");
+        }
+        for game in ["wiiu/A.wua", "wiiu/B.rpx", "wiiu/Folder", "wiiu/A.xci"] {
+            assert_eq!(CEMU.keys_for(Path::new(game)), None, "{game}");
+        }
+    }
+
+    /// The Core's own template `keys.txt` is not the player's: it satisfies nothing, is never
+    /// copied to the BIOS folder, and gives way to the player's file.
+    #[test]
+    fn cemus_template_keys_are_never_taken_for_the_players() {
+        let dir = tempfile::tempdir().unwrap();
+        let (root, system) = (dir.path().join("Games"), dir.path().join("system"));
+        let staged = system.join("Cemu/keys.txt");
+        fs::create_dir_all(staged.parent().unwrap()).unwrap();
+        fs::write(&staged, "template").unwrap();
+        stage_keys(&CEMU, &root, &system).unwrap();
+        assert_eq!(WIIU_KEYS.found(&root), None);
+        assert!(!root.exists(), "nothing made in the Games Root");
+        assert_eq!(fs::read_to_string(&staged).unwrap(), "template");
+
+        let keys = WIIU_KEYS.dir(&root);
+        assert_eq!(keys, root.join("bios/wiiu"));
+        fs::create_dir_all(&keys).unwrap();
+        for dump in ["first", "second"] {
+            fs::write(keys.join("Keys.txt"), dump).unwrap();
+            stage_keys(&CEMU, &root, &system).unwrap();
+            assert_eq!(fs::read_to_string(&staged).unwrap(), dump);
+            assert_eq!(fs::read_to_string(keys.join("Keys.txt")).unwrap(), dump);
+        }
     }
 
     #[test]

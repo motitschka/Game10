@@ -60,7 +60,10 @@ impl Status {
             return Status::of_ds(&ctx.games_root);
         }
         if cores::for_system(system).is_some_and(|core| std::ptr::eq(core, &cores::SWIGINO)) {
-            return Status::of_switch(&ctx.games_root);
+            return Status::of_keys(&cores::SWITCH_KEYS, &ctx.games_root);
+        }
+        if cores::for_system(system).is_some_and(|core| std::ptr::eq(core, &cores::CEMU)) {
+            return Status::of_keys(&cores::WIIU_KEYS, &ctx.games_root);
         }
         match cores::for_system(system).and_then(|core| core.bios) {
             Some(rule) => match rule.found(&ctx.games_root) {
@@ -71,9 +74,9 @@ impl Status {
         }
     }
 
-    /// Switch's: the player's keys, which only encrypted Games need (homebrew runs without).
-    fn of_switch(games_root: &Path) -> Status {
-        let rule = &cores::SWITCH_KEYS;
+    /// Switch's and Wii U's: the player's keys, which only encrypted Games need (homebrew runs
+    /// without).
+    fn of_keys(rule: &BiosRule, games_root: &Path) -> Status {
         match rule.found(games_root) {
             Some(file) => Status::Found(file),
             None => {
@@ -245,7 +248,11 @@ mod tests {
             value(&rows, "nds"),
             format!("Optional: put bios7.bin, bios9.bin and firmware.bin in {dir}/")
         );
-        assert_eq!(value(&rows, "wiiu"), "Handled by Cemu");
+        assert_eq!(value(&rows, "ps3"), "Handled by RPCS3");
+        assert_eq!(
+            value(&rows, "wiiu"),
+            format!("Optional: put your own keys.txt (for .wud and .wux), in {dir}/wiiu/")
+        );
         for id in ["switch2", "ps5"] {
             assert_eq!(value(&rows, id), "Not playable yet", "{id}");
         }

@@ -1074,9 +1074,9 @@ mod tests {
         systems::by_id("snes").unwrap()
     }
 
-    /// Wii U: an External System, with Cemu as its Standalone Emulator.
-    fn wii_u() -> &'static System {
-        systems::by_id("wiiu").unwrap()
+    /// PlayStation 3: an External System, with RPCS3 as its Standalone Emulator.
+    fn ps3() -> &'static System {
+        systems::by_id("ps3").unwrap()
     }
 
     fn row(id: i64) -> GameRow {
@@ -1561,9 +1561,9 @@ mod tests {
         let mut ctx = Ctx::empty();
         ctx.games_root = dir.path().to_owned();
         // An installed Standalone Emulator's Game, which Confirm used to launch directly.
-        ctx.library.sync_system("wiiu", &[found_wii_u(0)], 0).unwrap();
+        ctx.library.sync_system("ps3", &[found_ps3(0)], 0).unwrap();
         let mut grid =
-            GameGrid::new("Wii U", wii_u_source()).sortable(Colour::hex(0), "hint".into(), wii_u());
+            GameGrid::new("PlayStation 3", ps3_source()).sortable(Colour::hex(0), "hint".into(), ps3());
         grid.handle(Input::Action(Action::Down), &mut ctx); // initial load
         assert_eq!(grid.hints()[0], Hint::new(&[Action::Confirm], "Details"));
 
@@ -1689,29 +1689,30 @@ mod tests {
         );
     }
 
-    fn wii_u_source() -> Source {
-        Box::new(|library, _| library.system_games("wiiu", SortOrder::AZ))
+    fn ps3_source() -> Source {
+        Box::new(|library, _| library.system_games("ps3", SortOrder::AZ))
     }
 
-    fn found_wii_u(n: usize) -> FoundGame {
+    fn found_ps3(n: usize) -> FoundGame {
         FoundGame {
-            system: "wiiu",
-            rel_path: format!("wiiu/b{n:03}.wua"),
+            system: "ps3",
+            rel_path: format!("ps3/b{n:03}"),
             title: format!("B{n:03}"),
         }
     }
 
     /// A Console Page for an External System whose Standalone Emulator isn't installed.
-    fn missing_cemu_page() -> (Ctx, GameGrid) {
+    fn missing_rpcs3_page() -> (Ctx, GameGrid) {
         let mut ctx = Ctx::empty();
         ctx.emulators = Emulators::from_installed(Vec::<String>::new());
-        let grid = GameGrid::new("Wii U", wii_u_source()).sortable(Colour::hex(0), "hint".into(), wii_u());
+        let grid =
+            GameGrid::new("PlayStation 3", ps3_source()).sortable(Colour::hex(0), "hint".into(), ps3());
         (ctx, grid)
     }
 
     #[test]
     fn the_notice_shows_for_an_external_system_missing_its_emulator_and_starts_on_copy_command() {
-        let (mut ctx, mut grid) = missing_cemu_page();
+        let (mut ctx, mut grid) = missing_rpcs3_page();
         grid.handle(Input::Action(Action::Back), &mut ctx); // initial load
         assert!(grid.notice_shown);
         assert_eq!(grid.notice_focus, Some(NoticeFocus::Copy));
@@ -1737,31 +1738,31 @@ mod tests {
 
     #[test]
     fn check_again_clears_the_notice_once_the_emulator_is_found() {
-        let (mut ctx, mut grid) = missing_cemu_page();
-        let found = [found_wii_u(0), found_wii_u(1)];
-        ctx.library.sync_system("wiiu", &found, 0).unwrap();
+        let (mut ctx, mut grid) = missing_rpcs3_page();
+        let found = [found_ps3(0), found_ps3(1)];
+        ctx.library.sync_system("ps3", &found, 0).unwrap();
         grid.handle(Input::Action(Action::Back), &mut ctx); // initial load
         assert!(grid.notice_shown);
-        ctx.detect_emulators = Box::new(|| Emulators::from_installed(["info.cemu.Cemu"]));
+        ctx.detect_emulators = Box::new(|| Emulators::from_installed(["net.rpcs3.RPCS3"]));
 
         grid.handle(Input::Action(Action::Right), &mut ctx); // focus Check again
         grid.handle(Input::Action(Action::Confirm), &mut ctx);
 
-        assert!(!grid.notice_shown, "Cemu is now installed");
+        assert!(!grid.notice_shown, "RPCS3 is now installed");
         assert_eq!(grid.notice_focus, None, "focus moves to the grid");
         assert_eq!(grid.focus, 0);
     }
 
     #[test]
     fn check_again_keeps_the_notice_when_still_missing() {
-        let (mut ctx, mut grid) = missing_cemu_page();
+        let (mut ctx, mut grid) = missing_rpcs3_page();
         grid.handle(Input::Action(Action::Back), &mut ctx); // initial load
         ctx.detect_emulators = Box::new(|| Emulators::from_installed(Vec::<String>::new()));
 
         grid.handle(Input::Action(Action::Right), &mut ctx); // focus Check again
         grid.handle(Input::Action(Action::Confirm), &mut ctx);
 
-        assert!(grid.notice_shown, "Cemu is still missing");
+        assert!(grid.notice_shown, "RPCS3 is still missing");
         assert_eq!(
             grid.notice_focus,
             Some(NoticeFocus::Check),
@@ -1771,12 +1772,12 @@ mod tests {
 
     #[test]
     fn a_pointer_over_the_cleared_notices_buttons_focuses_nothing() {
-        let (mut ctx, mut grid) = missing_cemu_page();
-        ctx.library.sync_system("wiiu", &[found_wii_u(0)], 0).unwrap();
+        let (mut ctx, mut grid) = missing_rpcs3_page();
+        ctx.library.sync_system("ps3", &[found_ps3(0)], 0).unwrap();
         grid.handle(Input::Action(Action::Back), &mut ctx); // initial load
         let check = Rect::new(100.0, 100.0, 50.0, 50.0);
         grid.notice_hits = Some((Rect::new(0.0, 100.0, 50.0, 50.0), check)); // as last drawn
-        ctx.detect_emulators = Box::new(|| Emulators::from_installed(["info.cemu.Cemu"]));
+        ctx.detect_emulators = Box::new(|| Emulators::from_installed(["net.rpcs3.RPCS3"]));
 
         grid.handle(Input::Action(Action::Right), &mut ctx); // focus Check again
         grid.handle(Input::Action(Action::Confirm), &mut ctx); // clears the notice
@@ -1795,8 +1796,8 @@ mod tests {
 
     #[test]
     fn check_again_in_screenshot_mode_keeps_the_simulated_state() {
-        let (mut ctx, mut grid) = missing_cemu_page();
-        // As `--missing-emulators wiiu` does.
+        let (mut ctx, mut grid) = missing_rpcs3_page();
+        // As `--missing-emulators ps3` does.
         ctx.simulate_emulators(Emulators::from_installed(Vec::<String>::new()));
         grid.handle(Input::Action(Action::Back), &mut ctx); // initial load
 
@@ -1809,14 +1810,14 @@ mod tests {
 
     #[test]
     fn copy_command_leaves_a_clipboard_request() {
-        let (mut ctx, mut grid) = missing_cemu_page();
+        let (mut ctx, mut grid) = missing_rpcs3_page();
         grid.handle(Input::Action(Action::Back), &mut ctx); // initial load, focus on Copy
 
         grid.handle(Input::Action(Action::Confirm), &mut ctx);
 
         assert_eq!(
             ctx.clipboard_request.as_deref(),
-            Some("flatpak install flathub info.cemu.Cemu")
+            Some("flatpak install flathub net.rpcs3.RPCS3")
         );
     }
 

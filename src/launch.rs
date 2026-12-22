@@ -166,21 +166,20 @@ fn escape_filesystem(path: &Path) -> OsString {
     OsString::from_vec(escaped)
 }
 
-/// The file to hand `emulator` for the Game at `game_path`: the path itself for a file Game, the
-/// emulator's `folder_file` for a folder Game. `Err` says what is missing.
-pub fn game_file(emulator: &Emulator, game_path: &Path, home: Option<&Path>) -> Result<PathBuf, String> {
+/// The file to hand an emulator or a Core for the Game at `game_path`: the path itself for a file
+/// Game, its [`folder_file`](Emulator::folder_file) for a folder Game. `Err` says what is missing.
+pub fn game_file(folder_file: &[&[&str]], game_path: &Path, home: Option<&Path>) -> Result<PathBuf, String> {
     if !game_path.is_dir() {
         return match game_path.is_file() {
             true => Ok(game_path.to_owned()),
             false => Err(format!("{} isn't there any more.", tilde(game_path, home))),
         };
     }
-    emulator
-        .folder_file
+    folder_file
         .iter()
         .find_map(|components| find(game_path, components))
         .ok_or_else(|| {
-            let wanted: Vec<String> = emulator.folder_file.iter().map(|c| c.join("/")).collect();
+            let wanted: Vec<String> = folder_file.iter().map(|c| c.join("/")).collect();
             format!("Its folder has no {}.", wanted.join(" or "))
         })
 }
@@ -336,7 +335,7 @@ impl Launcher {
         };
         let log = self.log_dir.join(format!("{}.log", emulator.flatpak_id));
         let spawned = game_file(
-            emulator,
+            emulator.folder_file,
             &ctx.games_root.join(&game.rel_path),
             self.home.as_deref(),
         )
@@ -481,10 +480,13 @@ mod tests {
         touch(&game.join("Code/b.RPX"));
         touch(&game.join("Code/a.rpx"));
         touch(&game.join("Code/0.txt"));
-        assert_eq!(game_file(&CEMU, &game, None), Ok(game.join("Code/a.rpx")));
+        assert_eq!(
+            game_file(cores::CEMU.folder_file(), &game, None),
+            Ok(game.join("Code/a.rpx"))
+        );
         let wua = dir.path().join("Mario.wua");
         touch(&wua);
-        assert_eq!(game_file(&CEMU, &wua, None), Ok(wua));
+        assert_eq!(game_file(cores::CEMU.folder_file(), &wua, None), Ok(wua));
     }
 
     #[test]
@@ -494,14 +496,14 @@ mod tests {
         touch(&disc.join("ps3_game/USRDIR/eboot.bin"));
         touch(&disc.join("USRDIR/EBOOT.BIN"));
         assert_eq!(
-            game_file(&RPCS3, &disc, None),
+            game_file(RPCS3.folder_file, &disc, None),
             Ok(disc.join("ps3_game/USRDIR/eboot.bin"))
         );
         let extracted = dir.path().join("Extracted");
         touch(&extracted.join("USRDIR/EBOOT.BIN"));
         touch(&extracted.join("PARAM.SFO"));
         assert_eq!(
-            game_file(&RPCS3, &extracted, None),
+            game_file(RPCS3.folder_file, &extracted, None),
             Ok(extracted.join("USRDIR/EBOOT.BIN"))
         );
     }
@@ -512,7 +514,7 @@ mod tests {
         touch(&dir.path().join("Game/EBOOT.BIN"));
         touch(&dir.path().join("Game/sce_sys/param.sfo"));
         assert_eq!(
-            game_file(&SHADPS4, &dir.path().join("Game"), None),
+            game_file(SHADPS4.folder_file, &dir.path().join("Game"), None),
             Ok(dir.path().join("Game/EBOOT.BIN"))
         );
     }
@@ -522,12 +524,12 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         touch(&dir.path().join("Game/USRDIR/other.bin"));
         assert_eq!(
-            game_file(&RPCS3, &dir.path().join("Game"), None),
+            game_file(RPCS3.folder_file, &dir.path().join("Game"), None),
             Err("Its folder has no PS3_GAME/USRDIR/EBOOT.BIN or USRDIR/EBOOT.BIN.".to_owned())
         );
         let gone = dir.path().join("gone.wua");
         assert_eq!(
-            game_file(&CEMU, &gone, Some(dir.path())),
+            game_file(cores::CEMU.folder_file(), &gone, Some(dir.path())),
             Err("~/gone.wua isn't there any more.".to_owned())
         );
     }
@@ -563,14 +565,14 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let mut ctx = Ctx::empty();
         ctx.games_root = dir.path().join("Games");
-        touch(&ctx.games_root.join("wiiu/Zelda.wua"));
+        touch(&ctx.games_root.join("ps3/Zelda/PS3_GAME/USRDIR/EBOOT.BIN"));
         let found = FoundGame {
-            system: "wiiu",
-            rel_path: "wiiu/Zelda.wua".into(),
+            system: "ps3",
+            rel_path: "ps3/Zelda".into(),
             title: "Zelda".into(),
         };
-        ctx.library.sync_system("wiiu", &[found], 0).unwrap();
-        let game = ctx.library.system_games("wiiu", SortOrder::AZ).unwrap().remove(0);
+        ctx.library.sync_system("ps3", &[found], 0).unwrap();
+        let game = ctx.library.system_games("ps3", SortOrder::AZ).unwrap().remove(0);
         let nav = Nav::with_tabs(vec![
             ("Home", Box::new(Home::new())),
             ("Consoles", Box::new(Stub::new("Consoles"))),
@@ -605,7 +607,7 @@ mod tests {
         fn row(&self) -> GameRow {
             self.ctx
                 .library
-                .system_games("wiiu", SortOrder::AZ)
+                .system_games("ps3", SortOrder::AZ)
                 .unwrap()
                 .remove(0)
         }
@@ -630,7 +632,7 @@ mod tests {
     }
 
     fn kill_on_drop(w: &World) -> KillOnDrop {
-        KillOnDrop(w._dir.path().join("data/logs/info.cemu.Cemu.log"))
+        KillOnDrop(w._dir.path().join("data/logs/net.rpcs3.RPCS3.log"))
     }
 
     #[test]
@@ -652,11 +654,11 @@ mod tests {
         let mut w = world("echo oops >&2; exit 3");
         assert!(w.start());
         let text = w.wait().unwrap_err();
-        let log = w._dir.path().join("data/logs/info.cemu.Cemu.log");
+        let log = w._dir.path().join("data/logs/net.rpcs3.RPCS3.log");
         assert_eq!(
             text,
             format!(
-                "Cemu couldn't start Zelda.\nIt stopped with exit code 3.\nDetails are in {}",
+                "RPCS3 couldn't start Zelda.\nIt stopped with exit code 3.\nDetails are in {}",
                 log.display()
             )
         );
@@ -695,7 +697,7 @@ mod tests {
     #[test]
     fn a_missing_game_file_does_not_launch() {
         let mut w = world("exit 0");
-        fs::remove_file(w.ctx.games_root.join("wiiu/Zelda.wua")).unwrap();
+        fs::remove_file(w.ctx.games_root.join("ps3/Zelda/PS3_GAME/USRDIR/EBOOT.BIN")).unwrap();
         assert!(!w.start());
         assert!(!w.launcher.is_running());
         assert_eq!(w.nav.top().title(), "Couldn't start the game");
@@ -847,6 +849,45 @@ mod tests {
         let game = switch_game(&w, "Game.nsp");
         assert!(matches!(confirm_game(&game, &mut w.ctx), Transition::None));
         assert_eq!(w.ctx.play.take().map(|p| p.game), Some(game));
+    }
+
+    #[test]
+    fn a_wii_u_disc_image_without_keys_names_their_folder_and_other_games_play_without() {
+        let mut w = world("exit 0");
+        w.ctx.data_dir = w._dir.path().join("data");
+        touch(&w.ctx.data_dir.join("cores/cemu_libretro.so"));
+        // The template the Core writes into its own folder isn't the player's.
+        let template = w.ctx.data_dir.join("system/Cemu/keys.txt");
+        fs::create_dir_all(template.parent().unwrap()).unwrap();
+        fs::write(&template, "template").unwrap();
+        let game = |file: &str| GameRow {
+            system: "wiiu".into(),
+            rel_path: format!("wiiu/{file}"),
+            ..w.game.clone()
+        };
+        let (wud, wux) = (game("Game.wud"), game("Game.wux"));
+        let without = [game("Game.wua"), game("Homebrew.rpx"), game("Folder")];
+        for encrypted in [&wud, &wux] {
+            let Transition::Push(screen) = confirm_game(encrypted, &mut w.ctx) else {
+                panic!("expected the missing-keys message for {}", encrypted.rel_path);
+            };
+            assert_eq!(screen.title(), "Wii U keys missing");
+            assert!(w.ctx.play.is_none());
+        }
+        assert_eq!(
+            missing_bios_message(Path::new("/srv/Games"), &cores::WIIU_KEYS),
+            "Wii U disc images (.wud and .wux) need the disc keys dumped from your own Wii U. Put your \
+             keys.txt in /srv/Games/bios/wiiu."
+        );
+        for game in without {
+            assert!(matches!(confirm_game(&game, &mut w.ctx), Transition::None));
+            assert_eq!(w.ctx.play.take().map(|p| p.game), Some(game));
+        }
+        let keys = cores::WIIU_KEYS.dir(&w.ctx.games_root);
+        fs::create_dir_all(&keys).unwrap();
+        fs::write(keys.join("keys.txt"), "dummy").unwrap();
+        assert!(matches!(confirm_game(&wud, &mut w.ctx), Transition::None));
+        assert_eq!(w.ctx.play.take().map(|p| p.game), Some(wud));
     }
 
     #[test]

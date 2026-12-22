@@ -15,7 +15,7 @@ Cores: [roadmap-external-systems.md](roadmap-external-systems.md),
 | M9 | Switch: Restart and Delete save data | S1 to S3 done; review left | `m9-switch-saves` |
 | M10 | PS3 inside Panthalassa | Not started | `m10-ps3` |
 | M11 | PS4 inside Panthalassa | Not started | `m11-ps4` |
-| M12 | Wii U inside Panthalassa | Not started | `m12-wiiu` |
+| M12 | Wii U inside Panthalassa | W1 in progress: real-Core tests left | `m12-wiiu` |
 | M13 | Switch: a Core of our own | Merged into `main` (2026-11-23); manual checks left | `m13-switch-core` |
 
 The owner's order for the new Systems is PS3, then PS4, then Wii U. M9 doesn't depend on them, and
@@ -287,7 +287,12 @@ touch weren't tried.
 - Every earlier check still passes, and Setup no longer offers Cemu.
 
 **Notes**
-- None yet.
+- **W1, all but the real Core (2026-12-22):** the `CEMU` entry, Wii U as an Embedded System, folder
+  Games through their `code/<name>.rpx`, and the player's `keys.txt` staged into the Core's folder are
+  in, with unit tests. Left of W1: the real-Core tests with DrawU and Tank Trap.
+- Settings → Cores has one line per Core now and holds fifteen; a sixteenth needs a new layout.
+- The emulator mockups (03, 09, 10, 18, 26, 27) still show Wii U with Cemu as its Standalone Emulator,
+  and the README still lists it so: both are W3's.
 
 ---
 

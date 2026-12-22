@@ -287,7 +287,7 @@ mod tests {
     fn tiles_say_where_each_system_plays() {
         let by_id = |id| SYSTEMS.iter().find(|s| s.id == id).unwrap();
         assert_eq!(plays_in(by_id("nes")), "Plays in Panthalassa");
-        assert_eq!(plays_in(by_id("wiiu")), "Needs Cemu");
+        assert_eq!(plays_in(by_id("wiiu")), "Plays in Panthalassa");
         assert_eq!(plays_in(by_id("gc")), "Plays in Panthalassa");
         assert_eq!(plays_in(by_id("ps4")), "Needs shadPS4");
         assert_eq!(plays_in(by_id("switch2")), "Not playable yet");

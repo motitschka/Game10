@@ -183,9 +183,10 @@ pub static SYSTEMS: [System; 19] = [
         short: "WII U",
         maker: Maker::Nintendo,
         year: 2012,
-        kind: Kind::External,
+        kind: Kind::Embedded,
         colour: 0x0A8FBF,
-        extensions: &["wua", "wud", "wux"],
+        // Game bundles, disc images, and homebrew (.rpx).
+        extensions: &["wua", "wud", "wux", "rpx"],
         folder_markers: &[&["code", "content", "meta"]],
     },
     System {
@@ -345,14 +346,14 @@ mod tests {
     }
 
     #[test]
-    fn fourteen_embedded_and_only_wii_u_ps3_and_ps4_external() {
-        assert_eq!(SYSTEMS.iter().filter(|s| s.kind == Kind::Embedded).count(), 14);
+    fn fifteen_embedded_and_only_ps3_and_ps4_external() {
+        assert_eq!(SYSTEMS.iter().filter(|s| s.kind == Kind::Embedded).count(), 15);
         let external: Vec<_> = SYSTEMS
             .iter()
             .filter(|s| s.kind == Kind::External)
             .map(|s| s.id)
             .collect();
-        assert_eq!(external, ["wiiu", "ps3", "ps4"]);
+        assert_eq!(external, ["ps3", "ps4"]);
     }
 
     #[test]

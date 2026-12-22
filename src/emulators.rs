@@ -51,7 +51,6 @@ pub static SHADPS4: Emulator = Emulator {
 /// The Standalone Emulator for an External System; `None` for Embedded Systems.
 pub fn for_system(system: &System) -> Option<&'static Emulator> {
     match system.id {
-        "wiiu" => Some(&CEMU),
         "ps3" => Some(&RPCS3),
         "ps4" => Some(&SHADPS4),
         _ => None,
@@ -153,13 +152,13 @@ mod tests {
     }
 
     #[test]
-    fn exactly_wii_u_switch_ps3_and_ps4_have_an_emulator() {
+    fn exactly_ps3_and_ps4_have_an_emulator() {
         let external: Vec<_> = SYSTEMS
             .iter()
             .filter(|s| for_system(s).is_some())
             .map(|s| s.id)
             .collect();
-        assert_eq!(external, ["wiiu", "ps3", "ps4"]);
+        assert_eq!(external, ["ps3", "ps4"]);
     }
 
     #[test]

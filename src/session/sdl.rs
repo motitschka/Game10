@@ -294,6 +294,16 @@ struct LoadAgain {
     core_name: &'static str,
 }
 
+/// The file `core` loads for the Game at `game_path`: a file inside it for a folder Game (Wii U),
+/// else the path itself. `Err` says which file the folder lacks.
+fn core_game_path(core: &CoreInfo, game_path: PathBuf) -> Result<PathBuf, String> {
+    if game_path.is_dir() {
+        launch::game_file(core.folder_file(), &game_path, None)
+    } else {
+        Ok(game_path)
+    }
+}
+
 /// What [`Session::core`] says when the Core is gone, which only a failed restart leaves.
 const NO_CORE: &str = "the session's Core is loaded until a failed restart ends it";
 
@@ -337,15 +347,17 @@ impl Session {
             fs::create_dir_all(dir)
                 .map_err(|e| StartError::generic(fail(&format!("Can't create {}: {e}", dir.display()))))?;
         }
-        // The player's Switch keys go where swigino looks for them, before it loads.
+        // The player's keys go where the Core looks for them, before it loads.
         cores::stage_keys(core_info, root, &dirs.system)
-            .map_err(|e| StartError::generic(fail(&format!("Can't copy the Switch keys: {e}"))))?;
+            .map_err(|e| StartError::generic(fail(&format!("Can't copy the keys: {e}"))))?;
         // Before the Core loads, or it makes its own (an unformatted PS2 memory card).
         let rel_path = Path::new(&game.rel_path);
         saves::give_first_save(core_info.saves, root, system.id, rel_path)
             .map_err(|e| StartError::generic(fail(&format!("Can't write its memory card: {e}"))))?;
         let core_path = cores::installed_path(&ctx.data_dir, core_info);
-        let game_path = root.join(&game.rel_path);
+        let game_path = core_game_path(core_info, root.join(&game.rel_path)).map_err(|e| {
+            StartError::generic(format!("{} couldn't start {}.\n{e}", core_info.name, game.title))
+        })?;
         let options = core_options(ctx, system, core_info, &game_path);
         let setup = CoreSetup {
             options: &options,
@@ -3555,6 +3567,23 @@ mod tests {
     }
 
     #[test]
+    fn a_folder_game_goes_to_the_core_as_the_rpx_in_its_code_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        let game = dir.path().join("wiiu/Game");
+        for folder in ["code", "content", "meta"] {
+            fs::create_dir_all(game.join(folder)).unwrap();
+        }
+        let start = |path: &Path| core_game_path(&cores::CEMU, path.to_owned());
+        assert_eq!(start(&game), Err("Its folder has no code/*.rpx.".to_owned()));
+        fs::write(game.join("code/app.xml"), "").unwrap();
+        fs::write(game.join("code/Game.rpx"), "").unwrap();
+        assert_eq!(start(&game), Ok(game.join("code/Game.rpx")));
+        let file = dir.path().join("wiiu/Game.wua");
+        fs::write(&file, "").unwrap();
+        assert_eq!(start(&file), Ok(file), "a file Game as it is");
+    }
+
+    #[test]
     fn sdl_cores_get_no_host_without_a_frontend_context() {
         assert!(open_gl(&cores::MESEN, None, None, "NES").unwrap().is_none());
     }
@@ -3572,7 +3601,7 @@ mod tests {
                 Err(e) => panic!("{id} refused: {e}"),
             }
         }
-        for id in ["n64", "3ds", "gc", "wii", "ps2"] {
+        for id in ["n64", "3ds", "gc", "wii", "ps2", "wiiu"] {
             let system = systems::by_id(id).unwrap();
             let core = cores::for_system(system).unwrap();
             match open_gl(core, None, None, system.name) {

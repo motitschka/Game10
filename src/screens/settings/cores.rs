@@ -18,9 +18,11 @@ use crate::ui::theme::{ACCENT, DIM, LINE, MUTED, SUCCESS, SURFACE, SURFACE2, TEX
 const UPDATE_ALL_H: f32 = 64.0;
 /// The first Core row's top, under Update all.
 const CORES_TOP: f32 = TOP + 72.0;
-/// Twelve Core rows fit between Update all and the hint bar.
-const PITCH: f32 = 58.0;
-const ROW_H: f32 = 54.0;
+/// One line each, as in Settings → BIOS: fifteen Core rows fit between Update all and the hint bar.
+const PITCH: f32 = 46.0;
+const ROW_H: f32 = 42.0;
+/// Left edge of the Systems column.
+const SYSTEMS_X: f32 = RX + 320.0;
 const BAR_W: f32 = 240.0;
 
 /// One Core's row.
@@ -143,22 +145,23 @@ impl Section for Cores {
         let installed = self.installed(ctx).to_vec();
         for (row, (r, i)) in rows.iter().zip(self.layout(rows)) {
             let on = focused == Some(i);
-            if on {
-                gfx.fill_round_rect(r, 14.0, SURFACE2);
-                gfx.fill_round_rect(Rect::new(r.x, r.y + r.h / 2.0 - 20.0, 5.0, 40.0), 2.0, ACCENT);
-            } else {
-                gfx.fill_round_rect(r, 14.0, SURFACE.alpha(0.6));
-            }
             let entry = i.checked_sub(1).and_then(|e| self.entries.get(e));
-            let base = r.y + r.h / 2.0 + if entry.is_some() { -6.0 } else { 8.0 };
+            // A Core's row is a thin one: a smaller label, corner and focus mark.
+            let (size, radius, mark) = if entry.is_some() {
+                (20, 10.0, 26.0)
+            } else {
+                (22, 14.0, 40.0)
+            };
+            if on {
+                gfx.fill_round_rect(r, radius, SURFACE2);
+                let mark = Rect::new(r.x, r.y + (r.h - mark) / 2.0, 5.0, mark);
+                gfx.fill_round_rect(mark, 2.0, ACCENT);
+            } else {
+                gfx.fill_round_rect(r, radius, SURFACE.alpha(0.6));
+            }
             let weight = if on { Weight::Bold } else { Weight::SemiBold };
-            gfx.text(
-                RX + 32.0,
-                base,
-                row.label,
-                TextStyle::new(22, weight, TEXT),
-                Align::Left,
-            );
+            let label = TextStyle::new(size, weight, TEXT);
+            gfx.text(RX + 32.0, r.y + r.h / 2.0 + 8.0, row.label, label, Align::Left);
             let right = RX + RW - 32.0;
             let value_y = r.y + r.h / 2.0 + 7.0;
             let value = row.value.as_deref().unwrap_or_default();
@@ -168,7 +171,7 @@ impl Section for Cores {
                 continue;
             };
             let sub = TextStyle::new(16, Weight::Medium, MUTED);
-            gfx.text(RX + 32.0, base + 30.0, &entry.systems, sub, Align::Left);
+            gfx.text(SYSTEMS_X, value_y, &entry.systems, sub, Align::Left);
             let (style, x) = match self.queue.job(i - 1) {
                 Job::Running(f) => {
                     let bar = Rect::new(right - BAR_W, r.y + r.h / 2.0 - 4.0, BAR_W, 8.0);
@@ -273,9 +276,11 @@ mod tests {
         let mut cores = Cores::default();
         let rows = cores.rows(&ctx);
         let last = cores.layout(&rows).last().unwrap().0;
-        // `chrome::hintbar` draws from y = 1010 down. Twelve Cores fill the page: a thirteenth
-        // needs a new layout.
+        // `chrome::hintbar` draws from y = 1010 down.
         assert!(last.y + last.h <= 1010.0, "{} Cores: {last:?}", rows.len() - 1);
+        // Fifteen Cores fill the page: a sixteenth needs a new layout.
+        let last = cores.layout(&vec![rows[0].clone(); 1 + 15]).last().unwrap().0;
+        assert!(last.y + last.h <= 1010.0, "15 Cores: {last:?}");
     }
 
     #[test]
@@ -293,6 +298,7 @@ mod tests {
             "Dolphin",
             "melonDS DS",
             "Azahar",
+            "Cemu",
             "swigino",
             "Beetle PSX HW",
             "LRPS2",

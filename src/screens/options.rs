@@ -1581,7 +1581,7 @@ mod tests {
     #[test]
     fn save_data_items_are_listed_for_embedded_systems_only() {
         let mut game = world(1).2.remove(0);
-        game.system = "wiiu".into();
+        game.system = "ps3".into();
         use Item::*;
         let mut ctx = Ctx::empty();
         ctx.games_root = PathBuf::from("/nonexistent");

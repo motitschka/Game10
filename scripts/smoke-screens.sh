@@ -17,7 +17,7 @@ rm -rf "$out"
 mkdir -p "$out/root"
 root=$out/root
 cp -r "$testdata/games" "$root/games"
-for f in "wiiu/Xenoblade Chronicles X (Europe).wua" \
+for f in "ps3/Valkyria Chronicles (Europe)/PS3_GAME/USRDIR/EBOOT.BIN" \
     "ps2/Persona 4 (USA).iso" \
     "switch2/Mario Kart World.xci"; do
     mkdir -p "$root/games/$(dirname "$f")"
@@ -62,13 +62,13 @@ shot m1-console-page "$root/cfg.toml" "nexttab,right,right,confirm,sort,down,con
 # with no SteamGridDB API key (the note under the header)
 shot d2-sort-list "$root/cfg.toml" "nexttab,right,right,confirm,sort,down"
 shot d2-release-no-key "$root/cfg.toml" "nexttab,right,right,confirm,sort,down,down,down,down,down,confirm"
-shot m1-console-empty "$root/cfg.toml" "nexttab,left,left,left,confirm"
-# M2: missing-emulator badge and notice, launching, messages
-shot m2-carousel-missing "$root/cfg.toml" "nexttab,left,left,left,left,left,left,left,left,left" --missing-emulators wiiu
-shot m2-notice "$root/cfg.toml" "nexttab,left,left,left,left,left,left,left,left,left,confirm" --missing-emulators wiiu
+shot m1-console-empty "$root/cfg.toml" "nexttab,left,left,confirm"
+# M2: missing-emulator badge and notice, launching, messages, all on PlayStation 3
+shot m2-carousel-missing "$root/cfg.toml" "nexttab,left,left,left" --missing-emulators ps3
+shot m2-notice "$root/cfg.toml" "nexttab,left,left,left,confirm" --missing-emulators ps3
 shot m5-details-missing "$root/cfg.toml" \
-    "nexttab,left,left,left,left,left,left,left,left,left,confirm,down,confirm,left" --missing-emulators wiiu
-shot m2-playing "$root/cfg.toml" "nexttab,left,left,left,left,left,left,left,left,left,confirm,confirm,confirm"
+    "nexttab,left,left,left,confirm,down,confirm,left" --missing-emulators ps3
+shot m2-playing "$root/cfg.toml" "nexttab,left,left,left,confirm,confirm,confirm"
 # Switch 2, an Upcoming System: its Console Page, and Play saying it is not playable yet
 shot m9-upcoming-console-page "$root/cfg.toml" "nexttab,left,left,left,left,left,left,left,confirm"
 shot m9-upcoming-not-playable "$root/cfg.toml" "nexttab,left,left,left,left,left,left,left,confirm,confirm,confirm"
@@ -133,11 +133,11 @@ shot m5-rename "$root/cfg.toml" \
 # M6: top bar entries
 shot m6-search-open "$root/cfg.toml" "search"
 shot m6-settings-open "$root/cfg.toml" "settings"
-# First-run Setup step 2: Wii U, Switch and PlayStation 3 ticked (Switch plays in Panthalassa, so its
-# row is not here), then every System
+# First-run Setup step 2: Wii U, PlayStation 4 (installed) and PlayStation 3 (missing) ticked (Wii U
+# plays in Panthalassa, so its row is not here), then every System
 shot m6-setup-emulators "$root/missing.toml" \
-    "down,right,right,right,confirm,right,confirm,down,left,left,confirm,settings" --missing-emulators ps3
-shot m6-setup-emulators-all "$root/missing.toml" "sort,settings" --missing-emulators wiiu,ps3,ps4
+    "down,right,right,right,confirm,right,down,left,confirm,left,confirm,settings" --missing-emulators ps3
+shot m6-setup-emulators-all "$root/missing.toml" "sort,settings" --missing-emulators ps3,ps4
 # First-run Setup step 3: NES, Wii U, Switch and PlayStation 3 ticked, on through step 2, then
 # Create folders, under the Games Root that screenshot mode puts in the data dir
 shot m6-setup-folders "$root/missing.toml" \
@@ -235,6 +235,7 @@ shot tall-search-open "$root/cfg.toml" "search" "${tall[@]}"                 # m
 shot tall-search-results "$root/cfg.toml" "search,text:test,down,right" "${tall[@]}"   # m6-search-results
 shot tall-settings-library "$root/cfg.toml" "settings,right,down,down" "${tall[@]}"    # m6-settings-library
 shot tall-settings-bios "$root/cfg.toml" "settings,down,down,right" "${tall[@]}"       # m6-settings-bios
+shot tall-settings-cores "$root/cfg.toml" "settings,down,down,down,right" "${tall[@]}" # m6-settings-cores
 shot tall-settings-hidden "$root/cfg.toml" \
     "options,down,down,down,down,down,confirm,settings,right,down,down,confirm" \
     "${tall[@]}"                                                                         # m6-settings-hidden
@@ -243,8 +244,8 @@ shot tall-setup "$root/missing.toml" "" "${tall[@]}"                            
 shot tall-setup-folders "$root/missing.toml" \
     "confirm,down,right,right,right,confirm,right,confirm,down,left,left,confirm,settings,settings,confirm" \
     --missing-emulators ps3 "${tall[@]}"                                          # m6-setup-folders
-shot tall-notice "$root/cfg.toml" "nexttab,left,left,left,left,left,left,left,left,left,confirm" \
-    --missing-emulators wiiu "${tall[@]}"                                                # m2-notice
+shot tall-notice "$root/cfg.toml" "nexttab,left,left,left,confirm" \
+    --missing-emulators ps3 "${tall[@]}"                                                # m2-notice
 shot tall-rename "$root/cfg.toml" \
     "options,down,down,down,down,confirm$(printf ',options%.0s' {1..40}),down,down,confirm,$(printf 'right,%.0s' {1..7})confirm,up,left,confirm,sort,up" \
     "${tall[@]}"                                                                         # m5-rename

@@ -427,15 +427,15 @@ mod tests {
 
     #[test]
     fn missing_emulators_marks_only_the_named_systems() {
-        let options = parse(shot_args("--screenshot o.bmp --missing-emulators wiiu,ps3")).unwrap();
+        let options = parse(shot_args("--screenshot o.bmp --missing-emulators ps3,ps4")).unwrap();
         let emulators = options.screenshot.unwrap().missing_emulators;
-        assert_eq!(
-            emulators.missing(systems::by_id("wiiu").unwrap()),
-            Some(&emulators::CEMU)
-        );
         assert_eq!(
             emulators.missing(systems::by_id("ps3").unwrap()),
             Some(&emulators::RPCS3)
+        );
+        assert_eq!(
+            emulators.missing(systems::by_id("ps4").unwrap()),
+            Some(&emulators::SHADPS4)
         );
         assert_eq!(
             emulators.missing(systems::by_id("switch").unwrap()),

@@ -1367,11 +1367,11 @@ def screen_settings_bios():
 CORES = [("Mesen", ["nes"], "Installed"), ("SameBoy", ["gb", "gbc"], "Installed"), ("bsnes", ["snes"], "Installed"),
          ("Mupen64Plus-Next", ["n64"], 45), ("mGBA", ["gba"], "Installed"),
          ("Dolphin", ["gc", "wii"], "Not downloaded"), ("melonDS DS", ["nds"], "Not downloaded"),
-         ("Azahar", ["3ds"], "Not downloaded"), ("swigino", ["switch"], "Not downloaded"),
+         ("Azahar", ["3ds"], "Not downloaded"), ("Cemu", ["wiiu"], "Not downloaded"), ("swigino", ["switch"], "Not downloaded"),
          ("Beetle PSX HW", ["ps1"], "Failed"),
          ("LRPS2", ["ps2"], "Not downloaded"), ("PPSSPP", ["psp"], "Not downloaded")]
-# The Core rows' pitch and height: twelve fit between Update all and the hint bar.
-CORE_PITCH, CORE_H = 58, 54
+# The Core rows' pitch and height, one line each: fifteen fit between Update all and the hint bar.
+CORE_PITCH, CORE_H = 46, 42
 
 
 def screen_settings_cores():
@@ -1381,8 +1381,14 @@ def screen_settings_cores():
     settings_row(sv, TOP, 64, "Update all", f"Redownloads the {installed} installed Cores")
     for i, (name, systems, state) in enumerate(CORES):
         y, h = TOP + 72 + i * CORE_PITCH, CORE_H
-        r = settings_row(sv, y, h, name, sub=", ".join(SYS[k][1] for k in systems), focused=state == "Failed")
-        base = y + h / 2 + 7
+        focused = state == "Failed"
+        if focused:
+            sv.add(rect(RX, y, RW, h, C["surface2"], rx=10), rect(RX, y + h / 2 - 13, 5, 26, C["accent"], rx=2))
+        else:
+            sv.add(rect(RX, y, RW, h, C["surface"], rx=10, opacity=0.6))
+        r, base = RX + RW - 32, y + h / 2 + 7
+        sv.add(text(RX + 32, base + 1, name, 20, 700 if focused else 600),
+               text(RX + 320, base, ", ".join(SYS[k][1] for k in systems), 16, 500, fill=C["muted"]))
         if state == "Failed":
             sv.add(text(r, base, "Download failed · Retry", 18, 600, fill=WARN, anchor="end"))
         elif isinstance(state, int):

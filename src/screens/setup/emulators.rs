@@ -404,30 +404,30 @@ mod tests {
         assert_eq!(setup.step(), 1);
         assert_eq!(calls.get(), 0, "never shown, so never detected");
 
-        let mut setup = ticking(&["nes", "wiiu"]);
+        let mut setup = ticking(&["nes", "ps3"]);
         act(&mut setup, &mut ctx, Action::Settings);
-        assert_eq!(setup.step(), 2, "Wii U needs Cemu");
+        assert_eq!(setup.step(), 2, "PlayStation 3 needs RPCS3");
     }
 
     #[test]
     fn the_command_lists_each_missing_emulator_once_in_system_order() {
         let setup = ticking(&["nes", "gc", "wii", "wiiu", "3ds", "switch", "ps2", "ps3", "ps4"]);
-        let installed = Emulators::from_installed(["net.shadps4.shadPS4"]);
+        let installed = Emulators::from_installed(Vec::<String>::new());
         assert_eq!(
             install_command(&setup.model, &installed).as_deref(),
-            Some("flatpak install flathub info.cemu.Cemu net.rpcs3.RPCS3"),
-            "GameCube, Wii, PS2, 3DS and Switch play in Panthalassa"
+            Some("flatpak install flathub net.rpcs3.RPCS3 net.shadps4.shadPS4"),
+            "GameCube, Wii, PS2, 3DS, Wii U and Switch play in Panthalassa"
         );
     }
 
     #[test]
     fn with_nothing_missing_there_is_no_command() {
-        let setup = ticking(&["wiiu", "ps3"]);
-        let installed = Emulators::from_installed(["info.cemu.Cemu", "net.rpcs3.RPCS3"]);
+        let setup = ticking(&["ps3", "ps4"]);
+        let installed = Emulators::from_installed(["net.rpcs3.RPCS3", "net.shadps4.shadPS4"]);
         assert_eq!(install_command(&setup.model, &installed), None);
 
-        let (mut ctx, _) = detecting(&["info.cemu.Cemu", "net.rpcs3.RPCS3"]);
-        let mut setup = ticking(&["wiiu", "ps3"]);
+        let (mut ctx, _) = detecting(&["net.rpcs3.RPCS3", "net.shadps4.shadPS4"]);
+        let mut setup = ticking(&["ps3", "ps4"]);
         act(&mut setup, &mut ctx, Action::Settings);
         assert!(!setup.hints().iter().any(|h| h.text == "Check again"));
         assert!(setup.hints().iter().any(|h| h.text == "Continue"));
@@ -438,8 +438,8 @@ mod tests {
 
     #[test]
     fn copy_asks_for_the_command_on_the_clipboard() {
-        let (mut ctx, _) = detecting(&["info.cemu.Cemu"]);
-        let mut setup = ticking(&["wiiu", "switch", "ps3"]);
+        let (mut ctx, _) = detecting(&["net.shadps4.shadPS4"]);
+        let mut setup = ticking(&["switch", "ps3", "ps4"]);
         act(&mut setup, &mut ctx, Action::Settings);
         assert!(
             setup.hints().iter().any(|h| h.text == "Copy"),
@@ -474,7 +474,7 @@ mod tests {
     #[test]
     fn continue_works_with_emulators_missing() {
         let (mut ctx, _) = detecting(&[]);
-        let mut setup = ticking(&["wiiu"]);
+        let mut setup = ticking(&["ps3"]);
         act(&mut setup, &mut ctx, Action::Settings);
         assert!(matches!(
             act(&mut setup, &mut ctx, Action::Settings),
