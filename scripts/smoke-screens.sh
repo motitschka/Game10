@@ -27,6 +27,40 @@ mkdir -p "$root/empty"
 # A Games Root whose SNES Console Page has enough empty dummy Games to fill rows of covers.
 mkdir -p "$root/grid/snes"
 for i in $(seq -w 1 20); do : > "$root/grid/snes/Game $i.sfc"; done
+# A Games Root for the Speedrun Page: a Game with three Categories and a file that can't be read, and
+# one without any. The times are made up.
+splits="$root/speedrun/splits/snes/Super Mario World (USA)"
+mkdir -p "$root/speedrun/snes" "$splits"
+: > "$root/speedrun/snes/Super Mario World (USA).sfc"
+: > "$root/speedrun/snes/Zelda (USA).sfc"
+# lss <name> <attempts> <"date=time" of each finished Run, oldest first> <"Split=time=best segment"...>
+lss() {
+    local name=$1 attempts=$2 runs=$3 id=0 run split time best
+    shift 3
+    echo "<?xml version=\"1.0\" encoding=\"UTF-8\"?><Run version=\"1.7.0\"><GameName>Super Mario World</GameName>"
+    echo "<CategoryName>$name</CategoryName><Offset>00:00:00</Offset><AttemptCount>$attempts</AttemptCount>"
+    echo "<AttemptHistory>"
+    for run in $runs; do
+        id=$((id + 1))
+        echo "<Attempt id=\"$id\" started=\"${run%=*} 12:00:00\" ended=\"${run%=*} 13:00:00\"><RealTime>00:${run#*=}</RealTime></Attempt>"
+    done
+    echo "</AttemptHistory><Segments>"
+    for split in "$@"; do
+        IFS='=' read -r split time best <<< "$split"
+        echo "<Segment><Name>$split</Name><SplitTimes><SplitTime name=\"Personal Best\">${time:+<RealTime>00:$time</RealTime>}</SplitTime></SplitTimes>"
+        echo "<BestSegmentTime>${best:+<RealTime>00:$best</RealTime>}</BestSegmentTime><SegmentHistory /></Segment>"
+    done
+    echo "</Segments></Run>"
+}
+lss "11 Exit" 143 "09/28/2026=29:10.02 10/01/2026=28:02.77 10/03/2026=27:35.19 10/05/2026=26:58.70 10/09/2026=26:11.42 10/12/2026=25:03.15 10/14/2026=25:40.66 10/17/2026=24:47.91 10/18/2026=25:12.08 10/19/2026=24:31.47 10/20/2026=24:58.30" \
+    "Yoshi's Island=02:48.12=02:45.90" "Donut Plains=06:05.33=03:12.48" "Vanilla Dome=09:41.80=03:31.07" \
+    "Twin Bridges=12:22.05=02:38.66" "Forest of Illusion=15:10.64=02:44.13" \
+    "Chocolate Island=18:47.29=03:30.82" "Valley of Bowser=22:02.91=03:11.40" "Bowser=24:31.47=02:26.95" \
+    > "$splits/11 Exit.lss"
+lss "96 Exit" 3 "" "Yoshi's Island" "Finish" > "$splits/96 Exit.lss"
+lss "0 Exit" 61 "10/02/2026=01:02.84" "Finish=01:02.84=01:02.84" > "$splits/0 Exit.lss"
+echo "<Run" > "$splits/Broken.lss"
+printf 'games_root = "%s/speedrun"\n' "$root" > "$root/speedrun.toml"
 printf 'games_root = "%s/games"\n' "$root" > "$root/cfg.toml"
 printf 'games_root = "%s/empty"\n' "$root" > "$root/empty.toml"
 printf 'games_root = "%s/grid"\n' "$root" > "$root/grid.toml"
@@ -120,6 +154,18 @@ shot m8-options-wii "$root/cfg.toml" "nexttab$(printf ',right%.0s' {1..8}),confi
 # Options Menu's slot picker for the SNES Game (m3-pause-saved filled its slot 1), renaming
 shot m5-details "$root/cfg.toml" "nexttab,right,right,confirm,confirm"
 shot m5-options "$root/cfg.toml" "options"
+# M7: the Details Page's Speedrun action and the Speedrun Page: a Category without a finished Run, one
+# with Splits and Run history, the history scrolled to its end, a file that can't be read, no
+# Categories, naming a new one, and deleting one
+details="nexttab,right,right,confirm,confirm"
+shot m7-details "$root/speedrun.toml" "$details"
+shot m7-speedrun "$root/speedrun.toml" "$details,sort,down"
+shot m7-speedrun-no-runs "$root/speedrun.toml" "$details,sort,down,down"
+shot m7-speedrun-history "$root/speedrun.toml" "$details,sort,down,right,down,down"
+shot m7-speedrun-broken "$root/speedrun.toml" "$details,sort,down,down,down"
+shot m7-speedrun-empty "$root/speedrun.toml" "nexttab,right,right,confirm,right,confirm,sort"
+shot m7-speedrun-new "$root/speedrun.toml" "$details,sort,options,confirm"
+shot m7-speedrun-delete "$root/speedrun.toml" "$details,sort,up,right,right,confirm"
 shot m5-favorite-replace "$root/cfg.toml" "$(printf ',options,confirm,right%.0s' {1..5}),options,confirm,down"
 shot m5-load-state "$root/cfg.toml" "nexttab,right,right,confirm,confirm,options,down,confirm"
 # Choose artwork: offline, without --artwork, the picker says it needs a SteamGridDB API key. This
