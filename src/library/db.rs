@@ -16,6 +16,7 @@ use super::FoundGame;
 use crate::cores::{ScreenLayout, WiiController};
 use crate::speedrun::live::{Bindings, Control};
 use crate::systems;
+use crate::timer_window::Place;
 use crate::ui::cover::ShowPlaytime;
 use crate::ui::gfx::WindowMode;
 use crate::ui::grid;
@@ -954,6 +955,17 @@ impl Library {
 
     pub fn set_last_fullscreen(&self, fullscreen: bool) -> Result<(), DbError> {
         self.set_setting("last_fullscreen", if fullscreen { "1" } else { "0" })
+    }
+
+    /// Where the Timer Window last was (FR-RUN-9), if it ever closed.
+    pub fn timer_window(&self) -> Result<Option<Place>, DbError> {
+        Ok(self
+            .setting("timer_window")?
+            .and_then(|s| Place::from_setting(&s)))
+    }
+
+    pub fn set_timer_window(&self, place: Place) -> Result<(), DbError> {
+        self.set_setting("timer_window", &place.to_setting())
     }
 
     fn setting(&self, key: &str) -> Result<Option<String>, DbError> {

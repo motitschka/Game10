@@ -1054,6 +1054,12 @@ fn run(nav: &mut Nav) -> Option<&mut LiveRun> {
     running(nav)?.run.as_mut()
 }
 
+/// The running session's Run, if it is one, and its Game's Display Title, for the Timer Window.
+pub fn timed(nav: &mut Nav) -> Option<(&str, &mut LiveRun)> {
+    let session = running(nav)?;
+    Some((&session.title, session.run.as_mut()?))
+}
+
 /// Whether a Game runs on `nav` without the Pause Menu: it then takes no menu input, as it reads
 /// the keyboard itself.
 pub fn playing(nav: &mut Nav) -> bool {
@@ -4412,6 +4418,82 @@ mod tests {
         assert!(
             colours.len() > 1,
             "the renderer shows a single colour: {colours:?}"
+        );
+    }
+
+    /// FR-RUN-9 beside a Core that draws with OpenGL: opening, drawing and closing the Timer Window
+    /// leaves the renderer's context current with its vsync on, and the Game's picture as it was.
+    /// A second Timer Window opens while the Core has its context, too.
+    #[test]
+    #[ignore = "needs /home/matei/Panthalassa/.testdata"]
+    fn hw_dolphin_shows_its_picture_beside_the_timer_window_and_after_it() {
+        use crate::speedrun::files;
+        use crate::timer_window::TimerWindow;
+        use crate::ui::text::Fonts;
+        use sdl3::sys::video::{SDL_GL_GetCurrentContext, SDL_GL_GetSwapInterval, SDL_GL_SetSwapInterval};
+
+        let _serial = serial();
+        let (root, data, ctx, game) = dolphin_world("gc");
+        let (sdl, canvas) = offscreen_renderer();
+        let creator = canvas.texture_creator();
+        let mut gfx = Gfx::new(canvas, &creator, Fonts::new().unwrap());
+        let shot = data.path().join("shot.bmp");
+        let folder = files::folder(root.path(), "gc", Path::new(&game.rel_path));
+        let play = Play {
+            run: Some(files::create(&folder, "FCE", "Any%", &["One", "End"]).unwrap()),
+            ..Play::resume(game)
+        };
+        let frontend = gfx.gl_context().expect("the opengl renderer").1;
+        // SAFETY: a plain setter; the renderer's context is current.
+        assert!(unsafe { SDL_GL_SetSwapInterval(1) });
+        let mut session =
+            Session::start(&play, &ctx, gfx.gl_context(), None, Some(60.0)).unwrap_or_else(|e| panic!("{e}"));
+        session.run.as_mut().unwrap().panel_shown = false;
+        tick_n(&mut session, &mut gfx, 300);
+        assert_a_picture(&shown(&mut session, &mut gfx, &ctx, &shot), "booted");
+        let alone = shown_exactly(&mut session, &mut gfx, &ctx, &shot);
+
+        let untouched = |when: &str| {
+            let mut vsync = -2;
+            // SAFETY: plain queries, one with a live out-pointer.
+            let context = unsafe {
+                SDL_GL_GetSwapInterval(&mut vsync);
+                SDL_GL_GetCurrentContext()
+            };
+            assert_eq!((context, vsync), (frontend, 1), "{when}");
+        };
+        let mut timer = TimerWindow::new(&sdl.video().unwrap(), true);
+        let mut now = Instant::now();
+        for _ in 0..2 {
+            for _ in 0..60 {
+                let run = session.run.as_mut().unwrap();
+                timer.frame(Some(("FCE Ultra GX", run)), &ctx, now);
+                now += crate::timer_window::INTERVAL;
+                untouched("open");
+                tick_n(&mut session, &mut gfx, 1);
+                gfx.clear(crate::ui::theme::Colour::hex(0x000000));
+                session.draw(&mut gfx, &ctx);
+                gfx.present();
+            }
+            assert!(timer.is_open());
+            let open = shown_exactly(&mut session, &mut gfx, &ctx, &shot);
+            assert!(open == alone, "the picture beside the Timer Window");
+            let timer_shot = data.path().join("timer.bmp");
+            let run = session.run.as_mut().unwrap();
+            timer.save_bmp(Some(("FCE Ultra GX", run)), &timer_shot).unwrap();
+            assert!(fs::metadata(&timer_shot).unwrap().len() > 480 * 800 * 3);
+            timer.close(&ctx);
+            untouched("closed");
+            tick_n(&mut session, &mut gfx, 30);
+            let closed = shown_exactly(&mut session, &mut gfx, &ctx, &shot);
+            assert!(closed == alone, "the picture after the Timer Window");
+        }
+        session.save_slot(1).unwrap_or_else(|e| panic!("save: {e}"));
+        session.load_slot(1).unwrap_or_else(|e| panic!("load: {e}"));
+        tick_n(&mut session, &mut gfx, 30);
+        assert!(
+            shown_exactly(&mut session, &mut gfx, &ctx, &shot) == alone,
+            "a loaded state"
         );
     }
 }

@@ -7,9 +7,9 @@ use std::ffi::c_int;
 use sdl3::sys::video::{
     SDL_GL_CONTEXT_FLAGS, SDL_GL_CONTEXT_MAJOR_VERSION, SDL_GL_CONTEXT_MINOR_VERSION,
     SDL_GL_CONTEXT_PROFILE_COMPATIBILITY, SDL_GL_CONTEXT_PROFILE_CORE, SDL_GL_CONTEXT_PROFILE_MASK,
-    SDL_GL_CreateContext, SDL_GL_DestroyContext, SDL_GL_GetAttribute, SDL_GL_GetProcAddress,
-    SDL_GL_GetSwapInterval, SDL_GL_MakeCurrent, SDL_GL_SetAttribute, SDL_GL_SetSwapInterval, SDL_GLAttr,
-    SDL_GLContext,
+    SDL_GL_CreateContext, SDL_GL_DestroyContext, SDL_GL_GetAttribute, SDL_GL_GetCurrentContext,
+    SDL_GL_GetCurrentWindow, SDL_GL_GetProcAddress, SDL_GL_GetSwapInterval, SDL_GL_MakeCurrent,
+    SDL_GL_SetAttribute, SDL_GL_SetSwapInterval, SDL_GLAttr, SDL_GLContext, SDL_Window,
 };
 use sdl3::video::Window;
 
@@ -51,6 +51,42 @@ fn restore_vsync(vsync: Option<c_int>) {
         && !unsafe { SDL_GL_SetSwapInterval(vsync) }
     {
         eprintln!("panthalassa: can't restore vsync: {}", sdl3::get_error());
+    }
+}
+
+/// Remembers which OpenGL context is current, on which window and with which swap interval, and puts
+/// that back when dropped: for work on another window's renderer, which makes its own current.
+/// Making a renderer also sets the swap interval, which on Wayland is the whole process's.
+pub struct KeepCurrent {
+    window: *mut SDL_Window,
+    context: SDL_GLContext,
+    vsync: Option<c_int>,
+}
+
+impl KeepCurrent {
+    pub fn hold() -> KeepCurrent {
+        let mut vsync = 0;
+        // SAFETY: plain queries, the last with a live out-pointer.
+        unsafe {
+            KeepCurrent {
+                window: SDL_GL_GetCurrentWindow(),
+                context: SDL_GL_GetCurrentContext(),
+                vsync: SDL_GL_GetSwapInterval(&mut vsync).then_some(vsync),
+            }
+        }
+    }
+}
+
+impl Drop for KeepCurrent {
+    fn drop(&mut self) {
+        // SAFETY: the window and context were current, and only another window's were worked on
+        // since; both are null when none was, which makes none current.
+        if !unsafe { SDL_GL_MakeCurrent(self.window, self.context) } && !self.context.is_null() {
+            eprintln!("panthalassa: can't switch OpenGL contexts back: {}", sdl3::get_error());
+        }
+        if !self.context.is_null() {
+            restore_vsync(self.vsync);
+        }
     }
 }
 
@@ -202,7 +238,6 @@ mod real_core_tests {
     use sdl3::pixels::Color;
     use sdl3::render::{Canvas, create_renderer};
     use sdl3::sys::render::SDL_FlushRenderer;
-    use sdl3::sys::video::SDL_GL_GetCurrentContext;
     use tempfile::TempDir;
 
     use super::*;

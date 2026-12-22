@@ -73,9 +73,9 @@ pub fn draw(gfx: &mut Gfx<'_>, r: Rect, row_h: f32, game: &str, run: &LiveRun, n
         font: 20,
         delta_font: 18,
     };
-    let fit = ((r.h - HEADER_H - FOOTER_H) / row_h).max(0.0) as usize;
     let top = r.y + HEADER_H;
-    let t = top + rows(gfx, Rect { y: top, ..r }, fit, &look, timer) + 8.0;
+    rows(gfx, Rect { y: top, ..r }, fit(r, row_h), &look, timer);
+    let t = footer_top(r, row_h, run);
 
     gfx.fill_rect(Rect::new(left, t, w, 1.0), LINE);
     running_time(gfx, right, t + 92.0, timer.time(now), (80, 46));
@@ -95,14 +95,14 @@ pub fn draw(gfx: &mut Gfx<'_>, r: Rect, row_h: f32, game: &str, run: &LiveRun, n
         x += gfx.text(x, t + 212.0, &c.to_string(), style, Align::Left) + 1.5;
     }
     gfx.fill_round_rect(Rect::new(left, t + 224.0, w, 40.0), 20.0, SURFACE2);
-    let half = w / 2.0;
-    for (x, comparison) in [
-        (left, Comparison::PersonalBest),
-        (left + half, Comparison::SumOfBest),
-    ] {
+    for (half, comparison) in switch(r, t) {
         let on = timer.comparison == comparison;
         if on {
-            gfx.fill_round_rect(Rect::new(x + 4.0, t + 228.0, half - 8.0, 32.0), 16.0, ACCENT);
+            gfx.fill_round_rect(
+                Rect::new(half.x + 4.0, half.y + 4.0, half.w - 8.0, half.h - 8.0),
+                16.0,
+                ACCENT,
+            );
         }
         let style = if on {
             TextStyle::new(16, Weight::Bold, TEXT)
@@ -110,7 +110,7 @@ pub fn draw(gfx: &mut Gfx<'_>, r: Rect, row_h: f32, game: &str, run: &LiveRun, n
             TextStyle::new(16, Weight::Medium, MUTED)
         };
         gfx.text(
-            x + half / 2.0,
+            half.x + half.w / 2.0,
             t + 250.0,
             comparison.label(),
             style,
@@ -125,6 +125,34 @@ pub fn draw(gfx: &mut Gfx<'_>, r: Rect, row_h: f32, game: &str, run: &LiveRun, n
     x += chrome::glyph(gfx, x, t + 300.0, &run.key_label(Control::Split)) + 14.0;
     let split = TextStyle::new(16, Weight::Medium, MUTED);
     gfx.text(x, t + 306.0, "Split", split, Align::Left);
+}
+
+/// How many Splits, each `row_h` tall, the full panel has room for in `r`.
+fn fit(r: Rect, row_h: f32) -> usize {
+    ((r.h - HEADER_H - FOOTER_H) / row_h).max(0.0) as usize
+}
+
+/// Where what is below the full panel's Splits starts.
+fn footer_top(r: Rect, row_h: f32, run: &LiveRun) -> f32 {
+    r.y + HEADER_H + shown(run.timer().split_count(), fit(r, row_h)) as f32 * row_h + 8.0
+}
+
+/// The halves of the full panel's comparison switch in `r`, with its footer at `t`.
+fn switch(r: Rect, t: f32) -> [(Rect, Comparison); 2] {
+    let half = (r.w - 48.0) / 2.0;
+    let at = |x| Rect::new(x, t + 224.0, half, 40.0);
+    [
+        (at(r.x + 24.0), Comparison::PersonalBest),
+        (at(r.x + 24.0 + half), Comparison::SumOfBest),
+    ]
+}
+
+/// The comparison a click at (`x`, `y`) chooses in the panel [`draw`] drew with the same `r` and
+/// `row_h`; `None` beside its switch.
+pub fn comparison_at(r: Rect, row_h: f32, run: &LiveRun, x: f32, y: f32) -> Option<Comparison> {
+    let halves = switch(r, footer_top(r, row_h, run));
+    let hit = halves.into_iter().find(|(half, _)| half.contains(x, y));
+    hit.map(|(_, comparison)| comparison)
 }
 
 /// Draws the compact panel at the top of `r`, [`compact_height`] tall. The time it compares with is
@@ -231,10 +259,15 @@ fn rows(gfx: &mut Gfx<'_>, r: Rect, fit: usize, look: &RowLook, timer: &Timer) -
     shown.len() as f32 * look.h
 }
 
-/// Which of `total` Splits show in `fit` rows, at least two, once `done` of them are done: the ones
-/// around the current Split, then always the last.
+/// How many of `total` Splits show in `fit` rows: at least two, if there are.
+fn shown(total: usize, fit: usize) -> usize {
+    fit.max(2).min(total)
+}
+
+/// Which of `total` Splits show in `fit` rows once `done` of them are done: the ones around the
+/// current Split, then always the last.
 fn visible(total: usize, done: usize, fit: usize) -> Vec<usize> {
-    let fit = fit.max(2).min(total);
+    let fit = shown(total, fit);
     let start = done.saturating_sub((fit - 1) / 2).min(total - fit);
     (start..start + fit - 1).chain([total - 1]).collect()
 }
