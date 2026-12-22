@@ -15,7 +15,7 @@ Cores: [roadmap-external-systems.md](roadmap-external-systems.md),
 | M9 | Switch: Restart and Delete save data | S1 to S3 done; review left | `m9-switch-saves` |
 | M10 | PS3 inside Panthalassa | Not started | `m10-ps3` |
 | M11 | PS4 inside Panthalassa | Not started | `m11-ps4` |
-| M12 | Wii U inside Panthalassa | W1 done: Wii U Games start one after another and restart; W2 next | `m12-wiiu` |
+| M12 | Wii U inside Panthalassa | W1 done; W2 started: the Core can show the GamePad's screen, nothing built yet | `m12-wiiu` |
 | M13 | Switch: a Core of our own | Merged into `main` (2026-11-23); manual checks left | `m13-switch-core` |
 
 The owner's order for the new Systems is PS3, then PS4, then Wii U. M9 doesn't depend on them, and
@@ -312,6 +312,22 @@ touch weren't tried.
   the first to 1,569 MB after the fifth, about 310 MB each, most of it in one 4.6 GB address range per
   start. Without `RTLD_NODELETE` it was about the same. Retail Games touch more memory and may keep
   more; not measured.
+- **W2, what the Core offers (2026-12-22):** it can show the GamePad's screen, so W2 can be built.
+  Tried on the real Core with Tank Trap and DrawU, changing the options during play:
+  `cemu_screen_layout1` takes `Default Screen` (the TV), `GamePad Screen`, `Side by Side`, `Top Bottom`
+  and `Picture in Picture`, and `cemu_drc_position` (`normal`, `swapped`) swaps the two screens. Both
+  change the picture at once.
+  - The frame with both screens stays 1280×720, so neither is at full size. Side by Side: the first
+    screen 1024×576 at the top left, the second 256×144 at the bottom right. Top Bottom: 1280×504 above
+    1280×216, both squeezed. Picture in Picture covers a corner of the first screen. No layout has both
+    at the same size. GamePad Screen alone comes at its own size (854×480 in DrawU, 1920×1080 in Tank
+    Trap).
+  - Touch, read in the Core's source (WizzardSK/cemu-libretro) and **not yet seen to work**: it takes
+    `RETRO_DEVICE_POINTER` over the whole frame, inside the GamePad's part only. With the TV alone it
+    takes the whole picture as the GamePad, so Panthalassa must send no touch then. It has no right-stick
+    cursor of its own, but draws an arrow where the pointer moves unpressed.
+  - DrawU draws with the d-pad, not by touch. Tank Trap's title takes touch: off its menu, a touch
+    drops material where it is made.
 - Settings → Cores has one line per Core now and holds fifteen; a sixteenth needs a new layout.
 - The emulator mockups (03, 09, 10, 18, 26, 27) still show Wii U with Cemu as its Standalone Emulator,
   and the README still lists it so: both are W3's.
