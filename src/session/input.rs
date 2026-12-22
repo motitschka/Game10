@@ -132,6 +132,22 @@ pub const ALL_BUTTONS: [Pad; 15] = [
     Pad::Guide,
 ];
 
+/// Buttons only some pads have and no Core has a button for: only the speedrun timer reads them, as
+/// its Split button. Misc1 is Share or Capture.
+pub const EXTRA_BUTTONS: [Pad; 11] = [
+    Pad::Misc1,
+    Pad::Misc2,
+    Pad::Misc3,
+    Pad::Misc4,
+    Pad::Misc5,
+    Pad::Misc6,
+    Pad::RightPaddle1,
+    Pad::LeftPaddle1,
+    Pad::RightPaddle2,
+    Pad::LeftPaddle2,
+    Pad::Touchpad,
+];
+
 /// Half an axis' travel: sticks and triggers past it count as pressed.
 const HALF: i16 = i16::MAX / 2;
 
@@ -400,7 +416,8 @@ impl PauseTrigger {
     }
 }
 
-fn is_chord(pad: &PadState) -> bool {
+/// Whether a pad holds Select+Start.
+pub fn is_chord(pad: &PadState) -> bool {
     pad.is_pressed(Pad::Back) && pad.is_pressed(Pad::Start)
 }
 

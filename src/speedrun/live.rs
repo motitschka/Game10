@@ -10,7 +10,7 @@ use sdl3::keyboard::Scancode;
 
 use super::files;
 use super::timer::{Comparison, Phase, Timer};
-use crate::session::input::PadState;
+use crate::session::input::{PadState, is_chord};
 use crate::session::saves;
 
 /// A second press of Split this soon after the last one is taken for a bounce and ignored.
@@ -25,8 +25,9 @@ pub enum Control {
     Reset,
 }
 
-/// Which keys and which controller button are the timer's: the one place they are listed.
-#[derive(Debug, Clone, Copy)]
+/// Which keys and which controller button are the timer's: the one place they are listed. Settings →
+/// Speedrun controls changes them (see [`super::bindings`]).
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Bindings {
     pub keys: [(Scancode, Control); 4],
     /// Splits, and never reaches the Game during a Run.
@@ -93,6 +94,11 @@ impl LiveRun {
         })
     }
 
+    /// The same Run, driven by `bindings` rather than the defaults.
+    pub fn with_bindings(self, bindings: Bindings) -> LiveRun {
+        LiveRun { bindings, ..self }
+    }
+
     pub fn timer(&self) -> &Timer {
         &self.timer
     }
@@ -138,10 +144,11 @@ impl LiveRun {
         }
     }
 
-    /// `pads` as the Game may see them: without the Split button.
+    /// `pads` as the Game may see them: without the Split button. Select+Start keeps both, so it
+    /// opens the Pause Menu even when Select splits; it never reaches the Core either way.
     pub fn for_game(&self, pads: &[(usize, PadState)]) -> Vec<(usize, PadState)> {
         let mut pads = pads.to_vec();
-        for (_, pad) in &mut pads {
+        for (_, pad) in pads.iter_mut().filter(|(_, pad)| !is_chord(pad)) {
             pad.release(self.bindings.pad_split);
         }
         pads
@@ -313,6 +320,40 @@ mod tests {
         assert_eq!(bench.times()[0], ms(1000));
         let seen = bench.run.for_game(&[(1, pad)])[0].1;
         assert!(seen.is_pressed(Pad::South) && !seen.is_pressed(Pad::Misc1));
+    }
+
+    #[test]
+    fn a_changed_key_and_button_split_and_the_old_ones_no_longer_do() {
+        let root = tempfile::tempdir().unwrap();
+        let library = || crate::library::db::Library::open_in(root.path()).unwrap();
+        let mut bindings = Bindings::default();
+        bindings.set_key(Control::Split, Scancode::P).unwrap();
+        bindings.set_pad_split(Pad::Back).unwrap();
+        library().set_speedrun_controls(&bindings).unwrap();
+
+        let mut bench = Bench::new();
+        bench.run = bench.run.with_bindings(library().speedrun_controls().unwrap());
+        let press = |bench: &mut Bench, button, millis| {
+            let mut pad = PadState::default();
+            pad.press(button);
+            let now = bench.at(millis);
+            bench.run.poll(&[(0, pad)], |_| false, now, UNIX_EPOCH);
+            bench.run.poll(&[], |_| false, now, UNIX_EPOCH);
+        };
+        bench.key(Scancode::Kp1, 0);
+        press(&mut bench, Pad::Misc1, 500);
+        assert_eq!(bench.run.timer.phase(), Phase::Ready);
+        bench.key(Scancode::P, 1000);
+        press(&mut bench, Pad::Back, 2000);
+        assert_eq!(bench.times(), [ms(1000), None, None]);
+
+        let mut pad = PadState::default();
+        pad.press(Pad::Back);
+        pad.press(Pad::Misc1);
+        let seen = bench.run.for_game(&[(0, pad)])[0].1;
+        assert!(!seen.is_pressed(Pad::Back) && seen.is_pressed(Pad::Misc1));
+        pad.press(Pad::Start);
+        assert!(is_chord(&bench.run.for_game(&[(0, pad)])[0].1), "still pauses");
     }
 
     #[test]

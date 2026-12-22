@@ -200,14 +200,10 @@ fn apply_keyboard_stick(
 /// itself is pure and tested in `session::input`.
 pub fn pad_state(gamepad: &Gamepad) -> PadState {
     let mut state = PadState::default();
-    for button in input::ALL_BUTTONS {
+    for button in input::ALL_BUTTONS.into_iter().chain(input::EXTRA_BUTTONS) {
         if gamepad.button(button) {
             state.press(button);
         }
-    }
-    // Share or Capture, which no Core has a button for: only the speedrun timer reads it.
-    if gamepad.button(PadButton::Misc1) {
-        state.press(PadButton::Misc1);
     }
     state.left_x = gamepad.axis(Axis::LeftX);
     state.left_y = gamepad.axis(Axis::LeftY);
@@ -335,6 +331,7 @@ impl Session {
             });
         }
         let run = play.run.clone().map(LiveRun::new).transpose();
+        let run = run.map(|run| run.map(|run| run.with_bindings(ctx.speedrun_controls)));
         let run = run.map_err(|message| StartError {
             title: RUN_FAILED_TITLE,
             message,

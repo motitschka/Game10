@@ -90,6 +90,11 @@ pub trait Screen {
     fn takes_tabs(&self) -> bool {
         false
     }
+    /// While the top screen returns true, each key and controller button pressed comes as an
+    /// [`Input::Press`] and does nothing else, and sticks do nothing.
+    fn captures(&self) -> bool {
+        false
+    }
     /// While the top screen returns true, controller buttons and sticks don't become menu
     /// [`Input`]s; keyboard and mouse still do.
     fn raw_controller(&self) -> bool {

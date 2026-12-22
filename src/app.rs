@@ -25,13 +25,14 @@ use crate::library::watch::LibraryWatcher;
 use crate::screens;
 use crate::session::input::{self, Mouse, Ports};
 use crate::session::sdl;
+use crate::speedrun::live::Bindings;
 use crate::ui::chrome::{self, TopBar};
 use crate::ui::controls::{ControlEvent, Controls, StickAxis};
 use crate::ui::cover::ShowPlaytime;
 use crate::ui::gfx::{Gfx, Layer, WindowMode};
 use crate::ui::grid;
 use crate::ui::hit;
-use crate::ui::input::{Action, ButtonStyle, Input, InputKind, Pointer, TextInput, button_action};
+use crate::ui::input::{Action, ButtonStyle, Input, InputKind, Pointer, Press, TextInput, button_action};
 use crate::ui::nav::{Flow, Hits, Nav};
 use crate::ui::text::Fonts;
 use crate::ui::theme::Colour;
@@ -114,6 +115,10 @@ fn open_library(ctx: &mut Ctx, config: &Config) -> Result<(), String> {
     ctx.home_shelves = ctx.library.home_shelves().unwrap_or_else(|e| {
         eprintln!("panthalassa: can't read Home's Shelves: {e}");
         HomeShelves::DEFAULT
+    });
+    ctx.speedrun_controls = ctx.library.speedrun_controls().unwrap_or_else(|e| {
+        eprintln!("panthalassa: can't read the Speedrun controls: {e}");
+        Bindings::default()
     });
     ctx.load_screen_layouts();
     Ok(())
@@ -485,7 +490,7 @@ fn shot_inputs(
         }
         match i {
             Input::Action(_) => view.kind = InputKind::Controller,
-            Input::Text(_) => view.kind = InputKind::Keyboard,
+            Input::Text(_) | Input::Press(_) => view.kind = InputKind::Keyboard,
             Input::Pointer(p) => {
                 view.kind = InputKind::Keyboard;
                 if let Pointer::Move { x, y } = p {
@@ -735,6 +740,8 @@ enum Feed {
     Quit,
     /// What happened, at what time in milliseconds.
     Control(u64, ControlEvent),
+    /// A key pressed, which [`ControlEvent`] knows only by what the layout has on it.
+    Key(u64, Scancode, ControlEvent),
     Typed(String),
     Input(Input),
     /// A sideways wheel, for [`Screen::side_wheel`](crate::ui::nav::Screen::side_wheel).
@@ -770,12 +777,28 @@ fn feed(
     let mut inputs = Vec::new();
     for feed in feeds {
         controls.text = wants_text(nav);
-        controls.raw = nav.top().raw_controller();
+        let captures = !sdl::playing(nav) && nav.top().captures();
+        controls.raw = captures || nav.top().raw_controller();
         controls.style = ctx.button_style;
         let repeat = matches!(feed, Feed::Repeat(_));
         match feed {
             Feed::Quit => return Flow::Quit,
-            Feed::Control(at, event) => controls.handle(at, event, &mut inputs),
+            Feed::Key(_, key, ControlEvent::KeyDown { repeat, .. }) if captures => {
+                controls.kind = InputKind::Keyboard;
+                if !repeat {
+                    inputs.push(Input::Press(Press::Key(key)));
+                }
+            }
+            Feed::Control(_, ControlEvent::PadButtonDown { button, .. }) if captures => {
+                controls.kind = InputKind::Controller;
+                inputs.push(Input::Press(Press::Pad(button)));
+            }
+            // The press it waits for may never come now, nor the Back that would leave it.
+            Feed::Control(at, event @ ControlEvent::PadRemoved { .. }) if captures => {
+                controls.handle(at, event, &mut inputs);
+                inputs.push(Input::Action(Action::Back));
+            }
+            Feed::Control(at, event) | Feed::Key(at, _, event) => controls.handle(at, event, &mut inputs),
             Feed::Typed(text) => controls.typed(&text, &mut inputs),
             Feed::Input(input) => {
                 // The mouse shows keyboard glyphs; set here, in event order with the keys and
@@ -956,15 +979,22 @@ impl InputState {
             }
             Event::KeyDown {
                 keycode: Some(key),
+                scancode,
                 repeat,
                 keymod,
                 ..
-            } => ControlEvent::KeyDown {
-                key,
-                repeat,
-                ctrl: keymod.intersects(Mod::LCTRLMOD | Mod::RCTRLMOD),
-                shift: keymod.intersects(Mod::LSHIFTMOD | Mod::RSHIFTMOD),
-            },
+            } => {
+                let down = ControlEvent::KeyDown {
+                    key,
+                    repeat,
+                    ctrl: keymod.intersects(Mod::LCTRLMOD | Mod::RCTRLMOD),
+                    shift: keymod.intersects(Mod::LSHIFTMOD | Mod::RSHIFTMOD),
+                };
+                match scancode {
+                    Some(scancode) => return Some(Feed::Key(sdl3::timer::ticks(), scancode, down)),
+                    None => down,
+                }
+            }
             Event::KeyUp {
                 keycode: Some(key), ..
             } => ControlEvent::KeyUp { key },
@@ -1399,6 +1429,105 @@ mod tests {
         let right = Input::Action(Action::Right);
         assert_eq!(*log.borrow(), [(right, false), (right, true)]);
         assert!(!ctx.repeat);
+    }
+
+    #[test]
+    fn the_saved_speedrun_controls_are_there_from_the_next_start() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = Config {
+            games_root: dir.path().join("Games"),
+        };
+        let start = || {
+            let mut ctx = Ctx::empty();
+            ctx.data_dir = dir.path().join("data");
+            open_library(&mut ctx, &config).unwrap();
+            ctx
+        };
+        let mut ctx = start();
+        let mut bindings = Bindings::default();
+        bindings.set_pad_split(Button::North).unwrap();
+        ctx.set_speedrun_controls(bindings);
+        drop(ctx);
+        assert_eq!(start().speedrun_controls, bindings);
+    }
+
+    /// Settings over a root screen, waiting for a new key for Split.
+    fn capturing(ctx: &mut Ctx) -> Nav {
+        let mut nav = Nav::single(Box::new(crate::screens::Stub::new("Home")));
+        nav.push(Box::new(crate::screens::Settings::new()));
+        for action in [Action::Down; 7]
+            .into_iter()
+            .chain([Action::Right, Action::Confirm])
+        {
+            nav.handle(Input::Action(action), &Hits::default(), ctx);
+        }
+        assert!(nav.top().captures());
+        nav
+    }
+
+    /// While a key is captured, keys and buttons come as pressed and never act in the menus, and
+    /// the press that ends the capture doesn't either, however long it is held.
+    #[test]
+    fn a_capture_gets_the_presses_themselves() {
+        let mut ctx = Ctx::empty();
+        let mut nav = capturing(&mut ctx);
+        let mut controls = Controls::new(InputKind::Controller);
+        let key = |key, scancode, repeat| {
+            let (ctrl, shift) = (false, false);
+            let event = ControlEvent::KeyDown {
+                key,
+                repeat,
+                ctrl,
+                shift,
+            };
+            Feed::Key(0, scancode, event)
+        };
+        let pad = JoystickId::new(1);
+        let feeds = [
+            key(Keycode::Return, Scancode::Return, true), // Still held from opening the capture.
+            Feed::Control(
+                0,
+                ControlEvent::PadButtonDown {
+                    pad,
+                    button: Button::DPadDown,
+                },
+            ),
+            // Options in the menus.
+            key(Keycode::F, Scancode::F, false),
+            key(Keycode::F, Scancode::F, true),
+            Feed::Repeat(5000),
+        ];
+        let flow = feed(
+            &mut controls,
+            feeds,
+            &mut nav,
+            &Hits::default(),
+            &mut ctx,
+            String::new,
+            |_, _| {},
+        );
+        assert_eq!(flow, Flow::Continue);
+        assert_eq!(ctx.speedrun_controls.keys[0].0, Scancode::F);
+        let depth = nav.depth();
+        assert_eq!((nav.top().title(), depth), ("Settings", 2));
+    }
+
+    #[test]
+    fn a_capture_ends_when_a_controller_is_unplugged_or_the_window_closes() {
+        let mut ctx = Ctx::empty();
+        let mut nav = capturing(&mut ctx);
+        let mut controls = Controls::new(InputKind::Controller);
+        let mut feed = |feeds: Vec<Feed>, nav: &mut Nav| {
+            let hits = Hits::default();
+            feed(&mut controls, feeds, nav, &hits, &mut ctx, String::new, |_, _| {})
+        };
+        assert_eq!(feed(vec![Feed::Quit], &mut nav), Flow::Quit);
+        let pad = JoystickId::new(1);
+        let removed = || Feed::Control(0, ControlEvent::PadRemoved { pad });
+        // The second one finds no capture, and leaves Settings open.
+        assert_eq!(feed(vec![removed(), removed()], &mut nav), Flow::Continue);
+        let depth = nav.depth();
+        assert_eq!((nav.top().title(), depth), ("Settings", 2));
     }
 
     /// Ctrl+V arrives as a plain `Action::Paste`: `feed` reads the clipboard through the closure

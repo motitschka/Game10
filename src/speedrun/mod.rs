@@ -6,6 +6,7 @@
 //! [`files::record`], which gives back the Category to make the next Timer from.
 
 mod best;
+pub mod bindings;
 mod category;
 pub mod files;
 pub mod live;

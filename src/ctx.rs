@@ -10,6 +10,7 @@ use crate::emulators::Emulators;
 use crate::library::db::{DbError, GameRow, HomeShelves, Library};
 use crate::library::scan;
 use crate::session::input::PadState;
+use crate::speedrun::live::Bindings;
 use crate::systems::{SYSTEMS, System};
 use crate::ui::cover::ShowPlaytime;
 use crate::ui::gfx::WindowMode;
@@ -96,6 +97,9 @@ pub struct Ctx {
     /// Which Shelf each of Home's slots holds (FR-HOME-2); `app.rs` loads it from the library at
     /// start, and Home follows a change from its next frame.
     pub home_shelves: HomeShelves,
+    /// The speedrun timer's keys and Split button (FR-RUN-5); `app.rs` loads them from the library at
+    /// start, and a Run takes them as it starts.
+    pub speedrun_controls: Bindings,
     /// How each two-screen System shows its screens, by System id; `app.rs` loads them from the
     /// library at start ([`Ctx::load_screen_layouts`]), and a change is saved as it is made. A
     /// System not in it has Large and small.
@@ -164,6 +168,7 @@ impl Ctx {
             games_per_row: grid::DEFAULT_PER_ROW,
             show_playtime: ShowPlaytime::default(),
             home_shelves: HomeShelves::DEFAULT,
+            speedrun_controls: Bindings::default(),
             screen_layouts: HashMap::new(),
             emulators: Emulators::all_installed(),
             detect_emulators: Box::new(Emulators::detect),
@@ -227,6 +232,14 @@ impl Ctx {
         self.home_shelves = shelves;
         if let Err(e) = self.library.set_home_shelves(shelves) {
             eprintln!("panthalassa: can't save Home's Shelves: {e}");
+        }
+    }
+
+    /// Changes the speedrun timer's keys and Split button (FR-RUN-5) and saves them.
+    pub fn set_speedrun_controls(&mut self, bindings: Bindings) {
+        self.speedrun_controls = bindings;
+        if let Err(e) = self.library.set_speedrun_controls(&bindings) {
+            eprintln!("panthalassa: can't save the Speedrun controls: {e}");
         }
     }
 
