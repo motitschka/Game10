@@ -283,7 +283,12 @@ impl Ctx {
     pub fn scan_all(&mut self, now: i64) -> Result<(), DbError> {
         let mut changed = false;
         for system in &SYSTEMS {
-            let found = scan::scan_system(&self.games_root, system);
+            let mut found = scan::scan_system(&self.games_root, system);
+            if system.id == "switch" {
+                let mut files = self.library.switch_files()?;
+                files.sort_out(&self.games_root, &mut found);
+                changed |= self.library.set_switch_files(&files)?;
+            }
             changed |= self.library.sync_system(system.id, &found, now)?;
         }
         if changed {

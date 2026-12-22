@@ -13,7 +13,9 @@ use unicode_normalization::UnicodeNormalization;
 use unicode_normalization::char::is_combining_mark;
 
 use super::FoundGame;
+use super::switch_files::{SwitchFile, SwitchFiles};
 use crate::cores::{ScreenLayout, WiiController};
+use crate::session::switch_saves::Contents;
 use crate::systems;
 use crate::ui::cover::ShowPlaytime;
 use crate::ui::gfx::WindowMode;
@@ -52,6 +54,16 @@ const MIGRATIONS: &[&str] = &[
 ",
     "
     ALTER TABLE games ADD COLUMN release_date INTEGER;
+",
+    "
+    CREATE TABLE switch_files (
+        rel_path TEXT PRIMARY KEY,
+        size INTEGER NOT NULL,
+        modified INTEGER NOT NULL,
+        keys TEXT NOT NULL,
+        kind TEXT NOT NULL,
+        application INTEGER
+    );
 ",
 ];
 
@@ -528,6 +540,58 @@ impl Library {
         }
         tx.commit()?;
         Ok(changed)
+    }
+
+    /// What the last scan learned about each file in `switch/`.
+    pub fn switch_files(&self) -> Result<SwitchFiles, DbError> {
+        let mut stmt = self.conn.prepare(
+            "SELECT rel_path, size, modified, keys, kind, application FROM switch_files ORDER BY rel_path",
+        )?;
+        let files = stmt.query_map([], |r| {
+            let kind: String = r.get(4)?;
+            let application = r.get::<_, Option<i64>>(5)?.map(i64::cast_unsigned);
+            Ok(SwitchFile {
+                rel_path: r.get(0)?,
+                size: r.get(1)?,
+                modified: r.get(2)?,
+                keys: r.get(3)?,
+                contents: match (kind.as_str(), application) {
+                    ("update", Some(id)) => Contents::Update(id),
+                    ("add_on", _) => Contents::AddOn,
+                    _ => Contents::Game(application),
+                },
+            })
+        })?;
+        Ok(SwitchFiles(files.collect::<rusqlite::Result<_>>()?))
+    }
+
+    /// Replaces what is known about the files in `switch/`. Returns whether anything changed.
+    pub fn set_switch_files(&mut self, files: &SwitchFiles) -> Result<bool, DbError> {
+        if self.switch_files()? == *files {
+            return Ok(false);
+        }
+        let tx = self.conn.transaction()?;
+        tx.execute("DELETE FROM switch_files", [])?;
+        for f in &files.0 {
+            let (kind, application) = match f.contents {
+                Contents::Game(id) => ("game", id),
+                Contents::Update(id) => ("update", Some(id)),
+                Contents::AddOn => ("add_on", None),
+            };
+            tx.execute(
+                "INSERT INTO switch_files VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                params![
+                    f.rel_path,
+                    f.size,
+                    f.modified,
+                    f.keys,
+                    kind,
+                    application.map(u64::cast_signed)
+                ],
+            )?;
+        }
+        tx.commit()?;
+        Ok(true)
     }
 
     /// A Shelf's Games in its order, at most `limit` of them (Home uses `Some(SHELF_SIZE)`).

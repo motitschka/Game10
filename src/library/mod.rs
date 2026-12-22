@@ -2,6 +2,7 @@
 
 pub mod db;
 pub mod scan;
+pub mod switch_files;
 pub mod title;
 pub mod watch;
 

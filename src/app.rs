@@ -154,7 +154,11 @@ fn start_live_library(ctx: &mut Ctx) -> LibraryWatcher {
 /// The watcher on the Games Root, at the start and whenever Settings moves it. It scans every System
 /// in the background, then follows the folder.
 fn watch(ctx: &Ctx) -> LibraryWatcher {
-    LibraryWatcher::start(ctx.games_root.clone())
+    let switch_files = ctx.library.switch_files().unwrap_or_else(|e| {
+        eprintln!("panthalassa: {e}");
+        Default::default()
+    });
+    LibraryWatcher::start(ctx.games_root.clone(), switch_files)
 }
 
 /// Carries out First-run Setup's Finish (FR-CFG-4) as if Panthalassa had started with `config`: opens

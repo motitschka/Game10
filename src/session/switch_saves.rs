@@ -18,6 +18,11 @@ use aes::cipher::{BlockDecrypt, BlockEncrypt, KeyInit};
 const SECTOR: usize = 0x200;
 /// Content type of the NCA that holds the Game's code, and its program ID.
 const PROGRAM: u8 = 0;
+/// Content types of the NCAs an add-on (DLC) is made of: its description, and its data.
+const META: u8 = 1;
+const PUBLIC_DATA: u8 = 5;
+/// The bit an add-on's ID has on top of its application's, under a number counting up from 1.
+const ADD_ON: u64 = 0x1000;
 /// The bit an update's program ID has on top of its application's.
 const UPDATE: u64 = 0x800;
 /// The low bits an application ID never has. A multi-program Game's further programs count up in
@@ -28,22 +33,78 @@ const PROGRAM_BITS: u64 = 0x1FFF;
 const MAX_FILES: usize = 0x1000;
 const MAX_STRINGS: usize = 0x10_0000;
 
+/// What a Switch file holds, as its content headers say.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Contents {
+    /// Something to start, with its application ID when the file names exactly one. Also every file
+    /// that isn't an update or an add-on for sure.
+    Game(Option<u64>),
+    /// Nothing but an update of this application: every Program NCA in it is the update's.
+    Update(u64),
+    /// Nothing but add-on content (DLC), which has no Program NCA.
+    AddOn,
+}
+
+/// The player's `header_key`, read once for many files. No `Debug`: it holds the key.
+pub struct Keys(Xts);
+
+impl Keys {
+    pub fn read(prod_keys: &Path) -> Result<Keys, String> {
+        header_key(prod_keys).map(Keys)
+    }
+}
+
+/// What the `.nsp` or `.xci` at `file` holds. Any other kind of file is a Game without an ID.
+pub fn contents(file: &Path, keys: &Keys) -> Result<Contents, String> {
+    let Some(xci) = is_xci(file) else {
+        return Ok(Contents::Game(None));
+    };
+    let ncas = nca_headers(file, xci, &keys.0)?;
+    let mut programs = ncas.iter().filter(|n| n.content_type == PROGRAM).map(|n| n.id);
+    if let Some(first) = programs.next() {
+        let base = first & !PROGRAM_BITS;
+        let updates = |id: u64| id & (UPDATE | ADD_ON) == UPDATE && id & !PROGRAM_BITS == base;
+        if base != 0 && updates(first) && programs.all(updates) {
+            return Ok(Contents::Update(base));
+        }
+    } else if ncas.iter().any(|n| n.content_type == PUBLIC_DATA)
+        && ncas
+            .iter()
+            .all(|n| n.content_type == META || (n.content_type == PUBLIC_DATA && n.id & ADD_ON != 0))
+    {
+        return Ok(Contents::AddOn);
+    }
+    Ok(Contents::Game(application(&ncas)))
+}
+
 /// The application ID of the Switch Game file at `game`, read from its content headers with the
 /// `header_key` in `prod_keys`: the program ID it boots, without the update bit. `None` for homebrew
 /// (`.nro`, whose saves live on the emulated SD card), for other kinds of file, and when the file
 /// doesn't hold exactly one application, since the caller deletes what this names. The error names the file and the
 /// problem, and never holds the key.
 pub fn application_id(game: &Path, prod_keys: &Path) -> Result<Option<u64>, String> {
-    let extension = game
-        .extension()
-        .and_then(|e| e.to_str())
-        .map(str::to_ascii_lowercase);
-    let xci = match extension.as_deref() {
-        Some("nsp") => false,
-        Some("xci") => true,
-        _ => return Ok(None),
-    };
+    let Some(xci) = is_xci(game) else { return Ok(None) };
     let key = header_key(prod_keys)?;
+    Ok(application(&nca_headers(game, xci, &key)?))
+}
+
+/// Whether `file` is an `.xci` rather than an `.nsp`; `None` for any other kind of file.
+fn is_xci(file: &Path) -> Option<bool> {
+    match file.extension()?.to_str()?.to_ascii_lowercase().as_str() {
+        "nsp" => Some(false),
+        "xci" => Some(true),
+        _ => None,
+    }
+}
+
+/// An NCA's content type and program ID.
+struct Nca {
+    content_type: u8,
+    id: u64,
+}
+
+/// The headers of every NCA in the Game file at `game`.
+fn nca_headers(game: &Path, xci: bool, key: &Xts) -> Result<Vec<Nca>, String> {
     let file = File::open(game).map_err(|e| format!("Can't open {}: {e}", game.display()))?;
     let mut game = GameFile { file, path: game };
     let ncas = if xci {
@@ -51,7 +112,18 @@ pub fn application_id(game: &Path, prod_keys: &Path) -> Result<Option<u64>, Stri
     } else {
         game.file_list(0, b"PFS0", 0x18)?
     };
-    game.program_id(&key, &ncas)
+    game.headers(key, &ncas)
+}
+
+/// The application ID from the Program NCAs among `ncas`. suyu boots the lowest program ID and
+/// saves under it, so the others must be further programs or updates of that one; with a second
+/// application, or an ID no application has, the answer is `None`.
+fn application(ncas: &[Nca]) -> Option<u64> {
+    let programs = ncas.iter().filter(|n| n.content_type == PROGRAM);
+    let ids: Vec<u64> = programs.map(|n| n.id & !UPDATE).collect();
+    let one_application =
+        |&id: &u64| id != 0 && id & PROGRAM_BITS == 0 && ids.iter().all(|other| other & !PROGRAM_BITS == id);
+    ids.iter().min().copied().filter(one_application)
 }
 
 /// The folders holding the In-game Saves of application `id` in swigino's NAND under `save_dir`
@@ -249,11 +321,9 @@ impl GameFile<'_> {
         self.file_list(secure.offset, b"HFS0", 0x40)
     }
 
-    /// The application ID from the Program NCAs among `files`. suyu boots the lowest program ID and
-    /// saves under it, so the others must be further programs or updates of that one; with a second
-    /// application, or an ID no application has, the answer is `None`.
-    fn program_id(&mut self, key: &Xts, files: &[Entry]) -> Result<Option<u64>, String> {
-        let mut ids = Vec::new();
+    /// The decrypted headers of the NCAs among `files`.
+    fn headers(&mut self, key: &Xts, files: &[Entry]) -> Result<Vec<Nca>, String> {
+        let mut ncas = Vec::new();
         for nca in files
             .iter()
             .filter(|f| f.name.to_ascii_lowercase().ends_with(".nca"))
@@ -266,14 +336,12 @@ impl GameFile<'_> {
                     nca.name
                 )));
             }
-            if header[0x205] == PROGRAM {
-                ids.push(u64_at(&header[0x210..]) & !UPDATE);
-            }
+            ncas.push(Nca {
+                content_type: header[0x205],
+                id: u64_at(&header[0x210..]),
+            });
         }
-        let one_application = |&id: &u64| {
-            id != 0 && id & PROGRAM_BITS == 0 && ids.iter().all(|other| other & !PROGRAM_BITS == id)
-        };
-        Ok(ids.iter().min().copied().filter(one_application))
+        Ok(ncas)
     }
 }
 
@@ -294,7 +362,6 @@ pub(crate) mod tests {
         0x5a, 0x17, 0xc3, 0x09, 0x8e, 0x41, 0xf2, 0x6b, 0xd0, 0x33, 0x7c, 0xa5, 0x12, 0xe9, 0x84, 0x2f, 0x61,
         0xbe, 0x0d, 0x97, 0x3a, 0xc8, 0x55, 0xf0, 0x2e, 0x79, 0xa4, 0x1b, 0xd6, 0x63, 0x08, 0xcf,
     ];
-    const META: u8 = 1;
     const CONTROL: u8 = 2;
     const GAME_ID: u64 = 0x0100_ABCD_0001_0000;
 
@@ -374,6 +441,55 @@ pub(crate) mod tests {
     /// The bytes of an `.nsp` of application `id` that [`good_keys`] opens.
     pub(crate) fn nsp(id: u64) -> Vec<u8> {
         pfs0(&[("game.nca", nca(PROGRAM, id))])
+    }
+
+    /// The bytes of an `.nsp` holding only add-on content `id`, that [`good_keys`] opens.
+    pub(crate) fn add_on_nsp(id: u64) -> Vec<u8> {
+        pfs0(&[("a.cnmt.nca", nca(META, id)), ("b.nca", nca(PUBLIC_DATA, id))])
+    }
+
+    #[test]
+    fn only_a_file_of_nothing_but_an_update_or_add_ons_is_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let keys = Keys::read(&good_keys(dir.path())).unwrap();
+        let of = |ncas: &[(u8, u64)]| {
+            let names: Vec<String> = (0..ncas.len()).map(|i| format!("{i}.nca")).collect();
+            let files: Vec<_> = names
+                .iter()
+                .zip(ncas)
+                .map(|(name, &(kind, id))| (name.as_str(), nca(kind, id)))
+                .collect();
+            contents(&game_file(dir.path(), "G.nsp", &pfs0(&files)), &keys).unwrap()
+        };
+        let update = GAME_ID | UPDATE;
+        assert_eq!(
+            of(&[(CONTROL, update), (PROGRAM, update)]),
+            Contents::Update(GAME_ID)
+        );
+        assert_eq!(
+            of(&[(PROGRAM, update), (PROGRAM, update | 1)]),
+            Contents::Update(GAME_ID)
+        );
+        assert_eq!(of(&[(PROGRAM, GAME_ID)]), Contents::Game(Some(GAME_ID)));
+        assert_eq!(
+            of(&[(PROGRAM, GAME_ID), (PROGRAM, update)]),
+            Contents::Game(Some(GAME_ID)),
+            "a Game with its update inside"
+        );
+        assert_eq!(of(&[(PROGRAM, update), (PROGRAM, 0x4800)]), Contents::Game(None));
+        assert_eq!(
+            of(&[(PROGRAM, UPDATE)]),
+            Contents::Game(None),
+            "an update of nothing"
+        );
+        let add_on = GAME_ID | 0x1001;
+        assert_eq!(of(&[(META, add_on), (PUBLIC_DATA, add_on)]), Contents::AddOn);
+        assert_eq!(of(&[(META, add_on)]), Contents::Game(None));
+        assert_eq!(of(&[(PUBLIC_DATA, GAME_ID)]), Contents::Game(None));
+        assert_eq!(
+            of(&[(PUBLIC_DATA, add_on), (CONTROL, add_on)]),
+            Contents::Game(None)
+        );
     }
 
     /// An XCI whose root HFS0 at 0x1000 holds `partitions`.

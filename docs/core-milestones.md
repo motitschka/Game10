@@ -17,6 +17,7 @@ Cores: [roadmap-external-systems.md](roadmap-external-systems.md),
 | M11 | PS4 inside Panthalassa | Not started | `m11-ps4` |
 | M12 | Wii U inside Panthalassa | Not started | `m12-wiiu` |
 | M13 | Switch: a Core of our own | Merged into `main` (2026-11-23); manual checks left | `m13-switch-core` |
+| M14 | Switch: update files | U1 of U3 done; proposed, default yes in [plan.md](plan.md) | `m14-switch-updates` |
 
 The owner's order for the new Systems is PS3, then PS4, then Wii U. M9 doesn't depend on them, and
 they don't depend on it. M10 to M12 don't depend on each other either: what they share, Embedded
@@ -451,3 +452,38 @@ commits in `swigino/` rather than added to a patch file. F3 and F4 don't block M
   the Setup and Play download screens with the real network (manual checks, section 10).
 - If this works, M11's shadPS4 Core, now planned as `patches/shadps4/`, could follow the same route.
   That is M11's call.
+
+---
+
+## M14 — Switch: update files
+
+**Goal:** An update file (`.nsp`, `.xci`) in `<Games Root>/switch/` no longer shows up as a Game of
+its own, and Panthalassa starts the Game it belongs to with its newest update. In Rust only: swigino
+already takes one update path (`SUYU_LIBRETRO_UPDATE_PATH`). Proposed; default yes in
+[plan.md](plan.md). Installing add-ons (DLC) is out of scope, since the Core doesn't take them.
+
+**Scope**
+- **U1 The library:** the scan tells updates and add-ons from Games, by their content headers with the
+  player's `prod.keys`, else by the ID in brackets in the name, and leaves them out.
+- **U2 The start:** the Game's newest update goes to the Core, and Restart game uses the same one. The
+  Details Page names it. When the Core refuses it, a Message names the file and offers to play without.
+- **U3 Docs:** the requirement, manual checks, README and CHANGELOG.
+
+**Done when**
+- With two updates beside a Game, only the Game is listed, and it starts with the newer one; the next
+  Game started, without an update, gets none.
+- A file that turns out to be a Game after all is back with its Playtime and favorite.
+- On the owner's machine: a real Game with an update runs as the updated version, with their own keys
+  (manual check).
+- Every earlier check still passes (tests, real-Core tests, smoke shots).
+
+**Notes**
+- **U1 done (2026-12-22).** `library::switch_files` sorts the files out after each scan, and the
+  library keeps what each one holds in `switch_files`, by path, size, time and the size and time of
+  `prod.keys`, so only new and changed files are read, and all of them once the keys change. That is at
+  the next scan of `switch/`: `bios/` isn't watched. An update is left out only while its Game is
+  there; alone, it stays listed as before. Without keys an add-on stays listed too, and an update
+  whose Game has no ID in its name. The newest update is the one with the highest `[v…]` in its name;
+  files without one come after those, by time. Checked with made-up files and keys only.
+- **Left for U2:** nothing uses `SwitchFiles::newest_update` and `SwitchFiles::is_update` yet, so an
+  update is only left out, not played, until then.

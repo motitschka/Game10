@@ -16,6 +16,7 @@ use notify::{Event, EventKind, RecommendedWatcher, RecursiveMode, Watcher};
 use super::FoundGame;
 use super::db::{DbError, Library};
 use super::scan::{scan_system, system_for_path};
+use super::switch_files::SwitchFiles;
 use crate::systems::{SYSTEMS, System};
 
 /// How long a System's folder must stay quiet before it is rescanned, so a burst of changes
@@ -39,6 +40,8 @@ pub struct LibraryWatcher {
 struct Scanned {
     system: &'static str,
     games: Vec<FoundGame>,
+    /// What the scan learned about the files in `switch/`; `None` for every other System.
+    switch_files: Option<SwitchFiles>,
 }
 
 /// What the worker thread receives: changes from the folder watcher, or the order to stop.
@@ -50,8 +53,9 @@ enum Msg {
 impl LibraryWatcher {
     /// Starts the worker thread: it scans every System in System Order, one result per System,
     /// then watches the Games Root. A missing Games Root scans as empty, and is watched and
-    /// rescanned once it appears.
-    pub fn start(games_root: PathBuf) -> LibraryWatcher {
+    /// rescanned once it appears. `switch_files` is what the library knows about the files in
+    /// `switch/` ([`Library::switch_files`]), so that only new and changed ones are read.
+    pub fn start(games_root: PathBuf, switch_files: SwitchFiles) -> LibraryWatcher {
         let (inbox, messages) = mpsc::channel();
         let (finished, results) = mpsc::channel();
         let changes = inbox.clone();
@@ -66,6 +70,7 @@ impl LibraryWatcher {
                     messages,
                     finished,
                     pending: HashMap::new(),
+                    switch_files,
                     warned: false,
                 };
                 // The worker only returns once told to stop; the folder watcher stops with it.
@@ -84,7 +89,13 @@ impl LibraryWatcher {
     /// the UI thread. Returns whether any view changed. A scan that fails to apply is kept and
     /// applied first at the next call.
     pub fn poll(&mut self, library: &mut Library, now: i64) -> Result<bool, DbError> {
-        self.apply(|scanned| library.sync_system(scanned.system, &scanned.games, now))
+        self.apply(|scanned| {
+            let mut changed = library.sync_system(scanned.system, &scanned.games, now)?;
+            if let Some(files) = &scanned.switch_files {
+                changed |= library.set_switch_files(files)?;
+            }
+            Ok(changed)
+        })
     }
 
     /// [`poll`](Self::poll), with the step that applies one scan passed in.
@@ -128,6 +139,7 @@ struct Worker {
     finished: Sender<Scanned>,
     /// Systems waiting for a rescan, by id, with the time of their latest change.
     pending: HashMap<&'static str, Instant>,
+    switch_files: SwitchFiles,
     warned: bool,
 }
 
@@ -317,12 +329,17 @@ impl Worker {
         Ok(())
     }
 
-    fn scan(&self, system: &'static System) {
-        let games = scan_system(&self.root, system);
+    fn scan(&mut self, system: &'static System) {
+        let mut games = scan_system(&self.root, system);
+        let switch_files = (system.id == "switch").then(|| {
+            self.switch_files.sort_out(&self.root, &mut games);
+            self.switch_files.clone()
+        });
         // A send only fails once the LibraryWatcher is gone, and then a Stop is on its way.
         let _ = self.finished.send(Scanned {
             system: system.id,
             games,
+            switch_files,
         });
     }
 }
@@ -403,7 +420,7 @@ mod tests {
 
     /// Starts a watcher on `root` and applies its whole startup scan, one result per System.
     fn started(root: &Path) -> (LibraryWatcher, Library) {
-        let watcher = LibraryWatcher::start(root.to_owned());
+        let watcher = LibraryWatcher::start(root.to_owned(), SwitchFiles::default());
         let mut library = Library::open_in_memory().unwrap();
         let deadline = Instant::now() + DEADLINE;
         for system in &SYSTEMS {
@@ -422,7 +439,7 @@ mod tests {
         let root = TempDir::new().unwrap();
         touch(&root.path().join("snes/Super Mario World (USA).sfc"));
         touch(&root.path().join("gba/Golden Sun (Europe).gba"));
-        let mut watcher = LibraryWatcher::start(root.path().to_owned());
+        let mut watcher = LibraryWatcher::start(root.path().to_owned(), SwitchFiles::default());
         let mut library = Library::open_in_memory().unwrap();
 
         poll_until(&mut watcher, &mut library, |l| {
@@ -607,7 +624,7 @@ mod tests {
     fn a_scan_that_fails_to_apply_is_retried_at_the_next_poll() {
         let root = TempDir::new().unwrap();
         touch(&root.path().join("snes/Chrono Trigger (USA).sfc"));
-        let mut watcher = LibraryWatcher::start(root.path().to_owned());
+        let mut watcher = LibraryWatcher::start(root.path().to_owned(), SwitchFiles::default());
         let mut library = Library::open_in_memory().unwrap();
 
         // The snes scan fails to apply once, as if the database were busy.
