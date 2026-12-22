@@ -1,5 +1,7 @@
 # Panthalassa Milestones
 
+What comes next, and in which order, is in [plan.md](plan.md).
+
 The build order for v1 (M1–M6), PS2, 3DS, GameCube and Wii inside Panthalassa (M8, a 0.2.0 beta), the road from the first beta to version 1.0 (B1–B3), and then the speedrun timer (M7, version 1.1). The milestones that bring more Systems inside Panthalassa, or give their Cores more features (M9 onwards), are in [core-milestones.md](core-milestones.md). Each milestone leaves Panthalassa runnable and builds on the one before it. Story and requirement IDs refer to [user-stories.md](user-stories.md) and [requirements.md](requirements.md).
 
 Testing uses free, legal homebrew games and test ROMs, never commercial game files. Nothing from `~/Games/` is ever committed.
