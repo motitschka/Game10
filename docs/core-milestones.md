@@ -12,7 +12,7 @@ Cores: [roadmap-external-systems.md](roadmap-external-systems.md),
 
 | Milestone | System | Status | Branch |
 |---|---|---|---|
-| M9 | Switch: Restart and Delete save data | Done, not merged | `m9-switch-saves` |
+| M9 | Switch: Restart and Delete save data | Merged into `main` (2026-12-22); manual checks left | `m9-switch-saves` |
 | M10 | PS3 inside Panthalassa | Not started | `m10-ps3` |
 | M11 | PS4 inside Panthalassa | Not started | `m11-ps4` |
 | M12 | Wii U inside Panthalassa | Not started | `m12-wiiu` |
