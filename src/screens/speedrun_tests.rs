@@ -377,3 +377,68 @@ fn x_opens_the_splits_editor_and_the_page_shows_what_it_changed() {
     let message = pushed(act(&mut page, &mut ctx, Action::Sort));
     assert_eq!(message.title(), "That didn't work");
 }
+
+/// Settings can move the Games Root under the open page, to one that has the Game too.
+#[test]
+fn the_page_and_its_splits_editor_follow_the_games_root() {
+    let (dir, mut ctx, mut page) = world();
+    let old = make(&page, "Old");
+    check(&mut page, &mut ctx);
+    page.focus = Focus::List;
+    let mut editor = pushed(act(&mut page, &mut ctx, Action::Sort));
+    assert!(matches!(editor.tick(&mut ctx), Transition::None));
+
+    ctx.games_root = dir.path().join("Moved");
+    ctx.revision += 1;
+    let folder = files::folder(&ctx.games_root, "snes", Path::new("snes/Alpha.sfc"));
+    files::create(&folder, "Alpha", "New", &["Finish"]).unwrap();
+    assert!(matches!(editor.tick(&mut ctx), Transition::Pop));
+    assert!(matches!(
+        act(&mut *editor, &mut ctx, Action::Options),
+        Transition::Pop
+    ));
+    assert!(matches!(page.tick(&mut ctx), Transition::None));
+    assert_eq!(names(&page), ["New"]);
+    let mut dialog = pushed(act(&mut page, &mut ctx, Action::Options));
+    act(&mut *dialog, &mut ctx, Action::Start);
+    page.tick(&mut ctx);
+    assert_eq!(names(&page), ["Any%", "New"]);
+    assert_eq!(files::list(old.parent().unwrap()).unwrap().len(), 1);
+}
+
+#[test]
+fn a_link_to_nothing_is_listed_until_its_file_is_there() {
+    let (dir, mut ctx, mut page) = world();
+    fs::create_dir_all(&page.folder).unwrap();
+    let file = dir.path().join("drive/Any%.lss");
+    std::os::unix::fs::symlink(&file, page.folder.join("Linked.lss")).unwrap();
+    check(&mut page, &mut ctx);
+    assert_eq!(names(&page), ["Linked"]);
+    assert_eq!(page.buttons(), [Button::New, Button::Delete]);
+    files::create(file.parent().unwrap(), "Alpha", "Any%", &["Finish"]).unwrap();
+    check(&mut page, &mut ctx);
+    assert_eq!(names(&page), ["Any%"]);
+}
+
+#[test]
+fn a_taller_window_leaves_no_blank_rows() {
+    let (_dir, mut ctx, mut page) = world();
+    record(&make(&page, "A"), 60..80);
+    for i in 0..9 {
+        make(&page, &format!("Category {i}"));
+    }
+    check(&mut page, &mut ctx);
+    page.scroll(Focus::List, 20);
+    page.scroll(Focus::History, 20);
+    assert_eq!(
+        (page.list_top, page.history_top),
+        (10 - list_rows(), 20 - history_rows())
+    );
+    crate::ui::with_h(1300.0, || {
+        page.tick(&mut ctx);
+        assert_eq!(
+            (page.list_top, page.history_top),
+            (10 - list_rows(), 20 - history_rows())
+        );
+    });
+}

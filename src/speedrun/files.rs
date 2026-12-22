@@ -60,7 +60,8 @@ pub fn folder(games_root: &Path, system: &str, rel_path: &Path) -> PathBuf {
         .join(inside.collect::<PathBuf>())
 }
 
-/// The Categories in a Game's `folder`, by name. No folder means none.
+/// The Categories in a Game's `folder`, by name. No folder means none. A link to nothing, say on a
+/// drive that isn't there now, is listed as one that can't be read.
 pub fn list(folder: &Path) -> io::Result<Vec<Listed>> {
     let entries = match fs::read_dir(folder) {
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
@@ -74,7 +75,11 @@ pub fn list(folder: &Path) -> io::Result<Vec<Listed>> {
         let lss = path
             .extension()
             .is_some_and(|extension| extension.eq_ignore_ascii_case("lss"));
-        if lss && !hidden && path.is_file() {
+        let file = || match fs::metadata(&path) {
+            Ok(meta) => meta.is_file(),
+            Err(_) => fs::symlink_metadata(&path).is_ok_and(|meta| meta.is_symlink()),
+        };
+        if lss && !hidden && file() {
             let category = load(&path);
             listed.push(Listed { path, category });
         }
@@ -240,6 +245,18 @@ mod tests {
         fs::remove_file(&real).unwrap();
         assert!(save(&link, &category).is_err());
         assert!(fs::symlink_metadata(&link).unwrap().is_symlink());
+    }
+
+    #[test]
+    fn a_link_to_nothing_is_listed_as_unreadable() {
+        let root = tempfile::tempdir().unwrap();
+        let link = root.path().join("Any%.lss");
+        std::os::unix::fs::symlink("/nonexistent/drive/Any%.lss", &link).unwrap();
+        fs::create_dir(root.path().join("folder.lss")).unwrap();
+        let listed = list(root.path()).unwrap();
+        assert_eq!(listed.len(), 1);
+        assert_eq!((listed[0].name().as_str(), &listed[0].path), ("Any%", &link));
+        assert!(matches!(listed[0].category, Err(CategoryError::Io(_))));
     }
 
     #[test]

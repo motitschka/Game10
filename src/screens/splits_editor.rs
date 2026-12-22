@@ -14,7 +14,7 @@ use std::rc::Rc;
 use super::confirm::Confirm;
 use super::message::Message;
 use super::options::draw_name_panel;
-use super::speedrun::{Done, Outbox, Shown, count, draw_head, heading, put, time_or_dash};
+use super::speedrun::{Done, Outbox, Shown, count, draw_head, game_folder, heading, put, time_or_dash};
 use crate::ctx::Ctx;
 use crate::library::db::GameRow;
 use crate::speedrun::files;
@@ -230,6 +230,11 @@ impl SplitsEditor {
         let Some(split) = list.category.splits().get(at) else {
             return Transition::None;
         };
+        // Scrolled out of view, it is only shown: the player may not know which one is selected.
+        if !(list.top..list.top + split_rows()).contains(&at) {
+            list.select(at);
+            return Transition::None;
+        }
         if list.len() == 1 {
             let body = "A Category needs at least one Split. Rename this one, or add another first.";
             return Transition::Push(Box::new(Message::new("The last Split can't be removed", body)));
@@ -253,6 +258,11 @@ impl SplitsEditor {
                 list.refused = list.edit(Edit::Remove(at)).err();
             },
         )
+    }
+
+    /// Whether Settings moved the Games Root while the editor was open: its file is under the old one.
+    fn is_stale(&self, ctx: &Ctx) -> bool {
+        self.list.borrow().path.parent() != Some(&game_folder(&self.game, ctx))
     }
 
     fn draw_split(&mut self, gfx: &mut Gfx<'_>, r: Rect, at: usize) {
@@ -341,7 +351,10 @@ impl Screen for SplitsEditor {
         true
     }
 
-    fn handle(&mut self, input: Input, _ctx: &mut Ctx) -> Transition {
+    fn handle(&mut self, input: Input, ctx: &mut Ctx) -> Transition {
+        if self.is_stale(ctx) {
+            return Transition::Pop;
+        }
         let (selected, len) = {
             let list = self.list.borrow();
             (list.selected, list.len())
@@ -381,7 +394,10 @@ impl Screen for SplitsEditor {
         Transition::None
     }
 
-    fn tick(&mut self, _ctx: &mut Ctx) -> Transition {
+    fn tick(&mut self, ctx: &mut Ctx) -> Transition {
+        if self.is_stale(ctx) {
+            return Transition::Pop;
+        }
         let refused = self.list.borrow_mut().refused.take();
         told(refused.map_or(Ok(()), Err))
     }

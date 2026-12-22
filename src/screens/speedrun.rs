@@ -235,13 +235,19 @@ fn stamp(folder: &Path) -> Stamp {
         .flatten()
         .map(|entry| entry.path())
         .filter(|path| path.extension().is_some_and(|e| e.eq_ignore_ascii_case("lss")))
-        .filter_map(|path| {
-            let meta = fs::metadata(&path).ok()?;
-            Some((path, meta.len(), meta.modified().ok()))
+        .map(|path| match fs::metadata(&path) {
+            Ok(meta) => (path, meta.len(), meta.modified().ok()),
+            // A link to nothing, until its drive is there.
+            Err(_) => (path, 0, None),
         })
         .collect();
     stamp.sort();
     stamp
+}
+
+/// The folder with `game`'s Categories, under the Games Root as it is now.
+pub(super) fn game_folder(game: &GameRow, ctx: &Ctx) -> PathBuf {
+    files::folder(&ctx.games_root, &game.system, Path::new(&game.rel_path))
 }
 
 /// What a dialog over the page did, left for the page to follow.
@@ -280,7 +286,7 @@ impl SpeedrunPage {
     pub fn new(game: GameRow, ctx: &Ctx) -> SpeedrunPage {
         let mut page = SpeedrunPage {
             system: systems::by_id(&game.system),
-            folder: files::folder(&ctx.games_root, &game.system, Path::new(&game.rel_path)),
+            folder: game_folder(&game, ctx),
             game,
             revision: ctx.revision,
             gone: false,
@@ -328,9 +334,11 @@ impl SpeedrunPage {
         self.settle();
     }
 
-    /// Keeps the scrolled rows and the focus on something that is there.
+    /// Keeps the scrolled rows and the focus on something that is there, also once a taller window
+    /// shows more rows.
     fn settle(&mut self) {
         let (splits, history) = self.overflow();
+        self.list_top = self.list_top.min(self.entries.len().saturating_sub(list_rows()));
         self.splits_top = self.splits_top.min(splits);
         self.history_top = self.history_top.min(history);
         let there = match self.focus {
@@ -350,12 +358,19 @@ impl SpeedrunPage {
 
     /// Follows the library, what a dialog did, and the folder. Returns a message to show.
     fn sync(&mut self, ctx: &Ctx) -> Option<Message> {
+        self.settle();
         if self.revision != ctx.revision {
             self.revision = ctx.revision;
             match ctx.library.game(self.game.id) {
                 Ok(Some(game)) => self.game = game,
                 Ok(None) => self.gone = true,
                 Err(e) => eprintln!("panthalassa: {e}"),
+            }
+            // Settings can move the Games Root while the page is open.
+            let folder = game_folder(&self.game, ctx);
+            if folder != self.folder {
+                self.folder = folder;
+                self.read(None);
             }
         }
         let done = self.done.borrow_mut().take();

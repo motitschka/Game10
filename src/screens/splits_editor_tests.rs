@@ -24,6 +24,7 @@ struct World {
 fn world(splits: &[&str], runs: bool) -> World {
     let dir = tempfile::tempdir().unwrap();
     let mut ctx = Ctx::empty();
+    ctx.games_root = dir.path().to_path_buf();
     let found = FoundGame {
         system: "snes",
         rel_path: "snes/Alpha.sfc".into(),
@@ -431,4 +432,22 @@ fn a_long_list_scrolls_with_the_selection_and_the_wheel() {
     w.click(row_rect(rows));
     assert_eq!((place(&w), w.top()), ((20, 20 - rows), "Add split".into()));
     assert!(w.dir.path().exists());
+}
+
+/// Remove on a Split scrolled out of view only shows it, so none goes unseen.
+#[test]
+fn a_split_out_of_view_is_shown_before_it_is_removed() {
+    let names: Vec<String> = (1..=20).map(|i| format!("Split {i}")).collect();
+    let names: Vec<&str> = names.iter().map(String::as_str).collect();
+    let mut w = world(&names, false);
+    for (dy, top) in [(-30.0, 0), (30.0, 12 - split_rows())] {
+        w.list.borrow_mut().select(if top == 0 { 0 } else { 11 });
+        w.send(Input::Pointer(Pointer::Wheel { dy }), &Hits::default());
+        assert_ne!(w.list.borrow().top, top);
+        w.act(&[Action::Options]);
+        assert_eq!((w.list.borrow().len(), w.list.borrow().top), (20, top));
+    }
+    w.act(&[Action::Options]);
+    assert_eq!(w.list.borrow().len(), 19);
+    assert_eq!(w.list.borrow().category.splits()[11].name, "Split 13");
 }
