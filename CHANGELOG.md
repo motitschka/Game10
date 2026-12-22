@@ -39,6 +39,9 @@
   System's name beside them). They
   are trademarks of Nintendo and Sony and are not under Panthalassa's licence (see the README).
 - **Show Playtime** in Settings → Display: Off, Grids (default) or Grids and Home.
+- **App menu files in the download:** the tarballs hold a `share/` folder with Panthalassa's menu entry, its
+  icon and its AppStream metadata, so adding Panthalassa to your app menu is copying a folder. A running
+  Panthalassa keeps its icon in the dock however it was installed; from the Nix flake it could lose it.
 
 ### Changed
 - **Games fill the screen's height or its width:** a Game's picture is now as large as the screen

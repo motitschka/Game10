@@ -1,0 +1,50 @@
+# Maintainer: motitschka <PLACEHOLDER: the maintainer's address, filled in only in the AUR repository>
+
+pkgname=panthalassa
+# The version as in Cargo.toml and the tag. A pkgver can't have a hyphen, and without it pacman still
+# sorts 0.2.0beta.3 before 0.2.0.
+_version=0.2.0-beta.3
+pkgver=${_version//-/}
+pkgrel=1
+pkgdesc='Game library for Nintendo and Sony Systems, with libretro Cores built in'
+arch=('x86_64')
+url='https://github.com/motitschka/Panthalassa'
+license=('GPL-3.0-or-later')
+# gcc-libs and zlib are for the libretro Cores Panthalassa downloads.
+depends=('adwaita-fonts' 'fontconfig' 'gcc-libs' 'glibc' 'hicolor-icon-theme' 'libgl' 'sdl3'
+         'sdl3_ttf' 'zlib')
+makedepends=('cargo')
+optdepends=('flatpak: the Standalone Emulators of the External Systems, from Flathub'
+            'xorg-xwayland: PSP Games in a Wayland session')
+# The crates' C code doesn't link into a Rust program when it's compiled for GCC's LTO.
+options=('!lto')
+source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$_version.tar.gz")
+# PLACEHOLDER: the tag's checksum exists only once the tag is pushed. See README.md.
+sha256sums=('0000000000000000000000000000000000000000000000000000000000000000')
+
+prepare() {
+    cd "Panthalassa-$_version"
+    export RUSTUP_TOOLCHAIN=stable
+    cargo fetch --locked --target "$(rustc --print host-tuple)"
+}
+
+build() {
+    cd "Panthalassa-$_version"
+    export RUSTUP_TOOLCHAIN=stable CARGO_TARGET_DIR=target
+    cargo build --frozen --release
+}
+
+check() {
+    cd "Panthalassa-$_version"
+    export RUSTUP_TOOLCHAIN=stable CARGO_TARGET_DIR=target
+    cargo test --frozen --release
+}
+
+package() {
+    cd "Panthalassa-$_version"
+    install -Dm755 -t "$pkgdir/usr/bin" target/release/panthalassa
+    install -Dm644 -t "$pkgdir/usr/share/applications" data/panthalassa.desktop
+    install -Dm644 -t "$pkgdir/usr/share/metainfo" data/io.github.motitschka.Panthalassa.metainfo.xml
+    install -Dm644 -t "$pkgdir/usr/share/icons/hicolor/scalable/apps" data/panthalassa.svg
+    install -Dm644 -t "$pkgdir/usr/share/doc/$pkgname" README.md CHANGELOG.md config.example.toml
+}

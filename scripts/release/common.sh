@@ -64,6 +64,14 @@ rust_toolchain() {
     echo "$out/rust"
 }
 
+# install_data <dir>: the desktop file, AppStream metainfo and icon under <dir>/share, laid out as in
+# /usr/share, so installing them is copying the folder.
+install_data() {
+    install -Dm644 -t "$1/share/applications" "$repo/data/panthalassa.desktop"
+    install -Dm644 -t "$1/share/metainfo" "$repo/data/io.github.motitschka.Panthalassa.metainfo.xml"
+    install -Dm644 -t "$1/share/icons/hicolor/scalable/apps" "$repo/data/panthalassa.svg"
+}
+
 # source_tar <file>: the files git tracks, as in the working tree, without target/ or .testdata/.
 source_tar() {
     git -C "$repo" ls-files -z | tar -C "$repo" --null -T - -cf "$1"

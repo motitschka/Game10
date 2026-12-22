@@ -160,7 +160,7 @@ The binaries use your system's SDL3, so they need an up-to-date Arch (`sudo pacm
    **Ubuntu:**
 
    ```bash
-   sudo apt install libsdl3-0 libsdl3-ttf0 fontconfig flatpak curl
+   sudo apt install libsdl3-0 libsdl3-ttf0 fontconfig flatpak
    ```
 
 2. From the [Releases page](https://github.com/motitschka/Panthalassa/releases), download the file for your
@@ -180,8 +180,15 @@ The binaries use your system's SDL3, so they need an up-to-date Arch (`sudo pacm
    ./panthalassa-0.2.0-beta.3/panthalassa
    ```
 
-To start it from your app menu, see [Add Panthalassa to your app menu](#add-panthalassa-to-your-app-menu); use
-`panthalassa-0.2.0-beta.3/panthalassa` in place of `target/release/panthalassa` there.
+To start it from your app menu, copy the program, its menu entry and its icon to your home folder. The
+last command writes the program's full path into the menu entry, so it's found even if `~/.local/bin`
+isn't on your `PATH`:
+
+```bash
+install -Dm755 panthalassa-0.2.0-beta.3/panthalassa ~/.local/bin/panthalassa
+mkdir -p ~/.local/share && cp -r panthalassa-0.2.0-beta.3/share/. ~/.local/share/
+sed -i "s|^Exec=.*|Exec=$HOME/.local/bin/panthalassa|" ~/.local/share/applications/panthalassa.desktop
+```
 
 ### NixOS
 
@@ -295,35 +302,21 @@ fullscreen.
 
 ### Add Panthalassa to your app menu
 
-From the `Panthalassa` folder, copy the program to `~/.local/bin`, fetch its icon, and add a menu entry for it:
+From the `Panthalassa` folder you built it in, copy the program, its icon and its menu entry to your home
+folder. (With a [prebuilt binary](#prebuilt-binary-arch-linux-and-ubuntu), use the commands there.)
 
 ```bash
 install -Dm755 target/release/panthalassa ~/.local/bin/panthalassa
+install -Dm644 -t ~/.local/share/icons/hicolor/scalable/apps data/panthalassa.svg
+install -Dm644 -t ~/.local/share/metainfo data/io.github.motitschka.Panthalassa.metainfo.xml
+install -Dm644 -t ~/.local/share/applications data/panthalassa.desktop
+sed -i "s|^Exec=.*|Exec=$HOME/.local/bin/panthalassa|" ~/.local/share/applications/panthalassa.desktop
 ```
 
-```bash
-curl -fsSL --create-dirs -o ~/.local/share/icons/hicolor/scalable/apps/panthalassa.svg https://raw.githubusercontent.com/motitschka/Panthalassa/main/data/panthalassa.svg
-```
+The last command writes the program's full path into the menu entry, so it's found even if
+`~/.local/bin` isn't on your `PATH`.
 
-```bash
-mkdir -p ~/.local/share/applications
-```
-
-```bash
-cat > ~/.local/share/applications/panthalassa.desktop <<EOF
-[Desktop Entry]
-Type=Application
-Name=Panthalassa
-Comment=Play your Nintendo and Sony games
-Exec=$HOME/.local/bin/panthalassa
-Icon=panthalassa
-StartupWMClass=panthalassa
-Terminal=false
-Categories=Game;Emulator;
-EOF
-```
-
-Panthalassa then shows up in your app menu with its icon. Apart from the icon, the program is a single file:
+Panthalassa then shows up in your app menu with its icon. The program itself is a single file:
 everything else it needs is downloaded or created at first start, in the places listed under
 [Where your data lives](#where-your-data-lives).
 
@@ -345,7 +338,7 @@ git checkout v0.2.0-beta.4
 cargo build --release
 ```
 
-If you added Panthalassa to your app menu, run the `install` line from that section again. Your Config,
+If you added Panthalassa to your app menu, run the commands from that section again. Your Config,
 library, saves and states live outside the `Panthalassa` folder and stay as they are.
 
 Coming from 0.1: PS2, 3DS, GameCube and Wii now play inside Panthalassa, so their Flatpak emulators are no

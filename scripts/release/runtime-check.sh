@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Checks a prebuilt tarball the way a user gets it: in a fresh container of its distro with only the
 # packages the README's "Prebuilt binary" section installs, it checks the .sha256, unpacks the
-# tarball, checks that every library is found and starts Panthalassa headless once.
+# tarball, checks that every library is found and the app menu files are there, and starts Panthalassa
+# headless once.
 #
 #   scripts/release/runtime-check.sh <arch|ubuntu>
 #
@@ -37,6 +38,8 @@ sha256sum -c "$NAME.sha256"
 tar -xzf "$NAME"
 ldd "panthalassa-$VERSION/panthalassa" | tee /tmp/ldd | grep -i sdl
 if grep "not found" /tmp/ldd; then exit 1; fi
+ls "panthalassa-$VERSION"/share/{applications/panthalassa.desktop,icons/hicolor/scalable/apps/panthalassa.svg} \
+    "panthalassa-$VERSION/share/metainfo/io.github.motitschka.Panthalassa.metainfo.xml"
 mkdir -p /tmp/games /tmp/data && printf "games_root = \"/tmp/games\"\n" > /tmp/cfg.toml
 "panthalassa-$VERSION/panthalassa" --screenshot "/out/$DISTRO-runtime.bmp" --config /tmp/cfg.toml \
     --data-dir /tmp/data --actions ""

@@ -11,18 +11,21 @@ These scripts build and check the release files in clean Docker containers. They
 | --- | --- |
 | `all.sh` | Everything below, in order. Stops at the first step that fails and ends with each step's result and the files to upload. |
 | `build.sh <arch\|ubuntu\|fedora\|debian>` | The README's "Build from source" packages, `cargo build --release --locked --offline`, `ldd`, one headless screenshot. For arch and ubuntu it also writes the tarball. |
-| `runtime-check.sh <arch\|ubuntu>` | The tarball with only the README's "Prebuilt binary" packages: `sha256sum -c`, unpack, `ldd`, one headless screenshot. |
+| `runtime-check.sh <arch\|ubuntu>` | The tarball with only the README's "Prebuilt binary" packages: `sha256sum -c`, unpack, `ldd`, the app menu files, one headless screenshot. |
+| `aur-check.sh` | The AUR package in `packaging/aur/`: `makepkg` with its tests as a normal user from a `git archive` of the last commit, then installed in a second container: its files, `ldd`, one headless screenshot. |
 | `nix-check.sh` | The flake builds with its tests, and Panthalassa from it shows the menu and plays an N64 and a PSP Game. Needs `.testdata/` in the main checkout. |
 
-Both container scripts take the install command from `README.md` itself, so they also check that the
-commands people copy work. The distro builds use the host's rustup stable toolchain, or without rustup
-the one in the official `rust` image.
+`build.sh` and `runtime-check.sh` take the install command from `README.md` itself, so they also check
+that the commands people copy work. The distro builds use the host's rustup stable toolchain, or without
+rustup the one in the official `rust` image.
 
 ## Steps
 
 1. Set the version in `Cargo.toml` (and `Cargo.lock`, with `cargo build`), update `CHANGELOG.md` and the
-   version in the README's Install section, and commit. The scripts build what git tracks, as it is in
-   the working tree; each log's first line names the commit, with `-dirty` if a tracked file changed.
+   version in the README's Install section, add the release to
+   `data/io.github.motitschka.Panthalassa.metainfo.xml` (a test compares it with the CHANGELOG), set the AUR
+   package's version (see [packaging/aur](../../packaging/aur/README.md)), and commit. The scripts build
+   what git tracks, as it is in the working tree; each log's first line names the commit, with `-dirty` if a tracked file changed.
 2. Build and check everything:
 
    ```bash
@@ -33,7 +36,9 @@ the one in the official `rust` image.
 
    - `build.sh` for arch, ubuntu, fedora and debian (about two minutes each);
    - `runtime-check.sh` for arch and ubuntu, the two tarballs as a user gets them;
-   - `nix-check.sh` (the first run takes several minutes, later ones reuse the `/nix` volume).
+   - `nix-check.sh` (the first run takes several minutes, later ones reuse the `/nix` volume);
+   - `aur-check.sh`, which builds the last commit, without uncommitted changes, and needs the network
+     for the crates.
 
 ## What to look at
 
@@ -48,10 +53,15 @@ the one in the official `rust` image.
 - `nix.log`: `test result: ok` lines (or "build cached" when the flake didn't change since the last
   run), and no `not found` from `ldd`.
 - The tarball contents: `tar -tzvf target/release-check/pkg/panthalassa-<version>-x86_64-arch.tar.gz` lists
-  `panthalassa-<version>/` with `panthalassa` (`rwxr-xr-x`), `README.md` and `LICENSE`, all `root/root`.
+  `panthalassa-<version>/` with `panthalassa` (`rwxr-xr-x`), `README.md`, `LICENSE` and `share/`, all `root/root`.
+  `share/` is laid out like `/usr/share`: `applications/panthalassa.desktop`,
+  `metainfo/io.github.motitschka.Panthalassa.metainfo.xml` and `icons/hicolor/scalable/apps/panthalassa.svg`.
+- `aur.log`: a `test result: ok` line per test program, the four installed files, and no `E:` line from
+  `namcap`. `aur.png` shows Home like the distro shots.
 
 Then upload the files `all.sh` listed, the two tarballs and their `.sha256` files from `pkg/`, to the
-GitHub release for the tag `v<version>`.
+GitHub release for the tag `v<version>`, and publish the AUR package as
+[packaging/aur](../../packaging/aur/README.md) says.
 
 ## Cleaning up
 
