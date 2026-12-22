@@ -61,25 +61,25 @@ pub fn application_id(game: &Path, prod_keys: &Path) -> Result<Option<u64>, Stri
 /// where a NAND has it (`GetFutureSaveDataPath`), sorted. Empty when there are none or the NAND doesn't exist. A symbolic link in place of a user's
 /// or the application's folder is left out: these folders get deleted, and suyu makes no links.
 pub fn save_folders(save_dir: &Path, id: u64) -> Vec<PathBuf> {
-    let save = save_dir.join("suyu/nand/user/save");
-    let mut parents = vec![save.join("device")];
-    for users in [save.join("0000000000000000"), save.join("account")] {
-        parents.extend(
-            fs::read_dir(users)
-                .into_iter()
-                .flatten()
-                .flatten()
-                .map(|user| user.path()),
-        );
+    let is_dir = |path: &Path| fs::symlink_metadata(path).is_ok_and(|m| m.is_dir());
+    // `dir`'s subfolder `name`, when it is a real folder.
+    let real = |dir: &Path, name: &str| Some(dir.join(name)).filter(|path| is_dir(path));
+    let Some(save) = ["suyu", "nand", "user", "save"]
+        .iter()
+        .try_fold(save_dir.to_path_buf(), |dir, name| real(&dir, name))
+    else {
+        return Vec::new();
+    };
+    let mut parents: Vec<PathBuf> = real(&save, "device").into_iter().collect();
+    for users in ["0000000000000000", "account"]
+        .iter()
+        .filter_map(|name| real(&save, name))
+    {
+        let entries = fs::read_dir(users).into_iter().flatten().flatten();
+        parents.extend(entries.map(|user| user.path()).filter(|user| is_dir(user)));
     }
     let name = format!("{id:016X}");
-    let is_dir = |path: &Path| fs::symlink_metadata(path).is_ok_and(|m| m.is_dir());
-    let mut folders: Vec<PathBuf> = parents
-        .into_iter()
-        .filter(|parent| is_dir(parent))
-        .map(|parent| parent.join(&name))
-        .filter(|folder| is_dir(folder))
-        .collect();
+    let mut folders: Vec<PathBuf> = parents.iter().filter_map(|parent| real(parent, &name)).collect();
     folders.sort();
     folders
 }
@@ -700,5 +700,38 @@ pub(crate) mod tests {
         std::os::unix::fs::symlink(&outside, users.join("B").join(&name)).unwrap();
         std::os::unix::fs::symlink(&outside, users.join("C")).unwrap();
         assert_eq!(save_folders(dir.path(), GAME_ID), [real]);
+    }
+
+    /// A link anywhere on the way there leads out of Panthalassa's NAND, to another emulator's say.
+    #[test]
+    fn save_folders_follows_no_symbolic_link_on_the_way() {
+        let outside = tempfile::tempdir().unwrap();
+        let name = format!("{GAME_ID:016X}");
+        for nand in ["", "suyu", "suyu/nand", "suyu/nand/user", "suyu/nand/user/save"] {
+            for users in ["0000000000000000/A", "account/a", "device"] {
+                let below = Path::new("suyu/nand/user/save").join(users).join(&name);
+                fs::create_dir_all(outside.path().join(below.strip_prefix(nand).unwrap())).unwrap();
+            }
+        }
+        for link in [
+            "suyu",
+            "suyu/nand",
+            "suyu/nand/user",
+            "suyu/nand/user/save",
+            "suyu/nand/user/save/0000000000000000",
+            "suyu/nand/user/save/account",
+            "suyu/nand/user/save/device",
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let link = dir.path().join(link);
+            fs::create_dir_all(link.parent().unwrap()).unwrap();
+            let target = match link.parent().unwrap().ends_with("save") {
+                true => outside.path().join(link.file_name().unwrap()),
+                false => outside.path().to_path_buf(),
+            };
+            std::os::unix::fs::symlink(&target, &link).unwrap();
+            assert!(link.is_dir(), "{} leads to saves", link.display());
+            assert!(save_folders(dir.path(), GAME_ID).is_empty(), "{}", link.display());
+        }
     }
 }
