@@ -11,7 +11,9 @@
 //! The queues stay on the main thread, and `poll` hands each worker its next job only once it is
 //! free: candidate lists first, then previews, then Games' Artwork, the most recently asked for
 //! first. A queued job that hasn't been asked for in about a second is dropped unrun, so Games
-//! scrolled past are never fetched, and at most [`MAX_QUEUED_NET`] network jobs wait at once.
+//! scrolled past are never fetched, and at most [`MAX_QUEUED_NET`] network jobs wait at once. A "No
+//! match" is remembered for [`NO_MATCH_HOLDS`], then looked up again like any other: once a screen
+//! shows the Game.
 //!
 //! Only Games a screen asks about have their Artwork looked up, never the whole library: SteamGridDB's
 //! terms forbid automated bulk use. For the same reason, [`Artwork::ask_release_dates`] asks for the
@@ -75,6 +77,15 @@ const MAX_CONNECT_FAILURES: u32 = 3;
 /// How long after a grid in a release order was last drawn its queued Release Dates are still
 /// asked for. Beyond it they are dropped unasked.
 const RELEASE_ORDER_SHOWN: Duration = Duration::from_secs(1);
+/// How many seconds a "No match" holds before a Game shown on screen is searched for again: 30
+/// days (FR-ART-1).
+const NO_MATCH_HOLDS: i64 = 30 * 24 * 60 * 60;
+
+/// Whether a "No match" found at `at` still holds at `now` (unix seconds). One from the future was
+/// recorded while the clock was wrong, so its age is unknown and it doesn't.
+fn no_match_holds(at: i64, now: i64) -> bool {
+    (0..NO_MATCH_HOLDS).contains(&now.saturating_sub(at))
+}
 
 /// The last round of Release Dates handed out, across every `Artwork` of the run.
 static ROUNDS: AtomicU64 = AtomicU64::new(0);
@@ -221,6 +232,10 @@ pub enum FetchError {
 /// [`ureq_fetch`].
 pub type Fetch = Arc<dyn Fn(&Request) -> Result<Vec<u8>, FetchError> + Send + Sync>;
 
+/// The current time as unix seconds, for how old a "No match" is. Injectable for tests; production
+/// uses [`crate::ctx::now`].
+type Clock = Arc<dyn Fn() -> i64 + Send + Sync>;
+
 /// A Game's Artwork, from SteamGridDB or the cache. Lives on `Ctx`; every method returns at once.
 pub struct Artwork {
     /// `<data dir>/artwork/`; `None` turns Artwork off altogether ([`Artwork::off`]).
@@ -238,6 +253,7 @@ pub struct Artwork {
     budget: usize,
     /// The least time between the starts of two requests.
     gap: Duration,
+    clock: Clock,
     /// Started on first use, so a `Ctx` that never shows Artwork starts no threads.
     workers: OnceCell<Workers>,
     state: RefCell<State>,
@@ -285,6 +301,12 @@ struct State {
     /// The Games (library id, search title) whose Release Date was queued this run and not dropped
     /// unasked, so a later pass doesn't queue them again, not even after a failed request.
     dating: HashSet<(i64, String)>,
+    /// The Games (library id, search title) whose Choose artwork the player opened this run, with
+    /// the number of the latest opening: a "No match" from before it doesn't answer for their
+    /// candidates (see [`Artwork::ask_again`]).
+    reopened: HashMap<(i64, String), u64>,
+    /// How often Choose artwork was opened this run.
+    openings: u64,
     /// When a grid in a release order was last drawn.
     release_order_shown: Option<Instant>,
     /// Changes whenever queued Release Dates are dropped unasked, for a grid to ask again.
@@ -313,8 +335,22 @@ struct Listing {
     candidates: Candidates,
     /// Only matters while loading. Updated on every ask.
     asked: Asked,
-    /// When first queued, for [`State::next_net`]'s order. Never updated after that.
+    /// When it, or its next page, was first queued, for [`State::next_net`]'s order. Never updated
+    /// after that.
     first: Asked,
+    /// The page to fetch next, while SteamGridDB has more results than are listed.
+    next: Option<NextPage>,
+    /// Whether that page is queued or being fetched.
+    paging: bool,
+}
+
+/// A further page of a candidate list.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct NextPage {
+    /// The SteamGridDB game listed.
+    game: u64,
+    /// SteamGridDB counts pages from 0.
+    page: u64,
 }
 
 impl State {
@@ -366,8 +402,17 @@ impl State {
                 }) => Some(*asked),
                 _ => None,
             },
+            NetJob::Page {
+                game_id, kind, title, ..
+            } => self.paging(*game_id, *kind, title).map(|l| l.asked),
             NetJob::Date(_) => None,
         }
+    }
+
+    /// The candidate list waiting for its next page, if it still is.
+    fn paging(&self, game_id: i64, kind: Kind, title: &str) -> Option<&Listing> {
+        let listing = self.candidates.get(&(game_id, kind, title.to_owned()))?;
+        listing.paging.then_some(listing)
     }
 
     /// When what `job` is for was first asked for, if it is still waiting for it.
@@ -384,6 +429,9 @@ impl State {
                 }) => Some(*first),
                 _ => None,
             },
+            NetJob::Page {
+                game_id, kind, title, ..
+            } => self.paging(*game_id, *kind, title).map(|l| l.first),
             NetJob::Date(_) => None,
         }
     }
@@ -406,6 +454,13 @@ impl State {
                 }) = self.candidates.get(&key)
                 {
                     self.candidates.remove(&key);
+                }
+            }
+            NetJob::Page {
+                game_id, kind, title, ..
+            } => {
+                if let Some(listing) = self.candidates.get_mut(&(*game_id, *kind, title.clone())) {
+                    listing.paging = false;
                 }
             }
             NetJob::Date(_) => {}
@@ -453,7 +508,7 @@ impl State {
     /// asked for earliest in it (draw order, so top-left first).
     fn next_net(&mut self) -> Option<NetJob> {
         let rank = |job: &NetJob| match job {
-            NetJob::Candidates { .. } => 2,
+            NetJob::Candidates { .. } | NetJob::Page { .. } => 2,
             NetJob::Download {
                 key: Key::Preview(..),
                 ..
@@ -513,6 +568,17 @@ impl State {
         Some(self.disk.swap_remove(next))
     }
 
+    /// Forgets that Game `id` had no match for `title`, once it has one, so its next ask looks its
+    /// Artwork up.
+    fn matched(&mut self, id: i64, title: &str) {
+        for kind in [Kind::Cover, Kind::Hero] {
+            let key = Key::Game(id, kind, title.to_owned());
+            if let Some(Slot::NoMatch { .. }) = self.slots.get(&key) {
+                self.slots.remove(&key);
+            }
+        }
+    }
+
     fn remove(&mut self, key: &Key) {
         if let Some(Slot::Ready { picture, .. }) = self.slots.remove(key) {
             self.bytes -= picture.rgba.len();
@@ -570,6 +636,10 @@ enum Slot {
         picture: Arc<Picture>,
         used: u64,
     },
+    /// SteamGridDB had no match for the search title at `at` (unix seconds).
+    NoMatch {
+        at: i64,
+    },
     Placeholder,
 }
 
@@ -586,6 +656,10 @@ struct Record {
     title: Option<String>,
     /// The SteamGridDB game `title` matched; `None` means the search found no match.
     game: Option<u64>,
+    /// When that search found no match, in unix seconds; `None` in a "No match" from before times
+    /// were recorded, whose age is unknown, so it no longer holds.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    no_match_at: Option<i64>,
     /// `None`: not looked up yet.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     cover: Option<Pick>,
@@ -648,10 +722,20 @@ impl Record {
         Record {
             title: Some(title.to_owned()),
             game,
+            no_match_at: None,
             cover: chosen(self.cover),
             hero: chosen(self.hero),
             dated: false,
         }
+    }
+
+    /// The record once searching `title` found no match at `at`, so no Release Date either
+    /// (`dated`: whether that is stored).
+    fn no_match(self, title: &str, at: i64, dated: bool) -> Record {
+        let mut record = self.searched(title, None);
+        record.no_match_at = Some(at);
+        record.dated |= dated;
+        record
     }
 
     fn set(&mut self, kind: Kind, pick: Pick) {
@@ -723,6 +807,7 @@ impl Artwork {
             cancel: Cancel(Arc::new(AtomicBool::new(false))),
             budget: MEMORY_BUDGET,
             gap: REQUEST_GAP,
+            clock: Arc::new(crate::ctx::now),
             workers: OnceCell::new(),
             state: RefCell::new(State {
                 round: new_round(),
@@ -759,15 +844,20 @@ impl Artwork {
 
     fn workers(&self, dir: &Path) -> &Workers {
         self.workers.get_or_init(|| {
-            Workers::spawn(
-                dir.to_owned(),
-                self.key.clone(),
-                Arc::clone(&self.fetch),
-                Arc::clone(&self.stopped),
-                Arc::clone(&self.rejected),
-                Arc::clone(&self.cancel.0),
-                self.gap,
-            )
+            Workers::spawn(Net {
+                dir: dir.to_owned(),
+                key: self.key.clone(),
+                fetch: Arc::clone(&self.fetch),
+                stopped: Arc::clone(&self.stopped),
+                rejected: Arc::clone(&self.rejected),
+                cancelled: Arc::clone(&self.cancel.0),
+                searched: HashMap::new(),
+                failed: HashMap::new(),
+                gap: self.gap,
+                clock: Arc::clone(&self.clock),
+                last: Cell::new(None),
+                connect_failures: Cell::new(0),
+            })
         })
     }
 
@@ -790,7 +880,10 @@ impl Artwork {
         let key = Key::Game(game.id, kind, game.search_title.clone());
         let mut state = self.state.borrow_mut();
         let asked = state.ask();
-        if let Some(slot) = state.slots.get_mut(&key) {
+        let holds = |at: i64| no_match_holds(at, (self.clock)());
+        if let Some(slot) = state.slots.get_mut(&key)
+            && !matches!(slot, Slot::NoMatch { at } if !holds(*at) && self.online())
+        {
             return slot.art(asked);
         }
         let record = read_record(library, game.id).unwrap_or_default();
@@ -811,8 +904,12 @@ impl Artwork {
                     first: asked,
                 }
             }
-            // Searched this title before: nothing of this kind, or no match.
-            (Some(Pick::NoArtwork), _) | (None, Some(None)) => Slot::Placeholder,
+            // Searched this title before: nothing of this kind.
+            (Some(Pick::NoArtwork), _) => Slot::Placeholder,
+            // No match, unless that was too long ago.
+            (None, Some(None)) if record.no_match_at.is_some_and(holds) => Slot::NoMatch {
+                at: record.no_match_at.unwrap_or_default(),
+            },
             _ if self.online() => {
                 let job = state.next_job();
                 state.queue_net(NetJob::Lookup {
@@ -847,14 +944,17 @@ impl Artwork {
             return listing.candidates.clone();
         }
         let search = read_record(library, game.id).and_then(|r| r.search(&game.search_title));
+        let opening = state.reopened.get(&(game.id, game.search_title.clone())).copied();
+        let ask_again = self.online() && opening.is_some();
         let candidates = match search {
-            Some(None) => Candidates::Unavailable(Reason::NoMatch),
+            Some(None) if !ask_again => Candidates::Unavailable(Reason::NoMatch),
             _ if self.online() => {
                 state.queue_net(NetJob::Candidates {
                     game_id: game.id,
                     kind,
                     title: game.search_title.clone(),
                     game: search.flatten(),
+                    opening: opening.unwrap_or(0),
                 });
                 Candidates::Loading
             }
@@ -866,16 +966,57 @@ impl Artwork {
             candidates: candidates.clone(),
             asked,
             first: asked,
+            next: None,
+            paging: false,
         };
         state.candidates.insert(key, listing);
         candidates
     }
 
-    /// Forgets that `game`'s candidate lists failed to arrive, so the next ask tries again. Once
+    /// Asks for the next page of `game`'s candidates of `kind`, if SteamGridDB has more than are
+    /// listed and that page isn't on its way already: it is appended to the list. Call it when the
+    /// player nears the end of the list; if the page doesn't arrive, the next call asks again.
+    pub fn more_candidates(&self, game: &GameRow, kind: Kind) {
+        if !self.online() {
+            return;
+        }
+        let mut state = self.state.borrow_mut();
+        let asked = state.ask();
+        let title = game.search_title.clone();
+        let Some(listing) = state.candidates.get_mut(&(game.id, kind, title.clone())) else {
+            return;
+        };
+        let Some(next) = listing.next.filter(|_| !listing.paging) else {
+            return;
+        };
+        listing.paging = true;
+        listing.asked = asked;
+        listing.first = asked;
+        state.queue_net(NetJob::Page {
+            game_id: game.id,
+            kind,
+            title,
+            next,
+        });
+    }
+
+    /// Call when the player opens Choose artwork for `game`: forgets that its candidate lists failed
+    /// to arrive or that it had no match, so the next ask tries again. A "No match" is then searched
+    /// for again however recent it is, once per opening: covers and heroes share that search. Once
     /// SteamGridDB has asked for no more requests this run, that ask fails again without one.
-    pub fn retry_failed(&self, game: &GameRow) {
-        self.state.borrow_mut().candidates.retain(|(id, ..), listing| {
-            *id != game.id || !matches!(listing.candidates, Candidates::Unavailable(Reason::Failed))
+    pub fn ask_again(&self, game: &GameRow) {
+        let mut state = self.state.borrow_mut();
+        state.openings += 1;
+        let opening = state.openings;
+        state
+            .reopened
+            .insert((game.id, game.search_title.clone()), opening);
+        state.candidates.retain(|(id, ..), listing| {
+            *id != game.id
+                || !matches!(
+                    listing.candidates,
+                    Candidates::Unavailable(Reason::Failed | Reason::NoMatch)
+                )
         });
     }
 
@@ -1103,7 +1244,7 @@ impl Artwork {
             || state
                 .candidates
                 .values()
-                .any(|l| matches!(l.candidates, Candidates::Loading))
+                .any(|l| l.paging || matches!(l.candidates, Candidates::Loading))
     }
 
     fn finish(&self, state: &mut State, library: &Library, done: Done) {
@@ -1137,6 +1278,7 @@ impl Artwork {
                             }
                             record
                         });
+                        state.matched(*id, title);
                         if current {
                             match picture {
                                 Some(picture) => state.ready(key, picture, self.budget),
@@ -1146,21 +1288,26 @@ impl Artwork {
                             }
                         }
                     }
-                    Outcome::NoMatch | Outcome::Searched { .. } => {
-                        let (game, release_date) = match outcome {
-                            Outcome::Searched { game, release_date } => (Some(game), release_date),
-                            // No match, so no Release Date.
-                            _ => (None, Some(None)),
-                        };
+                    Outcome::Searched { game, release_date } => {
                         let Key::Game(id, _, title) = &key else { return };
                         let dated = release_date.is_some_and(|date| self.record_date(library, *id, date));
                         update_record(library, *id, |record| {
-                            let mut record = record.searched(title, game);
+                            let mut record = record.searched(title, Some(game));
                             record.dated |= dated;
                             record
                         });
+                        state.matched(*id, title);
                         if current {
                             state.slots.insert(key, Slot::Placeholder);
+                        }
+                    }
+                    Outcome::NoMatch { at } => {
+                        let Key::Game(id, _, title) = &key else { return };
+                        // No match, so no Release Date.
+                        let dated = self.record_date(library, *id, None);
+                        update_record(library, *id, |record| record.no_match(title, at, dated));
+                        if current {
+                            state.slots.insert(key, Slot::NoMatch { at });
                         }
                     }
                     _ if current => {
@@ -1176,23 +1323,22 @@ impl Artwork {
                 result,
             } => {
                 let dated = |date: Learnt| date.is_some_and(|date| self.record_date(library, game_id, date));
+                let mut next = None;
                 let candidates = match result {
-                    Ok((game, release_date, list)) => {
+                    Ok((game, release_date, page)) => {
                         let dated = dated(release_date);
                         update_record(library, game_id, |record| {
                             let mut record = record.searched(&title, Some(game));
                             record.dated |= dated;
                             record
                         });
-                        Candidates::Ready(list.into())
+                        state.matched(game_id, &title);
+                        next = page.next;
+                        Candidates::Ready(page.candidates.into())
                     }
-                    Err(Failure::NoMatch) => {
+                    Err(Failure::NoMatch { at }) => {
                         let dated = dated(Some(None));
-                        update_record(library, game_id, |record| {
-                            let mut record = record.searched(&title, None);
-                            record.dated |= dated;
-                            record
-                        });
+                        update_record(library, game_id, |record| record.no_match(&title, at, dated));
                         Candidates::Unavailable(Reason::NoMatch)
                     }
                     Err(Failure::Failed) => Candidates::Unavailable(Reason::Failed),
@@ -1201,22 +1347,59 @@ impl Artwork {
                     candidates,
                     asked: Asked::default(),
                     first: Asked::default(),
+                    next,
+                    paging: false,
                 };
                 state.candidates.insert((game_id, kind, title), listing);
+            }
+            Done::Page {
+                game_id,
+                kind,
+                title,
+                result,
+            } => {
+                let Some(listing) = state.candidates.get_mut(&(game_id, kind, title)) else {
+                    return;
+                };
+                listing.paging = false;
+                // A page that failed to arrive leaves the list as it is, to be asked for again.
+                if let (Ok(page), Candidates::Ready(list)) = (result, &listing.candidates) {
+                    // SteamGridDB's list may have moved on by a few since the page before.
+                    let new: Vec<Candidate> = page
+                        .candidates
+                        .into_iter()
+                        .filter(|c| list.iter().all(|l| l.id != c.id))
+                        .collect();
+                    // A page with nothing new ends the list: a server that ignores `page` would
+                    // otherwise be asked forever.
+                    listing.next = page.next.filter(|_| !new.is_empty());
+                    listing.candidates = Candidates::Ready(list.iter().cloned().chain(new).collect());
+                }
             }
             Done::Date {
                 game_id,
                 title,
                 result,
             } => {
-                // A failed request leaves the Game not dated, for the next run to ask again.
-                let Ok((game, date)) = result else { return };
+                let (game, date) = match result {
+                    Ok(found) => found,
+                    Err(Failure::NoMatch { at }) => {
+                        let dated = self.record_date(library, game_id, None);
+                        update_record(library, game_id, |record| record.no_match(&title, at, dated));
+                        return;
+                    }
+                    // Leaves the Game not dated, for the next run to ask again.
+                    Err(Failure::Failed) => return,
+                };
                 let dated = self.record_date(library, game_id, date);
                 update_record(library, game_id, |record| {
                     let mut record = record.searched(&title, game);
                     record.dated |= dated;
                     record
                 });
+                if game.is_some() {
+                    state.matched(game_id, &title);
+                }
             }
         }
     }
@@ -1233,7 +1416,7 @@ impl Slot {
                 *used = now.tick;
                 Art::Ready(Arc::clone(picture))
             }
-            Slot::Placeholder => Art::Placeholder,
+            Slot::NoMatch { .. } | Slot::Placeholder => Art::Placeholder,
         }
     }
 }
@@ -1340,15 +1523,7 @@ struct Workers {
 impl Workers {
     /// Starts the two worker threads. They are detached and end once the `Artwork` is dropped and
     /// their current job is done. [`Artwork::poll`] gives them only a few jobs at a time.
-    fn spawn(
-        dir: PathBuf,
-        key: Option<ApiKey>,
-        fetch: Fetch,
-        stopped: Arc<AtomicBool>,
-        rejected: Arc<AtomicBool>,
-        cancelled: Arc<AtomicBool>,
-        gap: Duration,
-    ) -> Workers {
+    fn spawn(mut worker: Net) -> Workers {
         let (disk_tx, disk_done) = mpsc::channel();
         let (done_tx, net_done) = mpsc::channel();
         let (disk, disk_rx) = mpsc::channel::<DiskJob>();
@@ -1367,18 +1542,6 @@ impl Workers {
             }
         });
         thread::spawn(move || {
-            let mut worker = Net {
-                dir,
-                key,
-                fetch,
-                stopped,
-                rejected,
-                cancelled,
-                searched: HashMap::new(),
-                gap,
-                last: Cell::new(None),
-                connect_failures: Cell::new(0),
-            };
             for job in net_rx {
                 let fallback = job.failed();
                 let done = panic::catch_unwind(AssertUnwindSafe(|| worker.run(job))).unwrap_or(fallback);
@@ -1453,6 +1616,15 @@ enum NetJob {
         kind: Kind,
         title: String,
         game: Option<u64>,
+        /// Which opening of Choose artwork asks (see [`Net::search`]).
+        opening: u64,
+    },
+    /// Lists a further page of what [`NetJob::Candidates`] listed.
+    Page {
+        game_id: i64,
+        kind: Kind,
+        title: String,
+        next: NextPage,
     },
     /// Asks for a Game's Release Date, and nothing else.
     Date(DateJob),
@@ -1464,7 +1636,8 @@ struct DateJob {
     game_id: i64,
     title: String,
     /// What searching `title` found before, as [`Record::search`] gives it. `Some(None)`, no
-    /// match: no Release Date, and no request.
+    /// match, however old: no Release Date, and no request, so a sorted grid never searches again
+    /// for all of its Games at once.
     found: Option<Option<u64>>,
 }
 
@@ -1480,6 +1653,14 @@ impl NetJob {
             NetJob::Candidates {
                 game_id, kind, title, ..
             } => Done::Candidates {
+                game_id: *game_id,
+                kind: *kind,
+                title: title.clone(),
+                result: Err(Failure::Failed),
+            },
+            NetJob::Page {
+                game_id, kind, title, ..
+            } => Done::Page {
                 game_id: *game_id,
                 kind: *kind,
                 title: title.clone(),
@@ -1505,7 +1686,13 @@ enum Done {
         kind: Kind,
         /// The search title they were listed for.
         title: String,
-        result: Result<(u64, Learnt, Vec<Candidate>), Failure>,
+        result: Result<(u64, Learnt, Page), Failure>,
+    },
+    Page {
+        game_id: i64,
+        kind: Kind,
+        title: String,
+        result: Result<Page, Failure>,
     },
     /// What asking for a Game's Release Date found: the match for `title` (`None`: none) and its
     /// Release Date.
@@ -1534,7 +1721,10 @@ enum Outcome {
         pick: Pick,
         picture: Option<Picture>,
     },
-    NoMatch,
+    /// SteamGridDB had no match for the search title at `at` (unix seconds).
+    NoMatch {
+        at: i64,
+    },
     /// The search title matched SteamGridDB's `game`, but its files didn't arrive this run: the
     /// next run fetches them without searching again.
     Searched {
@@ -1547,8 +1737,18 @@ enum Outcome {
 
 #[derive(Debug)]
 enum Failure {
-    NoMatch,
+    /// The search at `at` (unix seconds) found nothing.
+    NoMatch {
+        at: i64,
+    },
     Failed,
+}
+
+/// One page of a candidate list.
+struct Page {
+    candidates: Vec<Candidate>,
+    /// The page after it, if there is one.
+    next: Option<NextPage>,
 }
 
 /// Why an Artwork file couldn't be shown.
@@ -1564,6 +1764,17 @@ struct Envelope<T> {
     /// An array for searches and lists, one object for a game by id.
     #[serde(default)]
     data: T,
+    /// In a list: how many results there are over all pages, and how many a page holds at most.
+    #[serde(default, deserialize_with = "whole_number")]
+    total: Option<u64>,
+    #[serde(default, deserialize_with = "whole_number")]
+    limit: Option<u64>,
+}
+
+/// A count in a list's answer; anything but a non-negative whole number counts as none, so an odd
+/// one never costs a Game its Artwork.
+fn whole_number<'de, D: Deserializer<'de>>(d: D) -> Result<Option<u64>, D::Error> {
+    Ok(serde_json::Value::deserialize(d)?.as_u64())
 }
 
 #[derive(Deserialize)]
@@ -1615,10 +1826,15 @@ struct Net {
     rejected: Arc<AtomicBool>,
     /// Set once the owning `Artwork` is dropped: no further request, so none with an old key.
     cancelled: Arc<AtomicBool>,
-    /// Searches done this run, so a Game's cover, hero and Release Date search once.
-    searched: HashMap<String, Option<Matched>>,
+    /// Searches done this run, so a Game's cover, hero and Release Date search once: the match, or
+    /// when there was none (unix seconds) and the latest opening of Choose artwork that search was
+    /// for (0: none).
+    searched: HashMap<String, Result<Matched, (i64, u64)>>,
+    /// The opening of Choose artwork each title's search last failed for.
+    failed: HashMap<String, u64>,
     /// The least time between the starts of two requests.
     gap: Duration,
+    clock: Clock,
     /// When the last request started.
     last: Cell<Option<Instant>>,
     /// Requests in a row that couldn't connect.
@@ -1647,10 +1863,11 @@ impl Net {
                 kind,
                 title,
                 game,
+                opening,
             } => {
                 let result = self
-                    .resolve(&title, game)
-                    .and_then(|(game, date)| Ok((game, date, self.list(kind, game)?)));
+                    .resolve(&title, game, opening)
+                    .and_then(|(game, date)| Ok((game, date, self.list(kind, game, 0)?)));
                 Done::Candidates {
                     game_id,
                     kind,
@@ -1658,6 +1875,17 @@ impl Net {
                     result,
                 }
             }
+            NetJob::Page {
+                game_id,
+                kind,
+                title,
+                next,
+            } => Done::Page {
+                game_id,
+                kind,
+                title,
+                result: self.list(kind, next.game, next.page),
+            },
             NetJob::Date(DateJob {
                 game_id,
                 title,
@@ -1671,8 +1899,8 @@ impl Net {
                         .map(|found| (Some(game), found.and_then(|g| g.release_date))),
                     Some(None) => Ok((None, None)),
                     None => self
-                        .search(&title)
-                        .map(|found| (found.map(|m| m.game), found.and_then(|m| m.release_date))),
+                        .search(&title, 0)
+                        .map(|found| (Some(found.game), found.release_date)),
                 };
                 Done::Date {
                     game_id,
@@ -1688,12 +1916,12 @@ impl Net {
             return Outcome::Failed;
         };
         let kind = *kind;
-        let (game, release_date) = match self.resolve(title, game) {
+        let (game, release_date) = match self.resolve(title, game, 0) {
             Ok(found) => found,
-            Err(Failure::NoMatch) => return Outcome::NoMatch,
+            Err(Failure::NoMatch { at }) => return Outcome::NoMatch { at },
             Err(Failure::Failed) => return Outcome::Failed,
         };
-        let Ok(list) = self.list(kind, game) else {
+        let Ok(Page { candidates: list, .. }) = self.list(kind, game, 0) else {
             return Outcome::Failed;
         };
         // A file that is no good, or whose host has nothing at it (404, 410), gives way to the
@@ -1737,32 +1965,60 @@ impl Net {
 
     /// The SteamGridDB game for a Game with the search title `title`: `known`, or the top search
     /// result for `title`, with the Release Date the search learnt.
-    fn resolve(&mut self, title: &str, known: Option<u64>) -> Result<(u64, Learnt), Failure> {
+    fn resolve(&mut self, title: &str, known: Option<u64>, opening: u64) -> Result<(u64, Learnt), Failure> {
         if let Some(game) = known {
             return Ok((game, None));
         }
-        let found = self.search(title)?.ok_or(Failure::NoMatch)?;
+        let found = self.search(title, opening)?;
         Ok((found.game, Some(found.release_date)))
     }
 
-    /// The top search result for `title`, if any; searched once a run.
-    fn search(&mut self, title: &str) -> Result<Option<Matched>, Failure> {
-        if let Some(found) = self.searched.get(title) {
-            return Ok(*found);
+    /// The top search result for `title`; searched once a run, or again once a "No match" no longer
+    /// holds. For `opening`, an opening of Choose artwork (0: an automatic lookup), a "No match"
+    /// from before it is searched for again, and that opening sends one search at most.
+    fn search(&mut self, title: &str, opening: u64) -> Result<Matched, Failure> {
+        let now = (self.clock)();
+        if opening > 0 && self.failed.get(title) == Some(&opening) {
+            return Err(Failure::Failed);
         }
-        let found: Vec<FoundGame> = self.api(&format!("/search/autocomplete/{}", encode(title)))?;
-        let found = found.first().map(|g| Matched {
+        match self.searched.get(title) {
+            Some(Ok(found)) => return Ok(*found),
+            Some(Err((at, asked))) if opening <= *asked && no_match_holds(*at, now) => {
+                return Err(Failure::NoMatch { at: *at });
+            }
+            _ => {}
+        }
+        let found: Vec<FoundGame> = self
+            .api(&format!("/search/autocomplete/{}", encode(title)))
+            .inspect_err(|_| {
+                self.failed.insert(title.to_owned(), opening);
+            })?;
+        let found = found.first().ok_or((now, opening)).map(|g| Matched {
             game: g.id,
             release_date: g.release_date,
         });
         self.searched.insert(title.to_owned(), found);
-        Ok(found)
+        found.map_err(|(at, _)| Failure::NoMatch { at })
     }
 
-    /// `game`'s Artwork of `kind` that is on SteamGridDB's own hosts, in SteamGridDB's order.
-    fn list(&self, kind: Kind, game: u64) -> Result<Vec<Candidate>, Failure> {
-        let listed: Vec<ApiArtwork> = self.api(&kind.list_path(game))?;
+    /// A page (from 0) of `game`'s Artwork of `kind` that is on SteamGridDB's own hosts, in
+    /// SteamGridDB's order.
+    fn list(&self, kind: Kind, game: u64, page: u64) -> Result<Page, Failure> {
+        let mut path = kind.list_path(game);
+        if page > 0 {
+            path.push_str(&format!("&page={page}"));
+        }
+        let Some(listed) = self.envelope::<Vec<ApiArtwork>>(&path)? else {
+            return Ok(Page {
+                candidates: Vec::new(),
+                next: None,
+            });
+        };
+        let through = (page + 1).saturating_mul(listed.limit.unwrap_or(0));
+        let more = !listed.data.is_empty() && through > 0 && through < listed.total.unwrap_or(0);
+        let next = more.then_some(NextPage { game, page: page + 1 });
         let candidates = listed
+            .data
             .into_iter()
             .filter_map(|i| {
                 let (url, preview) = (i.url?, i.thumb?);
@@ -1778,7 +2034,7 @@ impl Net {
                 })
             })
             .collect();
-        Ok(candidates)
+        Ok(Page { candidates, next })
     }
 
     /// GETs an API path and returns its `data`. A 404 (SteamGridDB's "Game not found") is no data.
@@ -1788,6 +2044,11 @@ impl Net {
 
     /// Like [`Net::api`], with `None` for a 404.
     fn api_or_404<T: DeserializeOwned + Default>(&self, path: &str) -> Result<Option<T>, Failure> {
+        Ok(self.envelope(path)?.map(|envelope| envelope.data))
+    }
+
+    /// GETs an API path and returns its whole answer, or `None` for a 404.
+    fn envelope<T: DeserializeOwned + Default>(&self, path: &str) -> Result<Option<Envelope<T>>, Failure> {
         let Some(key) = &self.key else {
             return Err(Failure::Failed);
         };
@@ -1797,7 +2058,7 @@ impl Net {
             Err(_) => return Err(Failure::Failed),
         };
         match serde_json::from_slice::<Envelope<T>>(&body) {
-            Ok(envelope) if envelope.success => Ok(Some(envelope.data)),
+            Ok(envelope) if envelope.success => Ok(Some(envelope)),
             _ => Err(Failure::Failed),
         }
     }
@@ -1899,6 +2160,7 @@ pub(crate) mod tests {
     use super::*;
     use crate::library::FoundGame;
     use crate::library::db::SortOrder;
+    use std::sync::atomic::AtomicI64;
     use std::sync::{Condvar, Mutex};
     use std::time::Instant;
 
@@ -1978,7 +2240,7 @@ pub(crate) mod tests {
             self.gate.1.notify_all();
         }
 
-        fn urls(&self) -> Vec<String> {
+        pub(crate) fn urls(&self) -> Vec<String> {
             self.log
                 .lock()
                 .unwrap()
@@ -1998,6 +2260,30 @@ pub(crate) mod tests {
             .write_to(&mut Cursor::new(&mut bytes), image::ImageFormat::Png)
             .unwrap();
         bytes
+    }
+
+    /// Alpha's covers on `fake` as `total` of them, with ids from 100, in pages of `limit`.
+    pub(crate) fn paged_covers(fake: &Fake, total: u64, limit: u64) {
+        let pages = total.div_ceil(limit);
+        for page in 0..pages {
+            let ids = (page * limit..total.min((page + 1) * limit)).map(|i| 100 + i);
+            let urls: Vec<(u64, String)> = ids.map(|id| (id, format!("{CDN}/grid/{id}.png"))).collect();
+            let list: Vec<(u64, &str)> = urls.iter().map(|(id, url)| (*id, url.as_str())).collect();
+            let data = listing(&list);
+            let body = format!(
+                "{{\"success\":true,\"page\":{page},\"total\":{total},\"limit\":{limit},\"data\":{data}}}"
+            );
+            // Later pages go in front, so the first page's shorter address doesn't answer for them.
+            fake.route_first(&cover_page(page), Ok(body.into_bytes()));
+        }
+    }
+
+    /// The address of a page of Alpha's covers.
+    pub(crate) fn cover_page(page: u64) -> String {
+        match page {
+            0 => format!("{API}/grids/game/42?{COVER_QUERY}"),
+            _ => format!("{API}/grids/game/42?{COVER_QUERY}&page={page}"),
+        }
     }
 
     fn listing(list: &[(u64, &str)]) -> String {
@@ -2069,6 +2355,20 @@ pub(crate) mod tests {
     pub(crate) fn unpaced(artwork: Artwork) -> Artwork {
         Artwork {
             gap: Duration::ZERO,
+            ..artwork
+        }
+    }
+
+    /// A clock that stands at `now` (unix seconds) until set.
+    fn clock(now: i64) -> Arc<AtomicI64> {
+        Arc::new(AtomicI64::new(now))
+    }
+
+    /// `artwork` telling the time by `clock`.
+    fn clocked(artwork: Artwork, clock: &Arc<AtomicI64>) -> Artwork {
+        let clock = Arc::clone(clock);
+        Artwork {
+            clock: Arc::new(move || clock.load(Ordering::Relaxed)),
             ..artwork
         }
     }
@@ -2197,6 +2497,7 @@ pub(crate) mod tests {
             Some(Record {
                 title: Some("Alpha".to_owned()),
                 game: Some(42),
+                no_match_at: None,
                 cover: Some(file(7, "grid/7.png")),
                 hero: Some(file(9, "hero/9.png")),
                 // The search learnt the Release Date too.
@@ -2591,12 +2892,13 @@ pub(crate) mod tests {
         let fake = Fake::new();
         fake.api("/search/autocomplete/Alpha", "[]");
         let (library, games) = library(dir.path());
-        let artwork = artwork(dir.path(), &fake, true);
+        let artwork = clocked(artwork(dir.path(), &fake, true), &clock(5));
 
         assert!(is_placeholder(&wait(&artwork, &library, &games[0], Kind::Cover)));
         assert_eq!(fake.calls(), 1);
         let no_match = Record {
             title: Some("Alpha".to_owned()),
+            no_match_at: Some(5),
             dated: true,
             ..Record::default()
         };
@@ -2611,9 +2913,175 @@ pub(crate) mod tests {
 
         let fake = steamgriddb();
         let (library, games) = self::library(dir.path());
-        let artwork = self::artwork(dir.path(), &fake, true);
+        let artwork = clocked(self::artwork(dir.path(), &fake, true), &clock(5));
         assert!(is_placeholder(&artwork.cover(&library, &games[0])));
         assert_eq!(fake.calls(), 0);
+    }
+
+    const DAY: i64 = 24 * 60 * 60;
+
+    /// Alpha's record after a search at time 0 found no match, in a library in `dir`.
+    fn no_match_at_0(dir: &Path) {
+        let fake = Fake::new();
+        fake.api("/search/autocomplete/Alpha", "[]");
+        let (library, games) = library(dir);
+        let artwork = clocked(artwork(dir, &fake, true), &clock(0));
+        assert!(is_placeholder(&wait(&artwork, &library, &games[0], Kind::Cover)));
+        assert_eq!(fake.calls(), 1);
+    }
+
+    #[test]
+    fn artwork_no_match_is_asked_again_after_30_days_and_not_before() {
+        let dir = tempfile::tempdir().unwrap();
+        no_match_at_0(dir.path());
+
+        let fake = Fake::new();
+        fake.api("/search/autocomplete/Alpha", "[]");
+        let (library, games) = library(dir.path());
+        let time = clock(30 * DAY - 1);
+        let artwork = clocked(artwork(dir.path(), &fake, true), &time);
+        assert!(is_placeholder(&artwork.cover(&library, &games[0])));
+        assert!(is_placeholder(&artwork.hero(&library, &games[0])));
+        assert_eq!(fake.calls(), 0, "a second short of 30 days");
+
+        // Still running once they are over: cover and hero share one search, and there is still
+        // no match, which holds for another 30 days.
+        time.store(30 * DAY, Ordering::Relaxed);
+        assert!(matches!(artwork.cover(&library, &games[0]), Art::Loading));
+        assert!(matches!(artwork.hero(&library, &games[0]), Art::Loading));
+        assert!(is_placeholder(&wait(&artwork, &library, &games[0], Kind::Cover)));
+        assert!(is_placeholder(&wait(&artwork, &library, &games[0], Kind::Hero)));
+        assert_eq!(fake.calls(), 1);
+        time.store(60 * DAY - 1, Ordering::Relaxed);
+        assert!(is_placeholder(&artwork.cover(&library, &games[0])));
+
+        // Then SteamGridDB has it.
+        time.store(60 * DAY, Ordering::Relaxed);
+        fake.unroute(&format!("{API}/search/autocomplete/Alpha"));
+        fake.api("/search/autocomplete/", "[{\"id\":42}]")
+            .api("/grids/game/42?", &listing(&[(7, &format!("{CDN}/grid/7.png"))]))
+            .route(&format!("{CDN}/grid/7.png"), Ok(png(600, 900)));
+        assert_eq!(
+            size(&wait(&artwork, &library, &games[0], Kind::Cover)),
+            (400, 600)
+        );
+        assert_eq!(read_record(&library, games[0].id).unwrap().no_match_at, None);
+    }
+
+    #[test]
+    fn artwork_no_match_of_unknown_age_or_from_the_future_is_asked_again() {
+        for no_match_at in [None, Some(100 * DAY)] {
+            let dir = tempfile::tempdir().unwrap();
+            let fake = steamgriddb();
+            let (library, games) = library(dir.path());
+            let record = Record {
+                title: Some("Alpha".to_owned()),
+                no_match_at,
+                dated: true,
+                ..Record::default()
+            };
+            write_record(&library, games[0].id, &record).unwrap();
+            let artwork = clocked(artwork(dir.path(), &fake, true), &clock(DAY));
+            // Release Dates never search again for a whole grid.
+            artwork.ask_release_dates(&library, &games[..1]);
+            assert_eq!(artwork.queued_dates(), [0i64; 0]);
+            assert_eq!(
+                size(&wait(&artwork, &library, &games[0], Kind::Cover)),
+                (400, 600)
+            );
+        }
+    }
+
+    #[test]
+    fn artwork_no_match_is_asked_again_at_once_when_the_player_opens_choose_artwork() {
+        let dir = tempfile::tempdir().unwrap();
+        no_match_at_0(dir.path());
+
+        // The next day, still without a match: every opening searches once, for both tabs.
+        let fake = Fake::new();
+        fake.api("/search/autocomplete/Alpha", "[]");
+        let (library, games) = library(dir.path());
+        let alpha = &games[0];
+        let artwork = clocked(self::artwork(dir.path(), &fake, true), &clock(DAY));
+        for opening in 1..=3 {
+            artwork.ask_again(alpha);
+            for kind in [Kind::Cover, Kind::Hero] {
+                let ask = || artwork.candidates(&library, alpha, kind);
+                let answer = settle(&artwork, &library, ask, |c| matches!(c, Candidates::Loading));
+                assert!(matches!(answer, Candidates::Unavailable(Reason::NoMatch)));
+            }
+            assert_eq!(fake.calls(), opening);
+        }
+        // Screens keep to what was found.
+        assert!(is_placeholder(&artwork.cover(&library, alpha)));
+        assert!(is_placeholder(&artwork.hero(&library, alpha)));
+        artwork.ask_release_dates(&library, &games[..1]);
+        settle_dates(&artwork, &library);
+        assert_eq!(fake.calls(), 3);
+
+        // A search that fails is the opening's one search too.
+        fake.unroute(&format!("{API}/search/autocomplete/Alpha"));
+        for opening in 4..=5 {
+            artwork.ask_again(alpha);
+            for kind in [Kind::Cover, Kind::Hero] {
+                let ask = || artwork.candidates(&library, alpha, kind);
+                let answer = settle(&artwork, &library, ask, |c| matches!(c, Candidates::Loading));
+                assert!(matches!(answer, Candidates::Unavailable(Reason::Failed)));
+            }
+            assert_eq!(fake.calls(), opening);
+        }
+        drop(artwork);
+
+        // Now there is one: the Game's own cover follows.
+        let artwork = clocked(self::artwork(dir.path(), &steamgriddb(), true), &clock(2 * DAY));
+        assert!(is_placeholder(&artwork.cover(&library, alpha)));
+        artwork.ask_again(alpha);
+        assert_eq!(wait_candidates(&artwork, &library, alpha).len(), 2);
+        assert_eq!(size(&wait(&artwork, &library, alpha, Kind::Cover)), (400, 600));
+    }
+
+    #[test]
+    fn artwork_odd_list_counts_cost_no_artwork() {
+        for (total, limit) in [("\"1\"", "50"), ("-1", "50.0"), ("null", "{}")] {
+            let dir = tempfile::tempdir().unwrap();
+            let fake = steamgriddb();
+            let data = listing(&[(7, &format!("{CDN}/grid/7.png"))]);
+            let body = format!("{{\"success\":true,\"total\":{total},\"limit\":{limit},\"data\":{data}}}");
+            fake.route_first(&cover_page(0), Ok(body.into_bytes()));
+            let (library, games) = library(dir.path());
+            let artwork = artwork(dir.path(), &fake, true);
+            assert_eq!(
+                size(&wait(&artwork, &library, &games[0], Kind::Cover)),
+                (400, 600),
+                "total {total}, limit {limit}"
+            );
+        }
+    }
+
+    #[test]
+    fn artwork_a_page_with_nothing_new_ends_the_candidate_list() {
+        let dir = tempfile::tempdir().unwrap();
+        let fake = steamgriddb();
+        paged_covers(&fake, 6, 2);
+        // A server that ignores `page`: the second page is the first again.
+        let data = listing(&[
+            (100, &format!("{CDN}/grid/100.png")),
+            (101, &format!("{CDN}/grid/101.png")),
+        ]);
+        let body = format!("{{\"success\":true,\"total\":6,\"limit\":2,\"data\":{data}}}");
+        fake.route_first(&cover_page(1), Ok(body.into_bytes()));
+        let (library, games) = library(dir.path());
+        let artwork = artwork(dir.path(), &fake, true);
+        let alpha = &games[0];
+        assert_eq!(wait_candidates(&artwork, &library, alpha).len(), 2);
+        for _ in 0..3 {
+            artwork.more_candidates(alpha, Kind::Cover);
+            settle(&artwork, &library, || artwork.busy(), |busy| *busy);
+        }
+        assert_eq!(wait_candidates(&artwork, &library, alpha).len(), 2);
+        let pages = fake.urls().iter().filter(|u| **u == cover_page(1)).count();
+        assert_eq!(pages, 1);
+        assert!(!fake.urls().contains(&cover_page(2)));
     }
 
     #[test]

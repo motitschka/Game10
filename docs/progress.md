@@ -166,7 +166,7 @@ The owner's `~/.config/panthalassa/secrets.toml` holds a real SteamGridDB key (m
     API) or three connection failures in a row stop requests for the run; a file host's error only
     fails that file.
   - Record: JSON in the library's `artwork` column (game id, the title it was searched for,
-    automatic or chosen cover and hero, or "no match"). Renaming re-searches automatic matches;
+    automatic or chosen cover and hero, or "no match" and when, which holds for 30 days). Renaming re-searches automatic matches;
     hand-chosen Artwork stays. Cache: `<data dir>/artwork/<cover|hero>/<SteamGridDB id>.<png|jpg>`.
   - Only PNG and JPEG (`image` crate), only https URLs on SteamGridDB hosts. A top file that won't
     decode gives way to the next candidate; all bad is recorded as no Artwork.
@@ -181,8 +181,10 @@ The owner's `~/.config/panthalassa/secrets.toml` holds a real SteamGridDB key (m
   and the mockups `design/mockups/17-*` to `32-*`. Beyond them:
   - Search and Settings open from anywhere with chrome that isn't a modal or a text field. When one
     is already on the stack, opening it pops back to it rather than pushing a second copy.
-  - Search hides the Home/Consoles tabs so its field has the top bar. Other pushed screens still
-    draw the tabs with a "‹ title" crumb; the mockups show only the crumb (open, below).
+  - Search hides the Home/Consoles tabs so its field has the top bar. Settings, its
+    Hidden games list and the Controller test show only the "‹ title" crumb, as in the mockups, and
+    L1/R1 don't switch there (`Screen::tabs`, #57). Console Pages, "See all" and the Details Page
+    keep the tabs beside the crumb; the Details mockups show only a crumb.
   - Screens below the top get `tick_covered`, so Settings' Core downloads keep going under a modal.
   - The Controller test turns off menu input from pads (`raw_controller`) and leaves on a 1.5 s
     hold of Back; keyboard and mouse still work.
@@ -224,16 +226,16 @@ The owner's `~/.config/panthalassa/secrets.toml` holds a real SteamGridDB key (m
   with a real Game. RPCS3 needs firmware, and shadPS4 its modules.
 - **DS freezes (#42):** two Games froze on 2026-10-26; the cause isn't known
   ([research/ds-freeze.md](research/ds-freeze.md)). The owner replays them with their own DS files.
-- **Known gaps, each an open issue deferred past 1.0** (checked against the code on 2026-12-22; what
-  the M5 and M6 reviews had left open is fixed, #44 to #52):
-  - #53: a cancelled Core download stuck in DNS or connect lingers in the background until its 30 s
-    timeouts, then cleans up.
-  - #54: if `~/Games` is itself a mount point, the watcher misses the unmount and the remount. Rescan
-    finds the Games, but later changes go unnoticed until a restart.
-  - #55: "No match" from SteamGridDB never expires; only a changed file name asks again. Neither a
-    rename in Panthalassa nor Choose artwork does.
-  - #56: the Artwork picker lists only the first page of results.
-  - #57: Settings and the Controller test draw the Home/Consoles tabs; the mockups show only the crumb.
+- **Known gap, accepted (#53):** a cancelled Core download stuck in DNS or connect lingers in the
+  background until its 30 s timeouts, then ends. It holds no temp file yet and blocks nothing. ureq 3
+  can't cancel either step: that would take its `unversioned` resolver and connector API, which
+  doesn't follow semver, and shorter timeouts would fail slow connections. The other gaps deferred
+  past 1.0 (#54 to #57) are fixed.
+- **Remount within 2 s (#54):** the watcher compares the Games Root's device and inode every 2 s,
+  so it follows `~/Games` being unmounted and mounted again. The test swaps folders instead, as
+  mounting needs root; a review tried a real bind mount, unmounted and remounted under `unshare -Urm`
+  (same row id, later changes noticed). An unmount and remount of the same drive within those 2 s
+  would still be missed.
 - **By design:** two Games in the same folder with the same stem but different extensions share save
   files, as RetroArch's do. The delete confirmation names the other Game.
 - **M6, manual, in a real window:**

@@ -398,7 +398,10 @@ impl Screen for SplitsEditor {
         if self.is_stale(ctx) {
             return Transition::Pop;
         }
-        let refused = self.list.borrow_mut().refused.take();
+        let mut list = self.list.borrow_mut();
+        // A taller window shows more rows.
+        list.top = list.top.min(list.last_top());
+        let refused = list.refused.take();
         told(refused.map_or(Ok(()), Err))
     }
 

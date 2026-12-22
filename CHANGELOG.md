@@ -2,10 +2,29 @@
 
 ## Unreleased
 
+### New
+- **Speedrun timer.** A Game's Details Page has a Speedrun action: its Categories with their Splits,
+  Personal Best and Run history, and an editor for the Splits. Start run boots the Game from power-on
+  and times you, with the splits beside or over the picture and in a Timer Window of their own for a
+  second screen. The Pause Menu undoes and skips Splits, resets and restarts. A Run keeps its own
+  In-game Saves and Save States, so your normal progress stays as it is.
+- **LiveSplit files work both ways:** Categories are `.lss` files in `~/Games/splits/<system>/<game>/`.
+  Copy yours in, or open Panthalassa's in LiveSplit.
+- **Settings → Speedrun controls** changes the four keys (LiveSplit's numpad keys by default) and the
+  controller's Split button.
+
 ### Fixed
 - **A PS2 Game started after Games of other Systems** could make Panthalassa crash. The PS2 Core takes
   686 MB of address space, more than the room Panthalassa kept for it. Panthalassa now measures the Core it
   loads.
+- **A Game SteamGridDB didn't know is looked up again after 30 days,** the next time it is on screen;
+  before, only a new file name did that. Choose artwork on such a Game looks again at once.
+- **Choose artwork lists every result SteamGridDB has,** not only the first page: more arrive as you near
+  the end of the list.
+- **A Games Root that is itself a mounted drive is followed when it is unmounted and mounted again:** its
+  Games leave the library and come back with their data, and later changes are noticed without a restart.
+- **Settings and the Controller test no longer show the Home and Consoles tabs,** only the way back; L1
+  and R1 do nothing there.
 
 ## 0.3.0-beta.1 (2026-12-22)
 

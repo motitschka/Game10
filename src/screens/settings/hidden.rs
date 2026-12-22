@@ -160,6 +160,10 @@ impl Screen for HiddenGames {
             vec![Hint::new(&[Action::Confirm], "Unhide"), back]
         }
     }
+
+    fn tabs(&self) -> bool {
+        false
+    }
 }
 
 #[cfg(test)]

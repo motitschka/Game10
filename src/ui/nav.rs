@@ -81,6 +81,11 @@ pub trait Screen {
     fn search_pill(&self) -> bool {
         true
     }
+    /// Whether the tabs are there over it: drawn in the top bar, and switched between with their
+    /// buttons or a click. Settings and the screens it opens show only the "‹ title" crumb.
+    fn tabs(&self) -> bool {
+        true
+    }
     /// Whether the top bar draws the clock over it. First-run Setup shows its progress there.
     fn clock(&self) -> bool {
         true
@@ -290,6 +295,7 @@ impl Nav {
     pub fn handle(&mut self, input: Input, hits: &Hits, ctx: &mut Ctx) -> Flow {
         let tabs = self.tabs.len();
         let modal = self.top().is_modal();
+        let switches = tabs > 1 && self.top().tabs();
         match input {
             Input::Pointer(Pointer::Click { x, y }) if hit(&hits.hints, x, y).is_some() => {
                 let action = hit(&hits.hints, x, y).unwrap();
@@ -302,12 +308,12 @@ impl Nav {
             Input::Action(Action::PrevTab | Action::NextTab) if self.top().takes_tabs() => {
                 return self.apply(input, ctx);
             }
-            Input::Action(Action::PrevTab) if tabs > 1 => {
+            Input::Action(Action::PrevTab) if switches => {
                 self.switch_to((self.active + tabs - 1) % tabs, ctx)
             }
-            Input::Action(Action::NextTab) if tabs > 1 => self.switch_to((self.active + 1) % tabs, ctx),
+            Input::Action(Action::NextTab) if switches => self.switch_to((self.active + 1) % tabs, ctx),
             Input::Pointer(Pointer::Back) if self.depth() > 1 => self.pop(),
-            Input::Pointer(Pointer::Click { x, y }) if hit(&hits.tabs, x, y).is_some() => {
+            Input::Pointer(Pointer::Click { x, y }) if switches && hit(&hits.tabs, x, y).is_some() => {
                 self.switch_to(hit(&hits.tabs, x, y).unwrap().min(tabs - 1), ctx);
             }
             Input::Pointer(Pointer::Click { x, y }) if hits.back.is_some_and(|r| r.contains(x, y)) => {
