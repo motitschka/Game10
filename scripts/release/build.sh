@@ -56,15 +56,16 @@ cp target/release/panthalassa "/out/panthalassa-$DISTRO"
     echo "RESULT_OK $distro"
 }
 
-# The tarball: one folder panthalassa-<version>/ with the binary, README.md and LICENSE, owned root/root.
+# The tarball: one folder panthalassa-<version>/ with the binary, README.md, LICENSE and the
+# share/ folder with the desktop file, metainfo and icon, all owned root/root.
 package() {
     local name=panthalassa-$version-x86_64-$distro.tar.gz stage=$out/stage-$distro
     grep -qaF "$version" "$out/out/panthalassa-$distro" || { echo "the binary doesn't say $version" >&2 && exit 1; }
     rm -rf "$stage" && mkdir -p "$stage/panthalassa-$version"
     install -m755 "$out/out/panthalassa-$distro" "$stage/panthalassa-$version/panthalassa"
     install -m644 "$repo/README.md" "$repo/LICENSE" "$stage/panthalassa-$version/"
-    tar -C "$stage" --owner=root:0 --group=root:0 --no-recursion -czf "$out/pkg/$name" \
-        "panthalassa-$version" "panthalassa-$version/panthalassa" "panthalassa-$version/README.md" "panthalassa-$version/LICENSE"
+    install_data "$stage/panthalassa-$version"
+    tar -C "$stage" --owner=root:0 --group=root:0 --sort=name -czf "$out/pkg/$name" "panthalassa-$version"
     rm -r "$stage"
     (cd "$out/pkg" && sha256sum "$name" | tee "$name.sha256")
 }
