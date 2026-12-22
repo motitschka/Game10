@@ -4,8 +4,10 @@
 
 use crate::ctx::Ctx;
 use crate::session::states::{Rgb, SLOTS};
+use crate::speedrun::Comparison;
+use crate::speedrun::live::Control;
 use crate::ui::anim::{Eased, FADE_TAU, FOCUS_TAU};
-use crate::ui::cover::{fit_lines, focus_ring};
+use crate::ui::cover::{ellipsize, fit_lines, focus_ring};
 use crate::ui::gfx::{Align, Gfx, Layer, TextStyle};
 use crate::ui::input::{Action, Input, Pointer};
 use crate::ui::nav::{Hint, Screen, Transition};
@@ -23,6 +25,34 @@ pub enum Request {
     /// bad moment (FR-EMB-4).
     Restart,
     Quit,
+    /// Undo split, Skip split or Reset, for the Run's timer.
+    Control(Control),
+    /// Shows or hides the splits panel.
+    ShowPanel(bool),
+    CompareWith(Comparison),
+}
+
+/// The controls with an item during a Run, in the order of [`RunInfo::controls`].
+pub const RUN_CONTROLS: [Control; 3] = [Control::Undo, Control::Skip, Control::Reset];
+
+/// What the menu shows of the Run it is over (FR-RUN-11), kept up to date by the session.
+#[derive(Debug, Clone, PartialEq)]
+pub struct RunInfo {
+    /// "<System> · <Category> · Attempt <n>".
+    pub meta: String,
+    /// For each of [`RUN_CONTROLS`], whether it would do anything now, and its key.
+    pub controls: [(bool, String); RUN_CONTROLS.len()],
+    pub panel_shown: bool,
+    pub comparison: Comparison,
+    /// Where the splits panel is, if it shows, in logical pixels: the menu doesn't dim it.
+    pub panel: Option<Rect>,
+}
+
+impl RunInfo {
+    /// Whether a Run is on the timer, so there is one to reset.
+    fn going(&self) -> bool {
+        self.controls[2].0
+    }
 }
 
 /// A full slot: when it was saved and its screenshot, if that could be read.
@@ -41,13 +71,35 @@ pub enum View {
     ConfirmRestart,
 }
 
-const ITEMS: [&str; 5] = [
-    "Resume",
-    "Save state",
-    "Load state",
-    "Restart game",
-    "Quit to library",
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Item {
+    Resume,
+    Save,
+    Load,
+    Restart,
+    Quit,
+    /// One of [`RUN_CONTROLS`], by its place there.
+    Control(usize),
+    RestartRun,
+    /// Hides or shows the splits panel; Left and Right switch the comparison.
+    Timer,
+}
+
+const ITEMS: [Item; 5] = [Item::Resume, Item::Save, Item::Load, Item::Restart, Item::Quit];
+/// The items during a Run (FR-RUN-11).
+const RUN_ITEMS: [Item; 9] = [
+    Item::Resume,
+    Item::Control(0),
+    Item::Control(1),
+    Item::Control(2),
+    Item::RestartRun,
+    Item::Timer,
+    Item::Save,
+    Item::Load,
+    Item::Quit,
 ];
+/// Which of [`RUN_ITEMS`] start a new group, with a rule above.
+const RUN_GROUPS: [usize; 2] = [1, 6];
 const RESTART_TITLE: &str = "Restart the Game?";
 const RESTART_BODY: &str = "Progress since your last save is lost. Your In-game Save and Save States stay.";
 const CONFIRM_PAD: f32 = 56.0;
@@ -74,11 +126,15 @@ struct Slot {
 }
 
 pub struct PauseMenu {
-    /// Which of [`ITEMS`] can be chosen: a Core without states has no Save state or Load state,
+    /// Which of the [items](PauseMenu::items) can be chosen: a Core without states has no Save state or Load state,
     /// and one that can't restart has no Restart game (see [`PauseMenu::with_capabilities`]).
-    available: [bool; ITEMS.len()],
+    available: Vec<bool>,
     /// Why some items can't be chosen, shown under the list.
     unavailable_note: Option<&'static str>,
+    /// Whether the Core has Save States, and whether it can restart.
+    capabilities: (bool, bool),
+    /// The Run the menu is over, if it is one.
+    run: Option<RunInfo>,
     /// How far the menu has come in, 0 to 1: it slides and fades in over the dimmed Game.
     appear: Eased,
     /// Where the list's highlight bar is drawn, eased between rows.
@@ -95,6 +151,8 @@ pub struct PauseMenu {
     uploads: Vec<(usize, Option<Rgb>)>,
     request: Option<Request>,
     item_hits: Vec<(Rect, usize)>,
+    /// Where the comparison can be clicked, on [`Item::Timer`]'s row.
+    comparison_hit: Option<Rect>,
     slot_hits: Vec<(Rect, usize)>,
     /// In `View::ConfirmRestart`: whether "Restart" has the focus rather than Cancel.
     restart_focused: bool,
@@ -104,8 +162,10 @@ pub struct PauseMenu {
 impl PauseMenu {
     pub fn new(title: &str, meta: String, slots: Vec<Option<SlotInfo>>) -> PauseMenu {
         let mut menu = PauseMenu {
-            available: [true; ITEMS.len()],
+            available: vec![true; ITEMS.len()],
             unavailable_note: None,
+            capabilities: (true, true),
+            run: None,
             appear: Eased::new(0.0),
             bar: Eased::new(LIST_Y),
             title: title.to_owned(),
@@ -117,6 +177,7 @@ impl PauseMenu {
             uploads: Vec::new(),
             request: None,
             item_hits: Vec::new(),
+            comparison_hit: None,
             slot_hits: Vec::new(),
             restart_focused: false,
             confirm_hits: Vec::new(),
@@ -135,9 +196,8 @@ impl PauseMenu {
     /// The same menu for a Core that may lack Save States (`states`) or Restart (`resets`): those
     /// items show greyed out, with a note why, and focus skips them.
     pub fn with_capabilities(mut self, states: bool, resets: bool) -> PauseMenu {
-        self.available[1] = states;
-        self.available[2] = states;
-        self.available[3] = resets;
+        self.capabilities = (states, resets);
+        self.refresh();
         self.unavailable_note = match (states, resets) {
             (true, true) => None,
             (false, false) => Some("This System's Core can't save states or restart a game."),
@@ -147,10 +207,77 @@ impl PauseMenu {
         self
     }
 
+    /// The same menu over a Run, which has more items.
+    pub fn with_run(mut self, run: RunInfo) -> PauseMenu {
+        self.set_run(run);
+        self.bar.jump(self.row(self.item).y);
+        self
+    }
+
+    /// The Run went on, or something was done to it. The focus stays, even on an item that can't be
+    /// chosen any more, so a second press of Confirm never lands on another one.
+    pub fn set_run(&mut self, run: RunInfo) {
+        self.run = Some(run);
+        self.refresh();
+    }
+
+    fn items(&self) -> &'static [Item] {
+        if self.run.is_some() { &RUN_ITEMS } else { &ITEMS }
+    }
+
+    /// Works out which items can be chosen.
+    fn refresh(&mut self) {
+        let (states, resets) = self.capabilities;
+        let can = |item: &Item| match *item {
+            Item::Save | Item::Load => states,
+            Item::Restart | Item::RestartRun => resets,
+            Item::Control(i) => self.run.as_ref().is_some_and(|run| run.controls[i].0),
+            Item::Resume | Item::Timer | Item::Quit => true,
+        };
+        self.available = self.items().iter().map(can).collect();
+    }
+
+    fn label(&self, item: Item) -> &'static str {
+        match item {
+            Item::Resume => "Resume",
+            Item::Save => "Save state",
+            Item::Load => "Load state",
+            Item::Restart => "Restart game",
+            Item::Quit => "Quit to library",
+            Item::Control(i) => match RUN_CONTROLS[i] {
+                Control::Split => "Split",
+                Control::Undo => "Undo split",
+                Control::Skip => "Skip split",
+                Control::Reset => "Reset",
+            },
+            Item::RestartRun => "Restart run",
+            Item::Timer if self.run.as_ref().is_some_and(|run| !run.panel_shown) => "Show timer",
+            Item::Timer => "Hide timer",
+        }
+    }
+
+    /// Where item `i`'s row is.
+    fn row(&self, i: usize) -> Rect {
+        let (y, h) = if self.run.is_some() {
+            let groups = RUN_GROUPS.iter().filter(|&&first| first <= i).count();
+            let y = RUN_LIST_Y + i as f32 * RUN_LIST_PITCH + groups as f32 * RUN_GROUP_GAP;
+            (y, 60.0)
+        } else {
+            (LIST_Y + i as f32 * LIST_PITCH, 70.0)
+        };
+        Rect::new(M - 24.0, y, 456.0, h)
+    }
+
+    /// Asks for the other comparison.
+    fn switch_comparison(&mut self) {
+        let other = self.run.as_ref().map(|run| run.comparison.other());
+        self.request = other.map(Request::CompareWith);
+    }
+
     /// The available item after `from` in direction `step` (±1), or `from` when there is none.
     fn next_available(&self, from: usize, step: isize) -> usize {
         let mut i = from as isize + step;
-        while (0..ITEMS.len() as isize).contains(&i) {
+        while (0..self.available.len() as isize).contains(&i) {
             if self.available[i as usize] {
                 return i as usize;
             }
@@ -210,21 +337,28 @@ impl PauseMenu {
             return Transition::None;
         }
         self.item = item;
-        match item {
-            0 => return Transition::Pop,
-            1 => {
+        match self.items()[item] {
+            Item::Resume => return Transition::Pop,
+            Item::Save => {
                 self.view = View::Save;
                 self.slot = Some(0);
             }
-            2 => {
+            Item::Load => {
                 self.view = View::Load;
                 self.slot = (0..SLOTS).find(|&i| self.selectable(i));
             }
-            3 => {
+            Item::Restart => {
                 self.view = View::ConfirmRestart;
                 self.restart_focused = false;
             }
-            _ => self.request = Some(Request::Quit),
+            // Without asking: a runner restarts often, and the Run so far is recorded.
+            Item::RestartRun => self.request = Some(Request::Restart),
+            Item::Control(i) => self.request = Some(Request::Control(RUN_CONTROLS[i])),
+            Item::Timer => {
+                let shown = self.run.as_ref().is_some_and(|run| run.panel_shown);
+                self.request = Some(Request::ShowPanel(!shown));
+            }
+            Item::Quit => self.request = Some(Request::Quit),
         }
         Transition::None
     }
@@ -353,6 +487,9 @@ impl Screen for PauseMenu {
             Input::Action(Action::Down) if list => self.item = self.next_available(self.item, 1),
             Input::Action(Action::Confirm) if list => return self.open(self.item),
             Input::Action(Action::Back) | Input::Pointer(Pointer::Back) if list => return Transition::Pop,
+            Input::Action(Action::Left | Action::Right) if list && self.items()[self.item] == Item::Timer => {
+                self.switch_comparison();
+            }
             Input::Action(Action::Left) if !list => self.move_slot(-1),
             Input::Action(Action::Right) if !list => self.move_slot(1),
             Input::Action(Action::Confirm) => {
@@ -371,6 +508,11 @@ impl Screen for PauseMenu {
             Input::Pointer(Pointer::Click { x, y }) => {
                 if let Some(i) = hit(&self.item_hits, x, y) {
                     self.back_to_list();
+                    if self.comparison_hit.is_some_and(|r| r.contains(x, y)) {
+                        self.item = i;
+                        self.switch_comparison();
+                        return Transition::None;
+                    }
                     return self.open(i);
                 } else if let Some(i) = hit(&self.slot_hits, x, y).filter(|_| !list) {
                     self.activate_slot(i);
@@ -389,13 +531,19 @@ impl Screen for PauseMenu {
         let t = self.appear.step(ctx.animate, FADE_TAU);
         // The whole window: the Game's picture can reach past the canvas, as on a window wider
         // than 16:9 (ADR 0020).
-        gfx.fill_window(Colour::hex(0x000000).alpha(BACKDROP * t));
+        let backdrop = Colour::hex(0x000000).alpha(BACKDROP * t);
+        // The slots are drawn where the splits panel is, so only the list leaves that bright.
+        let bright = self.run.as_ref().and_then(|run| run.panel);
+        match bright.filter(|_| self.view == View::List) {
+            Some(panel) => gfx.fill_window_around(panel, backdrop),
+            None => gfx.fill_window(backdrop),
+        }
         let layer = Layer {
             dx: -(1.0 - t) * SLIDE_IN,
             dy: 0.0,
             opacity: t,
         };
-        self.bar.set(LIST_Y + self.item as f32 * LIST_PITCH);
+        self.bar.set(self.row(self.item).y);
         self.bar.step(ctx.animate, FOCUS_TAU);
         gfx.with_layer(layer, |gfx| self.draw_panel(gfx));
     }
@@ -406,10 +554,14 @@ impl Screen for PauseMenu {
             View::Load => ("Load", "Back"),
             View::ConfirmRestart => ("Choose", "Cancel"),
         };
-        vec![
+        let mut hints = vec![
             Hint::new(&[Action::Confirm], confirm),
             Hint::new(&[Action::Back], back),
-        ]
+        ];
+        if self.view == View::List && self.items()[self.item] == Item::Timer {
+            hints.insert(0, Hint::new(&[Action::Left, Action::Right], "Compare against"));
+        }
+        hints
     }
 
     fn pause_menu(&mut self) -> Option<&mut PauseMenu> {
@@ -422,6 +574,12 @@ const SLIDE_IN: f32 = 72.0;
 /// Where the list's first row is, and the distance between rows.
 const LIST_Y: f32 = 320.0;
 const LIST_PITCH: f32 = 84.0;
+/// The same during a Run, whose list is longer, and the extra distance between its groups.
+const RUN_LIST_Y: f32 = 286.0;
+const RUN_LIST_PITCH: f32 = 64.0;
+const RUN_GROUP_GAP: f32 = 18.0;
+/// How much higher the heading is during a Run.
+const RUN_HEADING_UP: f32 = 22.0;
 /// How far above the bottom the "Opens with…" footer's baseline is: at 960 on a 1080 canvas.
 const FOOTER_FROM_BOTTOM: f32 = 120.0;
 
@@ -432,49 +590,84 @@ impl PauseMenu {
     fn draw_panel(&mut self, gfx: &mut Gfx<'_>) {
         gfx.fill_rect(Rect::new(0.0, 0.0, 600.0, ui::h()), SURFACE.alpha(0.94));
         gfx.fill_rect(Rect::new(600.0, 0.0, 1.0, ui::h()), LINE);
+        let up = if self.run.is_some() { RUN_HEADING_UP } else { 0.0 };
         let mut x = M;
         for c in "PAUSED".chars() {
             let style = TextStyle::new(15, Weight::Bold, ACCENT);
-            x += gfx.text(x, 170.0, &c.to_string(), style, Align::Left) + 3.0;
+            x += gfx.text(x, 170.0 - up, &c.to_string(), style, Align::Left) + 3.0;
         }
         let big = TextStyle::new(40, Weight::ExtraBold, TEXT);
         let title = fit_lines(&self.title, 600.0 - 2.0 * M + 48.0, 1, |s| gfx.measure(s, big));
-        gfx.text(M, 228.0, title.first().map_or("", |s| s), big, Align::Left);
+        gfx.text(M, 228.0 - up, title.first().map_or("", |s| s), big, Align::Left);
         let meta = TextStyle::new(19, Weight::Medium, MUTED);
-        gfx.text(M, 266.0, &self.meta, meta, Align::Left);
+        let line = match &self.run {
+            Some(run) => &ellipsize(&run.meta, 600.0 - M - 24.0, |s| gfx.measure(s, meta)),
+            None => &self.meta,
+        };
+        gfx.text(M, 266.0 - up, line, meta, Align::Left);
         self.item_hits.clear();
         // The highlight glides between rows rather than jumping.
         let bar_y = self.bar.value();
-        gfx.fill_round_rect(Rect::new(M - 24.0, bar_y, 456.0, 70.0), 14.0, SURFACE2);
-        gfx.fill_round_rect(Rect::new(M - 24.0, bar_y + 15.0, 5.0, 40.0), 2.0, ACCENT);
-        for (i, label) in ITEMS.iter().enumerate() {
-            let y = LIST_Y + i as f32 * LIST_PITCH;
-            let r = Rect::new(M - 24.0, y, 456.0, 70.0);
-            let on = i == self.item;
-            let weight = if on { Weight::Bold } else { Weight::Medium };
+        let bar = self.row(self.item);
+        gfx.fill_round_rect(Rect { y: bar_y, ..bar }, 14.0, SURFACE2);
+        let mark = if self.run.is_some() { 36.0 } else { 40.0 };
+        let mark_y = bar_y + (bar.h - mark) / 2.0;
+        gfx.fill_round_rect(Rect::new(bar.x, mark_y, 5.0, mark), 2.0, ACCENT);
+        self.comparison_hit = None;
+        for (i, &item) in self.items().iter().enumerate() {
+            let r = self.row(i);
+            let base = r.y + r.h / 2.0 + 9.0;
+            if self.run.is_some() && RUN_GROUPS.contains(&i) {
+                gfx.fill_rect(Rect::new(M, r.y - 10.0, 408.0, 1.0), LINE);
+            }
+            let weight = if i == self.item {
+                Weight::Bold
+            } else {
+                Weight::Medium
+            };
             let ink = if self.available[i] { TEXT } else { DIM };
-            gfx.text(M, y + 44.0, label, TextStyle::new(24, weight, ink), Align::Left);
-            if self.available[i] && (i == 1 || i == 2 || i == 3) {
+            let style = TextStyle::new(24, weight, ink);
+            gfx.text(M, base, self.label(item), style, Align::Left);
+            if self.available[i] && matches!(item, Item::Save | Item::Load | Item::Restart) {
                 let arrow = TextStyle::new(26, Weight::SemiBold, MUTED);
-                gfx.text(M + 408.0, y + 44.0, "›", arrow, Align::Right);
+                gfx.text(M + 408.0, base, "›", arrow, Align::Right);
+            }
+            if let Some(run) = &self.run {
+                let extra = match item {
+                    Item::Control(i) => run.controls[i].1.clone(),
+                    Item::Load | Item::Quit if run.going() => "Resets the Run".to_owned(),
+                    Item::Timer => format!("‹  {}  ›", run.comparison.label()),
+                    _ => String::new(),
+                };
+                let right = M + if item == Item::Load { 380.0 } else { 408.0 };
+                let ink = if item == Item::Timer { MUTED } else { DIM };
+                let style = TextStyle::new(16, Weight::Medium, ink);
+                let w = gfx.text(right, base - 1.0, &extra, style, Align::Right);
+                if item == Item::Timer {
+                    let x = right - w - 12.0;
+                    self.comparison_hit = Some(Rect::new(x, r.y, r.x + r.w - x, r.h));
+                }
             }
             self.item_hits.push((r, i));
         }
-        if let Some(note) = self.unavailable_note {
+        let footer_y = ui::h() - FOOTER_FROM_BOTTOM;
+        if self.run.is_some() {
+            // The list reaches down to here, so the note takes the line's place.
+            let line = self
+                .unavailable_note
+                .unwrap_or("The timer keeps running while paused.");
+            let style = TextStyle::new(16, Weight::Medium, MUTED);
+            gfx.text(M, footer_y - 28.0, line, style, Align::Left);
+        } else if let Some(note) = self.unavailable_note {
             let style = TextStyle::new(17, Weight::Medium, MUTED);
-            let y = 320.0 + ITEMS.len() as f32 * 84.0 + 24.0;
+            let y = LIST_Y + ITEMS.len() as f32 * LIST_PITCH + 24.0;
             for (k, line) in gfx.wrap(note, style, 600.0 - 2.0 * M).iter().enumerate() {
                 gfx.text(M, y + k as f32 * 24.0, line, style, Align::Left);
             }
         }
         let footer = TextStyle::new(16, Weight::Medium, DIM);
-        gfx.text(
-            M,
-            ui::h() - FOOTER_FROM_BOTTOM,
-            "Opens with Guide, Select + Start, or Esc",
-            footer,
-            Align::Left,
-        );
+        let opens = "Opens with Guide, Select + Start, or Esc";
+        gfx.text(M, footer_y, opens, footer, Align::Left);
         self.slot_hits.clear();
         if self.view == View::List {
             return;
@@ -606,8 +799,10 @@ mod tests {
 
     #[test]
     fn the_item_order_is_resume_save_load_restart_quit() {
+        let menu = PauseMenu::new("T", String::new(), vec![None, None, None]);
+        let labels: Vec<_> = menu.items().iter().map(|&item| menu.label(item)).collect();
         assert_eq!(
-            ITEMS,
+            labels,
             [
                 "Resume",
                 "Save state",
@@ -681,6 +876,143 @@ mod tests {
         let menu = PauseMenu::new("T", String::new(), vec![None, None, None]);
         assert_eq!(menu.available, [true; 5]);
         assert_eq!(menu.unavailable_note, None);
+    }
+
+    fn run_info(can: [bool; 3]) -> RunInfo {
+        let keys = ["Numpad 8", "Numpad 2", "Numpad 3"];
+        RunInfo {
+            meta: "SNES · 11 Exit · Attempt 144".into(),
+            controls: std::array::from_fn(|i| (can[i], keys[i].to_owned())),
+            panel_shown: true,
+            comparison: Comparison::PersonalBest,
+            panel: Some(Rect::new(1440.0, 0.0, 480.0, 1080.0)),
+        }
+    }
+
+    fn over_a_run(can: [bool; 3]) -> PauseMenu {
+        PauseMenu::new("T", String::new(), vec![None, None, None]).with_run(run_info(can))
+    }
+
+    /// FR-RUN-11, in the order of the mockup.
+    #[test]
+    fn a_runs_items_ask_for_what_they_say() {
+        let mut menu = over_a_run([true; 3]);
+        let labels: Vec<_> = menu.items().iter().map(|&item| menu.label(item)).collect();
+        assert_eq!(
+            labels,
+            [
+                "Resume",
+                "Undo split",
+                "Skip split",
+                "Reset",
+                "Restart run",
+                "Hide timer",
+                "Save state",
+                "Load state",
+                "Quit to library"
+            ]
+        );
+        for expected in [
+            Request::Control(Control::Undo),
+            Request::Control(Control::Skip),
+            Request::Control(Control::Reset),
+            Request::Restart,
+            Request::ShowPanel(false),
+        ] {
+            act(&mut menu, Action::Down);
+            assert!(matches!(act(&mut menu, Action::Confirm), Transition::None));
+            assert_eq!(menu.take_request(), Some(expected));
+            assert_eq!(menu.view(), View::List, "nothing asks first");
+        }
+        let hidden = RunInfo {
+            panel_shown: false,
+            ..run_info([true; 3])
+        };
+        menu.set_run(hidden);
+        assert_eq!(menu.label(Item::Timer), "Show timer");
+        act(&mut menu, Action::Confirm);
+        assert_eq!(menu.take_request(), Some(Request::ShowPanel(true)));
+    }
+
+    #[test]
+    fn a_control_that_would_do_nothing_is_greyed_and_keeps_the_focus_it_had() {
+        let mut menu = over_a_run([true, false, true]);
+        act(&mut menu, Action::Down);
+        act(&mut menu, Action::Down);
+        assert_eq!(menu.label(menu.items()[menu.item]), "Reset", "past Skip split");
+        act(&mut menu, Action::Up);
+        menu.set_run(run_info([false, true, true]));
+        act(&mut menu, Action::Confirm);
+        assert_eq!((menu.item, menu.take_request()), (1, None), "still on Undo split");
+        act(&mut menu, Action::Up);
+        act(&mut menu, Action::Down);
+        assert_eq!(menu.label(menu.items()[menu.item]), "Skip split");
+    }
+
+    #[test]
+    fn left_and_right_switch_the_comparison_on_the_timers_item_only() {
+        let mut menu = over_a_run([true; 3]);
+        act(&mut menu, Action::Right);
+        assert_eq!(menu.take_request(), None);
+        assert_eq!(menu.hints().len(), 2);
+        menu.item = 5;
+        assert_eq!(menu.hints().len(), 3);
+        act(&mut menu, Action::Right);
+        let sum_of_best = Some(Request::CompareWith(Comparison::SumOfBest));
+        assert_eq!(menu.take_request(), sum_of_best);
+        menu.set_run(RunInfo {
+            comparison: Comparison::SumOfBest,
+            ..run_info([true; 3])
+        });
+        act(&mut menu, Action::Left);
+        let personal_best = Some(Request::CompareWith(Comparison::PersonalBest));
+        assert_eq!(menu.take_request(), personal_best);
+    }
+
+    #[test]
+    fn a_run_on_a_core_without_states_greys_only_those_items() {
+        let menu = over_a_run([true; 3]).with_capabilities(false, true);
+        let greyed = |&&item: &&Item| !menu.available[menu.items().iter().position(|i| *i == item).unwrap()];
+        let greyed: Vec<_> = menu.items().iter().filter(greyed).collect();
+        assert_eq!(greyed, [&Item::Save, &Item::Load]);
+    }
+
+    /// The menu dims the Game but not the splits panel, except under the slots, which reach over it.
+    /// A click on the comparison switches it, and one beside it hides the timer.
+    #[test]
+    fn the_splits_panel_stays_bright_beside_the_list() {
+        use crate::ui::gfx::tests::{Shot, offscreen_canvas};
+        use crate::ui::text::Fonts;
+
+        let _serial = crate::libretro::tests::serial();
+        let dir = tempfile::TempDir::new().unwrap();
+        let (_sdl, canvas) = offscreen_canvas(1280, 720);
+        let creator = canvas.texture_creator();
+        let mut gfx = Gfx::new(canvas, &creator, Fonts::new().unwrap());
+        gfx.fit();
+        let mut menu = over_a_run([true; 3]);
+        let mut brightness = |menu: &mut PauseMenu| {
+            gfx.clear(Colour::hex(0xffffff));
+            menu.draw(&mut gfx, &Ctx::empty());
+            let shot = Shot::take(&mut gfx, dir.path());
+            [(958, 700), (961, 700), (1279, 5)].map(|(x, y)| shot.at(x, y)[0])
+        };
+        let dimmed = (255.0 * (1.0 - BACKDROP)).round() as u8;
+        assert_eq!(brightness(&mut menu), [dimmed, 255, 255]);
+        menu.open(6);
+        assert_eq!(brightness(&mut menu), [dimmed; 3]);
+
+        let row = menu.row(5);
+        let y = row.y + 20.0;
+        menu.back_to_list();
+        for (x, expected) in [
+            (row.x + row.w - 40.0, Request::CompareWith(Comparison::SumOfBest)),
+            (row.x + 40.0, Request::ShowPanel(false)),
+        ] {
+            let click = Input::Pointer(Pointer::Click { x, y });
+            menu.handle(click, &mut Ctx::empty());
+            assert_eq!(menu.take_request(), Some(expected));
+        }
     }
 
     /// ADR 0020: over a Game on a 1920×1200 window, the Pause Menu fills the screen like every

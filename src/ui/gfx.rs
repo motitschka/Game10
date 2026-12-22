@@ -871,6 +871,30 @@ impl<'tc> Gfx<'tc> {
         });
     }
 
+    /// [`Gfx::fill_window`] around `keep`, in logical coordinates, which stays as it is.
+    pub fn fill_window_around(&mut self, keep: Rect, c: Colour) {
+        let (w, h) = self.window_size();
+        let canvas = canvas_rect(&self.canvas);
+        let scale = canvas.w / super::W;
+        // Whole pixels, so the bands meet without a gap or an overlap.
+        let x0 = (canvas.x + keep.x * scale).round();
+        let x1 = (canvas.x + (keep.x + keep.w) * scale).round();
+        let y0 = (canvas.y + keep.y * scale).round();
+        let y1 = (canvas.y + (keep.y + keep.h) * scale).round();
+        let bands = [
+            (0.0, 0.0, w, y0),
+            (0.0, y1, w, h - y1),
+            (0.0, y0, x0, y1 - y0),
+            (x1, y0, w - x1, y1 - y0),
+        ];
+        in_window_pixels(&mut self.canvas, self.layer, |canvas, layer| {
+            canvas.set_draw_color(sdl3::pixels::Color::RGBA(c.r, c.g, c.b, layer.alpha(c.a)));
+            for (x, y, w, h) in bands.into_iter().filter(|band| band.2 > 0.0 && band.3 > 0.0) {
+                let _ = canvas.fill_rect(layer.rect(Rect::new(x, y, w, h)));
+            }
+        });
+    }
+
     pub fn fill_rect(&mut self, r: Rect, c: Colour) {
         let layer = self.layer;
         self.canvas

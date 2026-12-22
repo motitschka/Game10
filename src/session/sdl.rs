@@ -29,7 +29,7 @@ use crate::launch::{self, FAILED_TITLE};
 use crate::library::db::GameRow;
 use crate::libretro::{Core, CoreDirs, CoreSetup, Frame, GlHost, PortDevice, Stick};
 use crate::screens::message::Message;
-use crate::screens::pause::{PauseMenu, Request, SlotInfo};
+use crate::screens::pause::{PauseMenu, RUN_CONTROLS, Request, RunInfo, SlotInfo};
 use crate::screens::splits_panel;
 use crate::speedrun::live::LiveRun;
 use crate::systems::{self, System};
@@ -734,6 +734,24 @@ impl Session {
         format!("{} · {} played", self.system.name, playtime_label(secs))
     }
 
+    /// What the Pause Menu shows of the Run in a window `window` pixels big, if this is one.
+    fn run_info(&self, window: (f32, f32)) -> Option<RunInfo> {
+        let run = self.run.as_ref()?;
+        let place = self.panel_place(window);
+        Some(RunInfo {
+            meta: format!(
+                "{} · {} · Attempt {}",
+                self.system.short,
+                run.category(),
+                run.attempt()
+            ),
+            controls: RUN_CONTROLS.map(|control| (run.can(control), run.key_label(control))),
+            panel_shown: run.panel_shown,
+            comparison: run.timer().comparison,
+            panel: place.map(|(place, _)| self.panel_rect(run, place)),
+        })
+    }
+
     /// Writes slot `n`'s Save State and a screenshot of the current frame (FR-EMB-5).
     fn save_slot(&mut self, n: usize) -> Result<SlotInfo, String> {
         let state = self.core_mut().serialize().map_err(|e| e.to_string())?;
@@ -1022,6 +1040,11 @@ pub fn running(nav: &mut Nav) -> Option<&mut Session> {
     nav.base().session()
 }
 
+/// The running session's Run, if it is one.
+fn run(nav: &mut Nav) -> Option<&mut LiveRun> {
+    running(nav)?.run.as_mut()
+}
+
 /// Whether a Game runs on `nav` without the Pause Menu: it then takes no menu input, as it reads
 /// the keyboard itself.
 pub fn playing(nav: &mut Nav) -> bool {
@@ -1047,7 +1070,7 @@ pub fn tick(
     }
     if !paused {
         if session.tick(gfx, dt, pads, mouse, down) {
-            on_pause(nav);
+            on_pause(nav, gfx.window_size());
         }
         return;
     }
@@ -1082,13 +1105,35 @@ pub fn tick(
             }
         },
         Some(Request::Quit) => end(nav, ctx),
+        Some(Request::Control(control)) => {
+            if let Some(run) = run(nav) {
+                run.apply(control, Instant::now(), SystemTime::now());
+            }
+        }
+        Some(Request::ShowPanel(shown)) => {
+            if let Some(run) = run(nav) {
+                run.panel_shown = shown;
+            }
+        }
+        Some(Request::CompareWith(comparison)) => {
+            if let Some(run) = run(nav) {
+                run.compare_with(comparison);
+            }
+        }
         None if resume => nav.pop(),
         None => {}
     }
+    let info = running(nav).and_then(|session| session.run_info(gfx.window_size()));
+    if let Some(info) = info
+        && let Some(menu) = nav.top().pause_menu()
+    {
+        menu.set_run(info);
+    }
 }
 
-/// What the pause trigger does: opens the Pause Menu over the session (FR-EMB-3).
-pub fn on_pause(nav: &mut Nav) {
+/// What the pause trigger does: opens the Pause Menu over the session (FR-EMB-3), in a window
+/// `window` pixels big.
+fn on_pause(nav: &mut Nav, window: (f32, f32)) {
     let Some(session) = running(nav) else { return };
     let slots = if session.has_states {
         slot_infos(&session.states)
@@ -1098,6 +1143,10 @@ pub fn on_pause(nav: &mut Nav) {
     let menu = PauseMenu::new(&session.title, session.meta(), slots)
         // Every Core restarts its Game, by resetting or by loading again (cores::Restart).
         .with_capabilities(session.has_states, true);
+    let menu = match session.run_info(window) {
+        Some(run) => menu.with_run(run),
+        None => menu,
+    };
     nav.push(Box::new(menu));
 }
 
@@ -1818,6 +1867,175 @@ mod tests {
         assert!(ram.starts_with(b"run"));
         end(&mut nav, &mut ctx);
         assert_eq!(attempts(), 3, "no Run was started");
+    }
+
+    /// The Pause Menu's items during a Run, chosen with a controller (FR-RUN-11): each does its
+    /// part, a Run is recorded once however often it is reset, and the picture never gets smaller.
+    #[test]
+    #[ignore = "needs /home/matei/Panthalassa/.testdata"]
+    fn a_controller_drives_a_run_from_the_pause_menu_on_a_real_core() {
+        use crate::screens::Stub;
+        use crate::speedrun::live::DOUBLE_PRESS;
+        use crate::speedrun::{Comparison, Phase, files};
+        use crate::ui::controls::{ControlEvent, Controls};
+        use crate::ui::input::InputKind;
+        use crate::ui::nav::Hits;
+        use sdl3::sys::joystick::SDL_JoystickID as Id;
+
+        let _serial = serial();
+        let root = TempDir::new().unwrap();
+        let rel = "gba/160p Test Suite (World).gba";
+        fs::create_dir_all(root.path().join("gba")).unwrap();
+        fs::copy(Path::new(TESTDATA).join("games").join(rel), root.path().join(rel)).unwrap();
+        let mut ctx = Ctx::empty();
+        ctx.games_root = root.path().to_path_buf();
+        ctx.data_dir = Path::new(TESTDATA).join("data");
+        let game = GameRow {
+            system: "gba".into(),
+            rel_path: rel.into(),
+            ..ps2_game("x.iso")
+        };
+        let folder = files::folder(root.path(), "gba", Path::new(rel));
+        let path = files::create(&folder, "Suite", "Any%", &["One", "Two", "End"]).unwrap();
+        let attempts = || files::load(&path).unwrap().attempt_count();
+        let play = Play {
+            run: Some(path.clone()),
+            ..Play::resume(game)
+        };
+
+        let mut nav = Nav::single(Box::new(Stub::new("Home")));
+        let mut controls = Controls::new(InputKind::Controller);
+        // Presses `button` and lets it go, as the app hands it to the menus and to the session.
+        let mut press = |nav: &mut Nav, ctx: &mut Ctx, button: PadButton| {
+            let mut pad = PadState::default();
+            pad.press(button);
+            let id = Id(1).into();
+            for (event, pad) in [
+                (ControlEvent::PadButtonDown { pad: id, button }, pad),
+                (ControlEvent::PadButtonUp { pad: id, button }, PadState::default()),
+            ] {
+                let mut inputs = Vec::new();
+                controls.handle(0, event, &mut inputs);
+                for input in inputs {
+                    if !playing(nav) {
+                        nav.handle(input, &Hits::default(), ctx);
+                    }
+                }
+                let pads = [(0, pad)];
+                tick(nav, ctx, &mut NoPicture, 0.02, &pads, Mouse::default(), |_| false);
+            }
+        };
+        let split = |nav: &mut Nav, ctx: &mut Ctx, press: &mut dyn FnMut(&mut Nav, &mut Ctx, PadButton)| {
+            std::thread::sleep(DOUBLE_PRESS);
+            press(nav, ctx, PadButton::Misc1);
+        };
+        let state = |nav: &mut Nav| {
+            let timer = super::run(nav).unwrap().timer();
+            (timer.phase(), timer.current())
+        };
+        let (down, confirm) = (PadButton::DPadDown, PadButton::East);
+        const WINDOW: (f32, f32) = (1920.0, 1080.0);
+
+        start(&play, &mut nav, &ctx, None, None, None);
+        press(&mut nav, &mut ctx, PadButton::DPadUp);
+        split(&mut nav, &mut ctx, &mut press);
+        split(&mut nav, &mut ctx, &mut press);
+        assert_eq!(state(&mut nav), (Phase::Running, Some(1)));
+        press(&mut nav, &mut ctx, PadButton::Guide);
+        assert!(nav.top().pause_menu().is_some(), "Guide pauses");
+
+        // Undo split, then once more with nothing left to undo.
+        press(&mut nav, &mut ctx, down);
+        for _ in 0..2 {
+            press(&mut nav, &mut ctx, confirm);
+            assert_eq!(state(&mut nav), (Phase::Running, Some(0)));
+        }
+        // Skip split, up to the last Split, which can't be skipped.
+        press(&mut nav, &mut ctx, down);
+        for current in [1, 2, 2] {
+            press(&mut nav, &mut ctx, confirm);
+            assert_eq!(state(&mut nav), (Phase::Running, Some(current)));
+        }
+        assert_eq!(attempts(), 0, "the Run goes on");
+        // Reset, then once more with no Run.
+        press(&mut nav, &mut ctx, down);
+        for _ in 0..2 {
+            press(&mut nav, &mut ctx, confirm);
+            assert_eq!((state(&mut nav), attempts()), ((Phase::Ready, None), 1));
+        }
+        assert!(nav.top().pause_menu().is_some(), "the menu stays open");
+        // Restart run, with a Run started in the menu.
+        split(&mut nav, &mut ctx, &mut press);
+        assert_eq!(state(&mut nav).0, Phase::Running);
+        press(&mut nav, &mut ctx, down);
+        press(&mut nav, &mut ctx, confirm);
+        assert!(nav.top().pause_menu().is_none(), "back to play");
+        assert_eq!((state(&mut nav), attempts()), ((Phase::Ready, None), 2));
+
+        // Hide timer: without a Run, Restart run and Hide timer come right after Resume. The
+        // picture goes back to the middle, as big as it was.
+        let picture = |nav: &mut Nav| running(nav).unwrap().picture(WINDOW);
+        let beside = picture(&mut nav);
+        press(&mut nav, &mut ctx, PadButton::Guide);
+        press(&mut nav, &mut ctx, down);
+        press(&mut nav, &mut ctx, down);
+        press(&mut nav, &mut ctx, confirm);
+        assert!(!super::run(&mut nav).unwrap().panel_shown);
+        let middle = picture(&mut nav);
+        assert_eq!((beside.w, beside.h), (middle.w, middle.h));
+        assert!(beside.x < middle.x && (middle.x * 2.0 + middle.w - 1920.0).abs() < 0.1);
+        for comparison in [Comparison::SumOfBest, Comparison::PersonalBest] {
+            press(&mut nav, &mut ctx, PadButton::DPadRight);
+            assert_eq!(super::run(&mut nav).unwrap().timer().comparison, comparison);
+        }
+        press(&mut nav, &mut ctx, confirm);
+        assert!(super::run(&mut nav).unwrap().panel_shown);
+        assert_eq!(picture(&mut nav), beside);
+        end(&mut nav, &mut ctx);
+        assert_eq!(attempts(), 2, "no Run was going");
+    }
+
+    /// FR-RUN-10 on a DS Game in Large and small: the splits panel makes neither screen smaller.
+    #[test]
+    #[ignore = "needs /home/matei/Panthalassa/.testdata"]
+    fn the_splits_panel_never_shrinks_the_two_screens_of_a_ds_game_on_a_real_core() {
+        use crate::speedrun::files;
+
+        let _serial = serial();
+        let root = TempDir::new().unwrap();
+        let games = Path::new(TESTDATA).join("games/nds");
+        let rom = fs::read_dir(games).unwrap().flatten().map(|e| e.path());
+        let rom = rom
+            .into_iter()
+            .find(|p| p.extension().is_some_and(|e| e == "nds"));
+        let rom = rom.expect("a DS test ROM");
+        let rel = Path::new("nds").join(rom.file_name().unwrap());
+        fs::create_dir_all(root.path().join("nds")).unwrap();
+        fs::copy(&rom, root.path().join(&rel)).unwrap();
+        let mut ctx = Ctx::empty();
+        ctx.games_root = root.path().to_path_buf();
+        ctx.data_dir = Path::new(TESTDATA).join("data");
+        let game = GameRow {
+            system: "nds".into(),
+            rel_path: rel.to_string_lossy().into_owned(),
+            ..ps2_game("x.iso")
+        };
+        let folder = files::folder(root.path(), "nds", &rel);
+        let path = files::create(&folder, "Suite", "Any%", &["One", "End"]).unwrap();
+        let play = Play {
+            run: Some(path),
+            ..Play::resume(game)
+        };
+        let mut session = Session::start(&play, &ctx, None, None, None).unwrap();
+        for window in [(1920.0, 1080.0), (1920.0, 1200.0), (2560.0, 1080.0)] {
+            let mut screens = |shown| {
+                session.run.as_mut().unwrap().panel_shown = shown;
+                let screens = session.screens(window).expect("Large and small");
+                assert_eq!(session.touched(window).0, screens[1].1, "the mouse follows");
+                screens.map(|(_, r)| (r.w, r.h))
+            };
+            assert_eq!(screens(true), screens(false), "{window:?}");
+        }
     }
 
     /// New frames go nowhere.
