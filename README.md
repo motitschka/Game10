@@ -393,9 +393,10 @@ After Setup, or once it's done:
   ticked System that needs a BIOS. No other Embedded System needs one: the Dolphin Core downloads
   Dolphin's system files for GameCube and Wii with it, and 3DS plays without the 3DS's system files.
 - **The DS BIOS and firmware (optional).** DS plays without them, on melonDS DS's built-in
-  replacements, but some Games are more stable with the real ones. Dump `bios7.bin`, `bios9.bin` and
-  `firmware.bin` from your own DS and put all three, named exactly so, in the Games Root's `bios/`
-  folder. Panthalassa uses them only when all three are there; Settings → BIOS says which are missing.
+  replacements. Dump `bios7.bin` (16 KB), `bios9.bin` (4 KB) and `firmware.bin` (128, 256 or 512 KB)
+  from your own DS and put all three, named exactly so, in the Games Root's `bios/` folder. Panthalassa uses
+  them only when all three are there at those sizes; Settings → BIOS says which are missing. Keep a copy
+  of `firmware.bin` elsewhere: like a real DS, the Core writes settings a Game changes back into it.
 - **Switch keys (for `.nsp` and `.xci`).** Switch Games are encrypted: dump `prod.keys` (and
   `title.keys`, if you have it) from your own Switch and put them in the Games Root's `bios/switch/`
   folder. Panthalassa copies them to the swigino Core before each start. Homebrew (`.nro`) needs no keys.

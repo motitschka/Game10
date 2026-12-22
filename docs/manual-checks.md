@@ -20,6 +20,10 @@ The story in brackets stays open on GitHub until its checks pass.
 - [ ] PS1 runs with your BIOS in `~/Games/bios/`. (US-22)
 - [ ] Two pads control players 1 and 2. (US-26)
 - [ ] DS: touch with a real mouse and with the right stick; R3 swaps the screens and feels right. (US-29)
+- [ ] DS: with your own `bios7.bin`, `bios9.bin` and `firmware.bin` in `~/Games/bios/` (Settings → BIOS
+      says Found), play New Super Mario Bros. and Zelda Phantom Hourglass from power-on past where they
+      froze. If one freezes again, first press L2+Y (the Core's lid button) once or twice and note
+      whether it wakes, then note what was on screen and the log (#42, `docs/research/ds-freeze.md`).
 
 ## 3. External emulators
 
