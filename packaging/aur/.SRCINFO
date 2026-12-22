@@ -1,0 +1,24 @@
+pkgbase = panthalassa
+	pkgdesc = Game library for Nintendo and Sony Systems, with libretro Cores built in
+	pkgver = 0.2.0beta.3
+	pkgrel = 1
+	url = https://github.com/motitschka/Panthalassa
+	arch = x86_64
+	license = GPL-3.0-or-later
+	makedepends = cargo
+	depends = adwaita-fonts
+	depends = fontconfig
+	depends = gcc-libs
+	depends = glibc
+	depends = hicolor-icon-theme
+	depends = libgl
+	depends = sdl3
+	depends = sdl3_ttf
+	depends = zlib
+	optdepends = flatpak: the Standalone Emulators of the External Systems, from Flathub
+	optdepends = xorg-xwayland: PSP Games in a Wayland session
+	options = !lto
+	source = panthalassa-0.2.0beta.3.tar.gz::https://github.com/motitschka/Panthalassa/archive/refs/tags/v0.2.0-beta.3.tar.gz
+	sha256sums = 0000000000000000000000000000000000000000000000000000000000000000
+
+pkgname = panthalassa
