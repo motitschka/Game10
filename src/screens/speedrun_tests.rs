@@ -1,4 +1,6 @@
 use super::*;
+use crate::cores;
+use crate::emulators::Emulators;
 use crate::library::FoundGame;
 use crate::library::db::SortOrder;
 use crate::speedrun::Run;
@@ -311,8 +313,9 @@ fn the_page_leaves_once_its_game_is_hidden() {
     assert!(matches!(page.tick(&mut ctx), Transition::Pop));
 }
 
+/// FR-RUN-10, FR-RUN-13: Confirm asks to play the Game as Play does, or says why it can't be played.
 #[test]
-fn confirm_on_a_category_starts_its_run_on_an_embedded_system_only() {
+fn confirm_on_a_category_starts_its_run_or_says_what_play_says() {
     let root = tempfile::tempdir().unwrap();
     let mut ctx = Ctx::empty();
     ctx.games_root = root.path().join("games");
@@ -321,7 +324,12 @@ fn confirm_on_a_category_starts_its_run_on_an_embedded_system_only() {
     let core = cores::installed_path(&ctx.data_dir, cores::for_system(snes).unwrap());
     fs::create_dir_all(core.parent().unwrap()).unwrap();
     fs::write(&core, "").unwrap();
-    for (system, rel, embedded) in [("snes", "snes/Alpha.sfc", true), ("ps3", "ps3/Alpha", false)] {
+    let mut confirm = |system: &str, rel: &str, installed: bool| {
+        ctx.emulators = if installed {
+            Emulators::all_installed()
+        } else {
+            Emulators::from_installed(Vec::<String>::new())
+        };
         let game = GameRow {
             id: 1,
             system: system.into(),
@@ -337,15 +345,51 @@ fn confirm_on_a_category_starts_its_run_on_an_embedded_system_only() {
         let folder = files::folder(&ctx.games_root, system, Path::new(rel));
         let path = files::create(&folder, "Alpha", "Any%", &["End"]).unwrap();
         let mut page = SpeedrunPage::new(game.clone(), &ctx);
-        assert_eq!(page.buttons().contains(&Button::Start), embedded);
-        act(&mut page, &mut ctx, Action::Confirm);
+        assert!(page.buttons().contains(&Button::Start), "{system}");
+        let transition = act(&mut page, &mut ctx, Action::Confirm);
         let play = Play {
             game,
             start: Start::PowerOn,
             run: Some(path),
         };
-        assert_eq!(ctx.play.take(), embedded.then_some(play));
+        (transition, play, ctx.play.take(), ctx.launch.take())
+    };
+
+    let (transition, play, embedded, external) = confirm("snes", "snes/Alpha.sfc", true);
+    assert!(matches!(transition, Transition::None));
+    assert_eq!((embedded, external), (Some(play), None));
+    let (transition, play, embedded, external) = confirm("ps3", "ps3/Alpha", true);
+    assert!(matches!(transition, Transition::None));
+    assert_eq!((embedded, external), (None, Some(play)));
+
+    for (system, rel, installed) in [("ps3", "ps3/Beta", false), ("switch2", "switch2/Alpha.xci", true)] {
+        let (transition, play, embedded, external) = confirm(system, rel, installed);
+        assert_eq!((embedded, external), (None, None), "{system}: no Run");
+        let mut ctx = Ctx::empty();
+        ctx.emulators = Emulators::from_installed(Vec::<String>::new());
+        let plays = pushed(launch::confirm_game(&play.game, &mut ctx));
+        let runs = pushed(transition);
+        assert_eq!(runs.title(), plays.title());
+        assert_eq!(message(runs), message(plays), "{system}: Play's own message");
     }
+}
+
+/// What a message says, read off its picture: a screen gives only its title away.
+fn message(mut screen: Box<dyn Screen>) -> Vec<[u8; 3]> {
+    use crate::ui::gfx::tests::{Shot, offscreen_canvas};
+    use crate::ui::text::Fonts;
+
+    let _serial = crate::libretro::tests::serial();
+    let dir = tempfile::tempdir().unwrap();
+    let (_sdl, canvas) = offscreen_canvas(960, 540);
+    let creator = canvas.texture_creator();
+    let mut gfx = Gfx::new(canvas, &creator, Fonts::new().unwrap());
+    gfx.clear(SURFACE);
+    screen.draw(&mut gfx, &Ctx::empty());
+    let shot = Shot::take(&mut gfx, dir.path());
+    (0..shot.w * shot.h)
+        .map(|i| shot.at(i % shot.w, i / shot.w))
+        .collect()
 }
 
 #[test]

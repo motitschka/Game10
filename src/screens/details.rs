@@ -653,6 +653,7 @@ mod tests {
         assert_eq!(stat_w(4), STAT_W);
         assert_eq!(stat_w(5), STAT_W_NARROW);
     }
+    use crate::ctx::Play;
     use crate::emulators::Emulators;
     use crate::library::FoundGame;
     use crate::library::db::SortOrder;
@@ -712,14 +713,22 @@ mod tests {
         let mut page = DetailsPage::new(game.clone(), &ctx);
         let play = (PLAY.x + 10.0, PLAY.y + 10.0);
         page.handle(Input::Pointer(Pointer::Click { x: play.0, y: play.1 }), &mut ctx);
-        assert_eq!(ctx.launch.take().map(|g| g.id), Some(game.id), "a click on Play");
+        assert_eq!(
+            ctx.launch.take(),
+            Some(Play::resume(game.clone())),
+            "a click on Play"
+        );
         assert!(ctx.play.is_none());
 
         assert!(matches!(
             act(&mut page, &mut ctx, Action::Confirm),
             Transition::None
         ));
-        assert_eq!(ctx.launch.take().map(|g| g.id), Some(game.id), "Confirm on Play");
+        assert_eq!(
+            ctx.launch.take(),
+            Some(Play::resume(game.clone())),
+            "Confirm on Play"
+        );
     }
 
     #[test]

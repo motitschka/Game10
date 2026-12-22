@@ -49,6 +49,12 @@ impl Screen for Playing {
         true
     }
 
+    /// The controller is the emulator's: a direction still held when it exits must not go on in the
+    /// menus.
+    fn raw_controller(&self) -> bool {
+        true
+    }
+
     fn handle(&mut self, _: Input, _: &mut Ctx) -> Transition {
         Transition::None
     }

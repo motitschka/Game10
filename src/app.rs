@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 use std::ffi::CStr;
 use std::path::Path;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use sdl3::event::{Event, WindowEvent};
 use sdl3::gamepad::{Axis, Button, Gamepad};
@@ -23,9 +23,10 @@ use crate::launch::{Launcher, NeverExits, Processes};
 use crate::library::db::{HomeShelves, Library};
 use crate::library::watch::LibraryWatcher;
 use crate::screens;
+use crate::session::gl::KeepCurrent;
 use crate::session::input::{self, Mouse, Ports};
 use crate::session::sdl;
-use crate::speedrun::live::{Bindings, DOUBLE_PRESS};
+use crate::speedrun::live::{Bindings, Control, DOUBLE_PRESS, LiveRun};
 use crate::timer_window::{self, TimerWindow};
 use crate::ui::chrome::{self, TopBar};
 use crate::ui::controls::{ControlEvent, Controls, StickAxis};
@@ -302,25 +303,44 @@ fn interactive(
     let mut text_on = false;
     let mut sync_failing = false;
     let mut last_frame = Instant::now();
+    // Whether an external Run was going on in the last frame, and when its events were last read.
+    let mut was_external = false;
+    let mut last_read = Instant::now();
+    // When the menus are drawn next during an external Run.
+    let mut menus_due = Instant::now();
     'frames: loop {
         let frame_start = Instant::now();
         let dt = frame_start.duration_since(last_frame).as_secs_f64();
         last_frame = frame_start;
+        let external = launcher.run().is_some();
+        if external != was_external {
+            was_external = external;
+            read_pads_unfocused(external);
+        }
         // Nothing is drawn while the window can't be seen: sleep until an event, or long enough
-        // for the watcher to keep up.
+        // for the watcher to keep up. So does an external Run in one that can: SDL looks at the
+        // controllers each millisecond while it waits, but not while drawing waits for the display.
         let shown = gfx.is_shown();
-        let woken_by = if shown {
+        let woken_by = if shown && !external {
             None
         } else {
             // The Timer Window goes on without it.
-            events.wait_event_timeout(if timer.is_open() {
+            events.wait_event_timeout(if timer.is_open() || shown {
                 timer_window::INTERVAL
             } else {
                 HIDDEN_WAIT
             })
         };
         for event in woken_by.into_iter().chain(events.poll_iter()) {
+            if let Some(run) = unpolled(&mut nav, &mut launcher, shown) {
+                run.event(&event, happened(&event, last_read), SystemTime::now());
+            }
             feeds.extend(window_event(event, &mut input, &mut gfx, &mut timer));
+        }
+        last_read = Instant::now();
+        if let Some(run) = unpolled(&mut nav, &mut launcher, shown) {
+            let keys = events.keyboard_state();
+            run.note_held(&input.pad_states(), |k| keys.is_scancode_pressed(k));
         }
         // F11 toggled it, or the window manager did: saved for Remember last (US-33). Read back
         // from the window, which may take a frame or two to follow the request.
@@ -333,7 +353,7 @@ fn interactive(
         ctx.ticks = sdl3::timer::ticks();
         ctx.confirm_held = confirm_held(&ctx, &events.keyboard_state());
         let flow = background(
-            &feeds,
+            &mut feeds,
             &mut nav,
             &mut ctx,
             watcher.as_mut(),
@@ -357,9 +377,9 @@ fn interactive(
             &mut ctx,
             || video.clipboard().clipboard_text().unwrap_or_default(),
             |nav, ctx| {
-                if let Some(game) = ctx.launch.take() {
+                if let Some(play) = ctx.launch.take() {
                     gfx.minimize();
-                    if !launcher.start(&game, nav, ctx) {
+                    if !launcher.start(&play, nav, ctx) {
                         gfx.restore();
                     }
                 }
@@ -392,10 +412,11 @@ fn interactive(
         if let Some(session) = sdl::running(&mut nav) {
             session.set_shown(shown);
         }
-        timer.frame(sdl::timed(&mut nav), &ctx, Instant::now());
-        if !shown {
+        timer.frame(timed(&mut nav, &mut launcher), &ctx, Instant::now());
+        if !shown || (external && frame_start < menus_due) {
             continue;
         }
+        menus_due = frame_start + timer_window::INTERVAL;
         let pads = input.pad_states();
         // The mouse converts at this frame's logical size, should the window have changed shape.
         gfx.fit();
@@ -411,6 +432,11 @@ fn interactive(
         }
         ctx.input_kind = input.controls.kind;
         hits = draw(&mut gfx, &mut nav, &ctx, &input.view(), &clock());
+        if external {
+            let _gl = KeepCurrent::hold();
+            gfx.present_unsynced();
+            continue;
+        }
         gfx.present();
         if !vsync && let Some(left) = FRAME.checked_sub(frame_start.elapsed()) {
             std::thread::sleep(left);
@@ -420,6 +446,41 @@ fn interactive(
     timer.close(&ctx);
     close(&mut nav, &mut ctx, &mut launcher);
     Ok(())
+}
+
+/// The Run going on, embedded or external, and its Game's Display Title, for the Timer Window.
+fn timed<'a>(nav: &'a mut Nav, launcher: &'a mut Launcher) -> Option<(&'a str, &'a mut LiveRun)> {
+    match sdl::timed(nav) {
+        Some(timed) => Some(timed),
+        None => launcher.timed(),
+    }
+}
+
+/// The Run going on, if [`sdl::tick`] doesn't poll its controls this frame, so that they are taken
+/// from the events: an external one, or an embedded one while Panthalassa's window isn't `shown`, whose
+/// Game stands still but whose timer runs on.
+fn unpolled<'a>(nav: &'a mut Nav, launcher: &'a mut Launcher, shown: bool) -> Option<&'a mut LiveRun> {
+    match launcher.run() {
+        None if !shown => sdl::timed(nav).map(|(_, run)| run),
+        run => run,
+    }
+}
+
+/// Sets whether controllers are read while no window of Panthalassa's has the focus, whose presses SDL
+/// drops otherwise. Only an external Run needs them, to split while the emulator has it (FR-RUN-14).
+fn read_pads_unfocused(on: bool) {
+    sdl3::hint::set("SDL_JOYSTICK_ALLOW_BACKGROUND_EVENTS", if on { "1" } else { "0" });
+}
+
+/// When `event` happened, by its own timestamp: a Split isn't late by however long the loop took to
+/// get to it. Not before `last_read`, when the events before it were read: SDL reckons a
+/// controller's timestamps from the system clock, which may be set back.
+fn happened(event: &Event, last_read: Instant) -> Instant {
+    // SAFETY: only reads SDL's clock.
+    let ticks = unsafe { sdl3::sys::timer::SDL_GetTicksNS() };
+    let ago = Duration::from_nanos(ticks.saturating_sub(event.get_timestamp()));
+    let at = Instant::now().checked_sub(ago);
+    at.map_or(last_read, |at| at.max(last_read))
 }
 
 /// Hands an event of either window on. What happens to another window than Panthalassa's own, the Timer
@@ -471,8 +532,11 @@ fn game_mouse(gfx: &Gfx<'_>, timer: &TimerWindow, events: &EventPump) -> Mouse {
 /// an exited emulator, lets a Core download progress and picks up artwork loaded in the
 /// background. None of it runs once the frame's `feeds` ask to close the window: a download
 /// finishing then would start a Game that closing ends at once.
+///
+/// An emulator taken back takes the controller presses in `feeds` with it: they were made while it
+/// ran, and would act in the menus now that the Playing screen is gone.
 fn background(
-    feeds: &[Feed],
+    feeds: &mut Vec<Feed>,
     nav: &mut Nav,
     ctx: &mut Ctx,
     watcher: Option<&mut LibraryWatcher>,
@@ -503,6 +567,7 @@ fn background(
     }
     // The emulator exited: come back in front (FR-EXT-2).
     if launcher.poll(nav, ctx, ctx::now()).is_some() {
+        feeds.retain(|feed| !feed.presses_pad());
         restore();
     }
     // Lets a Core download (FR-EMB-2) progress every frame, not only on input.
@@ -601,8 +666,8 @@ fn screenshot(mut nav: Nav, mut ctx: Ctx, mut launcher: Launcher, shot: Screensh
                 finish_setup(nav, ctx, config, |ctx| start_shot_library(ctx, shot.artwork))?;
                 return Ok(true);
             }
-            if let Some(game) = ctx.launch.take() {
-                launcher.start(&game, nav, ctx);
+            if let Some(play) = ctx.launch.take() {
+                launcher.start(&play, nav, ctx);
             }
             if let Some(play) = ctx.play.take() {
                 sdl::start(
@@ -624,6 +689,9 @@ fn screenshot(mut nav: Nav, mut ctx: Ctx, mut launcher: Launcher, shot: Screensh
         if split {
             // Steps go by faster than real time, which the timer keeps to.
             std::thread::sleep(DOUBLE_PRESS);
+            if let Some(run) = launcher.run() {
+                run.apply(Control::Split, Instant::now(), SystemTime::now());
+            }
         }
         for frame in 0..step.frames() {
             sdl::tick(
@@ -675,8 +743,8 @@ fn screenshot(mut nav: Nav, mut ctx: Ctx, mut launcher: Launcher, shot: Screensh
     }
     let saved = if shot.timer_window {
         let mut timer = TimerWindow::new(&video, gfx.gl_context().is_some());
-        timer.frame(sdl::timed(&mut nav), &ctx, Instant::now());
-        timer.save_bmp(sdl::timed(&mut nav), &shot.out)
+        timer.frame(timed(&mut nav, &mut launcher), &ctx, Instant::now());
+        timer.save_bmp(timed(&mut nav, &mut launcher), &shot.out)
     } else {
         gfx.save_bmp(&shot.out)
     };
@@ -825,6 +893,14 @@ enum Feed {
     },
     /// The held direction's repeat, if due at this time.
     Repeat(u64),
+}
+
+impl Feed {
+    /// Whether it is a controller's button pressed or its stick moved.
+    fn presses_pad(&self) -> bool {
+        use ControlEvent::{PadButtonDown, StickMotion};
+        matches!(self, Feed::Control(_, PadButtonDown { .. } | StickMotion { .. }))
+    }
 }
 
 /// Whether the keyboard types rather than acts: only while the top screen has a text field
@@ -1152,6 +1228,10 @@ impl InputState {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ctx::Play;
+    use crate::launch::testing::Recorder;
+    use crate::speedrun::{Phase, files};
+    use std::path::PathBuf;
 
     #[test]
     fn the_window_belongs_to_the_desktop_file() {
@@ -1369,8 +1449,17 @@ mod tests {
         let mut nav = Nav::single(Box::new(Download(std::rc::Rc::clone(&ticks))));
         let mut ctx = Ctx::empty();
         let mut launcher = Launcher::new(Box::new(NeverExits::default()), dir.path().join("logs"));
-        let mut frame =
-            |feeds: &[Feed]| background(feeds, &mut nav, &mut ctx, None, &mut false, &mut launcher, || {});
+        let mut frame = |feeds: &[Feed]| {
+            background(
+                &mut feeds.to_vec(),
+                &mut nav,
+                &mut ctx,
+                None,
+                &mut false,
+                &mut launcher,
+                || {},
+            )
+        };
 
         assert_eq!(frame(&[Feed::Repeat(0)]), Flow::Continue);
         assert_eq!(ticks.get(), 1, "an ordinary frame ticks the download");
@@ -1832,27 +1921,16 @@ mod tests {
         assert!(out.exists(), "the shot is written after Finish");
     }
 
-    /// FR-RUN-9, FR-RUN-10: a Run opens the Timer Window and a Game without one doesn't. A key
-    /// pressed in it reaches the Core, its close button closes only it, and it goes when the Game
-    /// stops.
-    #[test]
-    #[ignore = "needs /home/matei/Panthalassa/.testdata"]
-    fn the_timer_window_follows_a_run_on_a_real_core_and_its_keys_reach_the_game() {
-        use crate::ctx::Play;
-        use crate::library::db::GameRow;
-        use crate::speedrun::files;
-        use crate::ui::gfx::tests::{Shot, offscreen_canvas};
-
-        let _serial = crate::libretro::tests::serial();
+    /// A Run of a test Game on a real Core, with its Games Root in `root`.
+    fn suite_run(root: &Path) -> (Ctx, Play) {
         let testdata = Path::new("/home/matei/Panthalassa/.testdata");
-        let root = tempfile::tempdir().unwrap();
         let rel = "gba/160p Test Suite (World).gba";
-        std::fs::create_dir_all(root.path().join("gba")).unwrap();
-        std::fs::copy(testdata.join("games").join(rel), root.path().join(rel)).unwrap();
+        std::fs::create_dir_all(root.join("gba")).unwrap();
+        std::fs::copy(testdata.join("games").join(rel), root.join(rel)).unwrap();
         let mut ctx = Ctx::empty();
-        ctx.games_root = root.path().to_path_buf();
+        ctx.games_root = root.to_path_buf();
         ctx.data_dir = testdata.join("data");
-        let game = GameRow {
+        let game = crate::library::db::GameRow {
             id: 1,
             system: "gba".into(),
             rel_path: rel.into(),
@@ -1864,8 +1942,26 @@ mod tests {
             favorite: false,
             release_date: None,
         };
-        let folder = files::folder(root.path(), "gba", Path::new(rel));
+        let folder = files::folder(root, "gba", Path::new(rel));
         let path = files::create(&folder, "Suite", "Any%", &["One", "End"]).unwrap();
+        let play = Play {
+            run: Some(path),
+            ..Play::resume(game)
+        };
+        (ctx, play)
+    }
+
+    /// FR-RUN-9, FR-RUN-10: a Run opens the Timer Window and a Game without one doesn't. A key
+    /// pressed in it reaches the Core, its close button closes only it, and it goes when the Game
+    /// stops.
+    #[test]
+    #[ignore = "needs /home/matei/Panthalassa/.testdata"]
+    fn the_timer_window_follows_a_run_on_a_real_core_and_its_keys_reach_the_game() {
+        use crate::ui::gfx::tests::{Shot, offscreen_canvas};
+
+        let _serial = crate::libretro::tests::serial();
+        let root = tempfile::tempdir().unwrap();
+        let (mut ctx, play) = suite_run(root.path());
         let (sdl, canvas) = offscreen_canvas(480, 320);
         let video = sdl.video().unwrap();
         let events = sdl.event_pump().unwrap();
@@ -1875,16 +1971,12 @@ mod tests {
         let mut timer = TimerWindow::new(&video, false);
         let mut nav = Nav::single(Box::new(crate::screens::Stub::new("Home")));
 
-        let normal = Play::resume(game.clone());
+        let normal = Play::resume(play.game.clone());
         sdl::start(&normal, &mut nav, &ctx, None, None, None);
         timer.frame(sdl::timed(&mut nav), &ctx, Instant::now());
         assert!(sdl::playing(&mut nav) && !timer.is_open(), "not a Run");
         sdl::end(&mut nav, &mut ctx);
 
-        let play = Play {
-            run: Some(path),
-            ..Play::resume(game)
-        };
         sdl::start(&play, &mut nav, &ctx, None, None, None);
         timer.frame(sdl::timed(&mut nav), &ctx, Instant::now());
         let id = timer.id().expect("the Timer Window is open");
@@ -1934,6 +2026,298 @@ mod tests {
         sdl::end(&mut nav, &mut ctx);
         timer.frame(sdl::timed(&mut nav), &ctx, Instant::now());
         assert!(!timer.is_open(), "the Game stopped");
+    }
+
+    /// A Wii U Game's Run beside an emulator that exits when the test says so, with the Playing
+    /// screen over one that notes its input.
+    struct ExternalRun {
+        _dir: tempfile::TempDir,
+        ctx: Ctx,
+        nav: Nav,
+        launcher: Launcher,
+        recorder: Recorder,
+        category: PathBuf,
+        seen: std::rc::Rc<std::cell::RefCell<Vec<Input>>>,
+        controls: Controls,
+    }
+
+    impl ExternalRun {
+        fn start() -> ExternalRun {
+            let dir = tempfile::tempdir().unwrap();
+            let mut ctx = Ctx::empty();
+            ctx.games_root = dir.path().join("Games");
+            let rel = "wiiu/Zelda.wua";
+            std::fs::create_dir_all(ctx.games_root.join("wiiu")).unwrap();
+            std::fs::write(ctx.games_root.join(rel), "").unwrap();
+            let found = crate::library::FoundGame {
+                system: "wiiu",
+                rel_path: rel.into(),
+                title: "Zelda".into(),
+            };
+            ctx.library.sync_system("wiiu", &[found], 0).unwrap();
+            let order = crate::library::db::SortOrder::AZ;
+            let game = ctx.library.system_games("wiiu", order).unwrap().remove(0);
+            let folder = files::folder(&ctx.games_root, "wiiu", Path::new(rel));
+            let category = files::create(&folder, "Zelda", "Any%", &["One", "Two", "End"]).unwrap();
+            let seen = std::rc::Rc::default();
+            let mut nav = Nav::single(Box::new(Probe(std::rc::Rc::clone(&seen))));
+            let recorder = Recorder::default();
+            let mut launcher = Launcher::new(Box::new(recorder.clone()), dir.path().join("logs"));
+            let play = Play {
+                run: Some(category.clone()),
+                ..Play::resume(game)
+            };
+            assert!(launcher.start(&play, &mut nav, &ctx));
+            ExternalRun {
+                _dir: dir,
+                ctx,
+                nav,
+                launcher,
+                recorder,
+                category,
+                seen,
+                controls: Controls::new(InputKind::Controller),
+            }
+        }
+
+        /// A frame of the loop with these `feeds`; returns whether Panthalassa's window comes back.
+        fn frame(&mut self, mut feeds: Vec<Feed>) -> bool {
+            let mut restored = false;
+            background(
+                &mut feeds,
+                &mut self.nav,
+                &mut self.ctx,
+                None,
+                &mut false,
+                &mut self.launcher,
+                || restored = true,
+            );
+            feed(
+                &mut self.controls,
+                feeds,
+                &mut self.nav,
+                &Hits::default(),
+                &mut self.ctx,
+                String::new,
+                |_, _| {},
+            );
+            restored
+        }
+
+        fn phase(&mut self) -> Phase {
+            self.launcher.run().unwrap().timer().phase()
+        }
+    }
+
+    fn pad_button(at: u64, button: Button) -> Feed {
+        let pad = sdl3::sys::joystick::SDL_JoystickID(1).into();
+        Feed::Control(at, ControlEvent::PadButtonDown { pad, button })
+    }
+
+    fn left_stick(at: u64, value: i16) -> Feed {
+        let pad = sdl3::sys::joystick::SDL_JoystickID(1).into();
+        let axis = StickAxis::Y;
+        Feed::Control(at, ControlEvent::StickMotion { pad, axis, value })
+    }
+
+    /// FR-RUN-13: a direction held for the emulator goes on in the menus neither while it runs nor
+    /// once it exited.
+    #[test]
+    fn a_direction_held_as_the_emulator_exits_doesnt_go_on_in_the_menus() {
+        for held in [pad_button(0, Button::DPadDown), left_stick(0, i16::MAX)] {
+            let mut w = ExternalRun::start();
+            assert!(!w.frame(vec![held.clone(), Feed::Repeat(0)]));
+            w.recorder.exit(0, Instant::now());
+            assert!(w.frame(vec![Feed::Repeat(1000)]), "the window comes back");
+            w.frame(vec![Feed::Repeat(2000)]);
+            if let Feed::Control(_, ControlEvent::StickMotion { .. }) = held {
+                w.frame(vec![left_stick(2010, i16::MAX - 9), Feed::Repeat(3000)]);
+            }
+            assert_eq!(*w.seen.borrow(), [], "{held:?}");
+            w.frame(vec![left_stick(3010, 0), pad_button(3020, Button::DPadUp)]);
+            assert_eq!(*w.seen.borrow(), [Input::Action(Action::Up)], "a new press does");
+        }
+    }
+
+    #[test]
+    fn a_press_read_as_the_emulator_exits_does_nothing_in_the_menus() {
+        let mut w = ExternalRun::start();
+        w.frame(vec![left_stick(0, i16::MAX)]);
+        w.recorder.exit(0, Instant::now());
+        let presses = vec![
+            pad_button(10, Button::East),
+            pad_button(10, Button::DPadDown),
+            left_stick(10, i16::MAX),
+            Feed::Repeat(1000),
+        ];
+        assert!(w.frame(presses));
+        w.frame(vec![Feed::Repeat(2000)]);
+        assert_eq!(*w.seen.borrow(), []);
+        assert!(w.nav.modal().is_none(), "back in the menus");
+    }
+
+    /// FR-RUN-13: the Timer Window is there while the emulator runs, and the Run is reset with it.
+    #[test]
+    fn the_timer_window_closes_when_the_emulator_exits_and_the_run_counts_once() {
+        let _serial = crate::libretro::tests::serial();
+        let (sdl, _main) = crate::ui::gfx::tests::offscreen_canvas(480, 320);
+        let mut timer = TimerWindow::new(&sdl.video().unwrap(), false);
+        let mut w = ExternalRun::start();
+        timer.frame(timed(&mut w.nav, &mut w.launcher), &w.ctx, Instant::now());
+        assert!(timer.is_open());
+        let run = w.launcher.run().unwrap();
+        run.apply(Control::Split, Instant::now(), SystemTime::now());
+        w.recorder.exit(0, Instant::now());
+        w.frame(Vec::new());
+        timer.frame(timed(&mut w.nav, &mut w.launcher), &w.ctx, Instant::now());
+        assert!(!timer.is_open());
+        assert_eq!(files::load(&w.category).unwrap().attempt_count(), 1);
+    }
+
+    /// A controller of SDL's own making, which no other program sees.
+    struct VirtualPad {
+        id: sdl3::sys::joystick::SDL_JoystickID,
+        pad: Gamepad,
+    }
+
+    impl VirtualPad {
+        fn new(gamepads: &GamepadSubsystem) -> VirtualPad {
+            use sdl3::sys::joystick::{SDL_AttachVirtualJoystick, SDL_JOYSTICK_TYPE_GAMEPAD};
+            let desc = sdl3::sys::joystick::SDL_VirtualJoystickDesc {
+                r#type: SDL_JOYSTICK_TYPE_GAMEPAD.0 as u16,
+                naxes: 6,
+                nbuttons: 26,
+                ..Default::default()
+            };
+            // SAFETY: SDL copies what it needs of the description.
+            let id = unsafe { SDL_AttachVirtualJoystick(&desc) };
+            assert_ne!(id.0, 0, "{}", sdl3::get_error());
+            let pad = gamepads.open(id.into()).unwrap();
+            VirtualPad { id, pad }
+        }
+
+        fn set(&self, button: Button, down: bool) {
+            use sdl3::sys::joystick::{SDL_GetJoystickFromID, SDL_SetJoystickVirtualButton};
+            assert!(self.pad.connected());
+            // SAFETY: the joystick is open as long as `pad` is.
+            assert!(unsafe {
+                SDL_SetJoystickVirtualButton(SDL_GetJoystickFromID(self.id), button as i32, down)
+            });
+        }
+    }
+
+    impl Drop for VirtualPad {
+        fn drop(&mut self) {
+            // SAFETY: attached by `new`.
+            unsafe { sdl3::sys::joystick::SDL_DetachVirtualJoystick(self.id) };
+        }
+    }
+
+    /// FR-RUN-14: with every window of Panthalassa's out of focus, the controller splits, at the time it
+    /// was pressed rather than when the loop got to it.
+    #[test]
+    fn a_controller_splits_an_external_run_without_focus_at_the_time_of_the_press() {
+        let _serial = crate::libretro::tests::serial();
+        let (sdl, _main) = crate::ui::gfx::tests::offscreen_canvas(480, 320);
+        let mut events = sdl.event_pump().unwrap();
+        // SAFETY: a plain query.
+        let focus = || unsafe { sdl3::sys::keyboard::SDL_GetKeyboardFocus() };
+        assert!(focus().is_null(), "the test's window has no focus");
+        let pad = VirtualPad::new(&sdl.gamepad().unwrap());
+        let mut w = ExternalRun::start();
+        let mut read = |w: &mut ExternalRun, last_read| {
+            for event in events.poll_iter() {
+                if let Some(run) = unpolled(&mut w.nav, &mut w.launcher, false) {
+                    run.event(&event, happened(&event, last_read), SystemTime::now());
+                }
+            }
+        };
+        // SDL drops a press without focus unless told otherwise.
+        read_pads_unfocused(false);
+        pad.set(Button::Misc1, true);
+        read(&mut w, Instant::now());
+        pad.set(Button::Misc1, false);
+        read(&mut w, Instant::now());
+        assert_eq!(w.phase(), Phase::Ready);
+
+        read_pads_unfocused(true);
+        let before = Instant::now();
+        pad.set(Button::Misc1, true);
+        // SDL sees the press now; the loop gets to it later.
+        // SAFETY: on the thread that made the window.
+        unsafe { sdl3::sys::events::SDL_PumpEvents() };
+        let after = Instant::now();
+        let late = Duration::from_millis(200);
+        std::thread::sleep(late);
+        read(&mut w, before);
+        read_pads_unfocused(false);
+        assert_eq!(w.phase(), Phase::Running);
+        let time = w.launcher.run().unwrap().timer().time(after + late);
+        assert!(
+            time >= late.into() && time <= (after + late - before).into(),
+            "{time}"
+        );
+    }
+
+    /// FR-RUN-10: while Panthalassa's own window is minimised, an embedded Run's Game stands still and its
+    /// timer runs on, so the keys pressed in the Timer Window still count, once each.
+    #[test]
+    #[ignore = "needs /home/matei/Panthalassa/.testdata"]
+    fn keys_split_an_embedded_run_while_panthalassas_window_is_minimised() {
+        let _serial = crate::libretro::tests::serial();
+        let root = tempfile::tempdir().unwrap();
+        let (mut ctx, play) = suite_run(root.path());
+        let (_sdl, canvas) = crate::ui::gfx::tests::offscreen_canvas(480, 320);
+        let creator = canvas.texture_creator();
+        let mut gfx = Gfx::new(canvas, &creator, Fonts::new().unwrap());
+        let mut nav = Nav::single(Box::new(crate::screens::Stub::new("Home")));
+        let mut launcher = Launcher::new(Box::new(Recorder::default()), root.path().join("logs"));
+        sdl::start(&play, &mut nav, &ctx, None, None, None);
+        let mut tick = |nav: &mut Nav, ctx: &mut Ctx, key: Option<Scancode>| {
+            let mouse = Mouse::default();
+            sdl::tick(nav, ctx, &mut gfx, 1.0 / 60.0, &[], mouse, |k| Some(k) == key);
+        };
+        tick(&mut nav, &mut ctx, None);
+        assert!(
+            unpolled(&mut nav, &mut launcher, true).is_none(),
+            "a frame of the Game polls the keys"
+        );
+
+        sdl::running(&mut nav).unwrap().set_shown(false);
+        let press = |scancode| Event::KeyDown {
+            timestamp: 0,
+            window_id: 99,
+            keycode: None,
+            scancode: Some(scancode),
+            keymod: Mod::NOMOD,
+            repeat: false,
+            which: 0,
+            raw: 0,
+        };
+        let zero = Instant::now();
+        for (key, millis) in [(Scancode::Kp1, 0), (Scancode::Kp1, 400), (Scancode::Kp8, 500)] {
+            let run = unpolled(&mut nav, &mut launcher, false).unwrap();
+            run.event(
+                &press(key),
+                zero + Duration::from_millis(millis),
+                SystemTime::now(),
+            );
+            run.note_held(&[], |k| k == key);
+            let current = run.timer().current();
+            assert_eq!(current, Some(usize::from(millis == 400)), "at {millis} ms");
+        }
+
+        // Back in view with Reset held since it was minimised, which did its part already.
+        let run = unpolled(&mut nav, &mut launcher, false).unwrap();
+        run.event(&press(Scancode::Kp3), Instant::now(), SystemTime::now());
+        run.note_held(&[], |k| k == Scancode::Kp3);
+        run.apply(Control::Split, Instant::now(), SystemTime::now());
+        sdl::running(&mut nav).unwrap().set_shown(true);
+        tick(&mut nav, &mut ctx, Some(Scancode::Kp3));
+        let (_, run) = sdl::timed(&mut nav).unwrap();
+        assert_eq!((run.timer().phase(), run.attempt()), (Phase::Running, 2));
+        sdl::end(&mut nav, &mut ctx);
+        assert_eq!(files::load(&play.run.unwrap()).unwrap().attempt_count(), 2);
     }
 
     /// FR-RUN-9: what happens to the Timer Window is no input for Panthalassa's own, but for its keys.
@@ -2013,7 +2397,6 @@ mod tests {
     /// is there to click.
     #[test]
     fn the_mouse_over_the_timer_window_is_none_of_the_games() {
-        use crate::speedrun::{files, live::LiveRun};
         use crate::ui::gfx::tests::offscreen_canvas;
 
         let _serial = crate::libretro::tests::serial();
