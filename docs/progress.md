@@ -230,7 +230,6 @@ The owner's `~/.config/panthalassa/secrets.toml` holds a real SteamGridDB key (m
     timeouts, then cleans up.
   - #54: if `~/Games` is itself a mount point, the watcher misses the unmount and the remount. Rescan
     finds the Games, but later changes go unnoticed until a restart.
-  - #56: the Artwork picker lists only the first page of results.
   - #57: Settings and the Controller test draw the Home/Consoles tabs; the mockups show only the crumb.
 - **By design:** two Games in the same folder with the same stem but different extensions share save
   files, as RetroArch's do. The delete confirmation names the other Game.

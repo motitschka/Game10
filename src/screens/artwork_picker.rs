@@ -2,7 +2,8 @@
 //! from the Options Menu. There is no mockup of its own; it is the Options Menu's panel, wider, after
 //! `screen_options` in `design/generate_mockups.py`: Covers and Heroes tabs over a grid of previews,
 //! with the one the Game shows now marked "Current". Choosing one keeps it for good and goes back
-//! to the Options Menu, which shows it; Back changes nothing. Without results it says why
+//! to the Options Menu, which shows it; Back changes nothing. Nearing the end of the grid fetches
+//! SteamGridDB's next page of results. Without results it says why
 //! (FR-ART-3).
 
 use std::cell::Cell;
@@ -180,6 +181,7 @@ impl ArtworkPicker {
             self.placed[tab] = true;
             self.focus[tab] = self.current(ctx, &list).unwrap_or(0);
             self.reveal = true;
+            self.more_near_focus(list.len(), ctx);
         }
         self.focus[tab] = self.focus[tab].min(list.len() - 1);
         Some(list)
@@ -249,6 +251,21 @@ impl ArtworkPicker {
         };
         self.focus[tab_index(self.tab)] = to;
         self.reveal = true;
+    }
+
+    /// Asks for more of the open tab's `n` previews once the focused one is in the last two rows.
+    fn more_near_focus(&self, n: usize, ctx: &Ctx) {
+        if n > 0 && self.focused() / cols(self.tab) + 2 >= n.div_ceil(cols(self.tab)) {
+            ctx.artwork.more_candidates(&self.game, self.tab);
+        }
+    }
+
+    /// Asks for more of the open tab's `n` previews once it is scrolled to within a row of the last.
+    fn more_near_scroll(&self, n: usize, ctx: &Ctx) {
+        let below = content_h(self.tab, n) - self.scroll[tab_index(self.tab)] - view_h();
+        if n > 0 && below < pitch_y(self.tab) {
+            ctx.artwork.more_candidates(&self.game, self.tab);
+        }
     }
 
     /// Makes `list[i]` the Game's Artwork of its kind for good and goes back; if that can't be
@@ -418,7 +435,8 @@ impl Screen for ArtworkPicker {
                 self.switch_tab(other);
             }
             Input::Action(a @ (Action::Up | Action::Down | Action::Left | Action::Right)) => {
-                self.move_focus(a, n)
+                self.move_focus(a, n);
+                self.more_near_focus(n, ctx);
             }
             Input::Action(Action::Confirm) => {
                 if let Some(list) = list {
@@ -442,6 +460,7 @@ impl Screen for ArtworkPicker {
                 let tab = tab_index(self.tab);
                 let s = self.scroll[tab] - dy * WHEEL_STEP;
                 self.scroll[tab] = scroll::clamp(s, content_h(self.tab, n), view_h());
+                self.more_near_scroll(n, ctx);
             }
             _ => {}
         }
@@ -485,7 +504,7 @@ impl Screen for ArtworkPicker {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::artwork::tests::{Fake, settle, steamgriddb, unpaced};
+    use crate::artwork::tests::{Fake, cover_page, paged_covers, settle, steamgriddb, unpaced};
     use crate::artwork::{Artwork, FetchError};
     use crate::config::ApiKey;
     use crate::library::FoundGame;
@@ -782,6 +801,88 @@ mod tests {
         assert_eq!(fake.calls(), calls);
         let reopened = ArtworkPicker::new(games[0].clone());
         assert_eq!(ids(&reopened, &ctx), [7, 8]);
+    }
+
+    /// Polls until nothing is on its way any more.
+    fn quiet(ctx: &Ctx) {
+        let busy = || ctx.artwork.busy();
+        settle(&ctx.artwork, &ctx.library, busy, |busy| *busy);
+    }
+
+    /// The pages of Alpha's covers asked for, in order.
+    fn pages(fake: &Fake) -> Vec<u64> {
+        let page = |url: &String| (0..9).find(|&p| *url == cover_page(p));
+        fake.urls().iter().filter_map(page).collect()
+    }
+
+    #[test]
+    fn picker_near_the_end_appends_the_next_page_once_and_keeps_the_focus() {
+        let dir = tempfile::tempdir().unwrap();
+        let fake = steamgriddb();
+        // Rows of five: four on the first page, four on the second, one on the last.
+        paged_covers(&fake, 45, 20);
+        let (mut ctx, games) = world(dir.path(), &fake, true);
+        let mut picker = ArtworkPicker::new(games[0].clone());
+        assert_eq!(ids(&picker, &ctx).len(), 20);
+        act(&mut picker, &mut ctx, Action::Down);
+        quiet(&ctx);
+        assert_eq!(
+            (picker.focused(), pages(&fake)),
+            (5, vec![0]),
+            "not near the end yet"
+        );
+
+        // Several moves near the end while the page is on its way ask for it once.
+        act(&mut picker, &mut ctx, Action::Down);
+        act(&mut picker, &mut ctx, Action::Down);
+        act(&mut picker, &mut ctx, Action::Right);
+        assert_eq!(picker.focused(), 16);
+        quiet(&ctx);
+        assert_eq!(pages(&fake), [0, 1]);
+        assert_eq!(ids(&picker, &ctx), (100..140).collect::<Vec<_>>());
+        assert_eq!(picker.focused(), 16, "the focus stays");
+
+        // The wheel gets there too.
+        let wheel = Input::Pointer(Pointer::Wheel { dy: -100.0 });
+        picker.handle(wheel, &mut ctx);
+        quiet(&ctx);
+        assert_eq!(ids(&picker, &ctx), (100..145).collect::<Vec<_>>());
+        assert_eq!(picker.focused(), 16);
+
+        // That was the last page.
+        for _ in 0..9 {
+            act(&mut picker, &mut ctx, Action::Down);
+            picker.handle(wheel, &mut ctx);
+            quiet(&ctx);
+        }
+        assert_eq!(picker.focused(), 41, "the last row");
+        assert_eq!(pages(&fake), [0, 1, 2]);
+    }
+
+    #[test]
+    fn picker_page_that_fails_leaves_the_list_and_is_asked_for_again_by_moving_on() {
+        let dir = tempfile::tempdir().unwrap();
+        let fake = steamgriddb();
+        paged_covers(&fake, 30, 15);
+        fake.route_first(&cover_page(1), Err(FetchError::Status(500)));
+        let (mut ctx, games) = world(dir.path(), &fake, true);
+        let mut picker = ArtworkPicker::new(games[0].clone());
+        let first = ids(&picker, &ctx);
+        assert_eq!(first.len(), 15);
+        act(&mut picker, &mut ctx, Action::Down);
+        quiet(&ctx);
+        assert_eq!(ids(&picker, &ctx), first);
+        assert_eq!((picker.focused(), picker.notice(&ctx)), (5, None));
+        quiet(&ctx);
+        assert_eq!(pages(&fake), [0, 1], "not again by itself");
+
+        fake.unroute(&cover_page(1));
+        paged_covers(&fake, 30, 15);
+        act(&mut picker, &mut ctx, Action::Down);
+        quiet(&ctx);
+        assert_eq!(pages(&fake), [0, 1, 1]);
+        assert_eq!(ids(&picker, &ctx), (100..130).collect::<Vec<_>>());
+        assert_eq!(picker.focused(), 10);
     }
 
     #[test]

@@ -5,6 +5,8 @@
 ### Fixed
 - **A Game SteamGridDB didn't know is looked up again after 30 days,** the next time it is on screen;
   before, only a new file name did that. Choose artwork on such a Game looks again at once.
+- **Choose artwork lists every result SteamGridDB has,** not only the first page: more arrive as you near
+  the end of the list.
 
 ## 0.3.0-beta.1 (2026-12-22)
 

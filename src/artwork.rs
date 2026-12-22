@@ -332,8 +332,22 @@ struct Listing {
     candidates: Candidates,
     /// Only matters while loading. Updated on every ask.
     asked: Asked,
-    /// When first queued, for [`State::next_net`]'s order. Never updated after that.
+    /// When it, or its next page, was first queued, for [`State::next_net`]'s order. Never updated
+    /// after that.
     first: Asked,
+    /// The page to fetch next, while SteamGridDB has more results than are listed.
+    next: Option<NextPage>,
+    /// Whether that page is queued or being fetched.
+    paging: bool,
+}
+
+/// A further page of a candidate list.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct NextPage {
+    /// The SteamGridDB game listed.
+    game: u64,
+    /// SteamGridDB counts pages from 0.
+    page: u64,
 }
 
 impl State {
@@ -385,8 +399,17 @@ impl State {
                 }) => Some(*asked),
                 _ => None,
             },
+            NetJob::Page {
+                game_id, kind, title, ..
+            } => self.paging(*game_id, *kind, title).map(|l| l.asked),
             NetJob::Date(_) => None,
         }
+    }
+
+    /// The candidate list waiting for its next page, if it still is.
+    fn paging(&self, game_id: i64, kind: Kind, title: &str) -> Option<&Listing> {
+        let listing = self.candidates.get(&(game_id, kind, title.to_owned()))?;
+        listing.paging.then_some(listing)
     }
 
     /// When what `job` is for was first asked for, if it is still waiting for it.
@@ -403,6 +426,9 @@ impl State {
                 }) => Some(*first),
                 _ => None,
             },
+            NetJob::Page {
+                game_id, kind, title, ..
+            } => self.paging(*game_id, *kind, title).map(|l| l.first),
             NetJob::Date(_) => None,
         }
     }
@@ -425,6 +451,13 @@ impl State {
                 }) = self.candidates.get(&key)
                 {
                     self.candidates.remove(&key);
+                }
+            }
+            NetJob::Page {
+                game_id, kind, title, ..
+            } => {
+                if let Some(listing) = self.candidates.get_mut(&(*game_id, *kind, title.clone())) {
+                    listing.paging = false;
                 }
             }
             NetJob::Date(_) => {}
@@ -472,7 +505,7 @@ impl State {
     /// asked for earliest in it (draw order, so top-left first).
     fn next_net(&mut self) -> Option<NetJob> {
         let rank = |job: &NetJob| match job {
-            NetJob::Candidates { .. } => 2,
+            NetJob::Candidates { .. } | NetJob::Page { .. } => 2,
             NetJob::Download {
                 key: Key::Preview(..),
                 ..
@@ -927,9 +960,38 @@ impl Artwork {
             candidates: candidates.clone(),
             asked,
             first: asked,
+            next: None,
+            paging: false,
         };
         state.candidates.insert(key, listing);
         candidates
+    }
+
+    /// Asks for the next page of `game`'s candidates of `kind`, if SteamGridDB has more than are
+    /// listed and that page isn't on its way already: it is appended to the list. Call it when the
+    /// player nears the end of the list; if the page doesn't arrive, the next call asks again.
+    pub fn more_candidates(&self, game: &GameRow, kind: Kind) {
+        if !self.online() {
+            return;
+        }
+        let mut state = self.state.borrow_mut();
+        let asked = state.ask();
+        let title = game.search_title.clone();
+        let Some(listing) = state.candidates.get_mut(&(game.id, kind, title.clone())) else {
+            return;
+        };
+        let Some(next) = listing.next.filter(|_| !listing.paging) else {
+            return;
+        };
+        listing.paging = true;
+        listing.asked = asked;
+        listing.first = asked;
+        state.queue_net(NetJob::Page {
+            game_id: game.id,
+            kind,
+            title,
+            next,
+        });
     }
 
     /// Call when the player opens Choose artwork for `game`: forgets that its candidate lists failed
@@ -1172,7 +1234,7 @@ impl Artwork {
             || state
                 .candidates
                 .values()
-                .any(|l| matches!(l.candidates, Candidates::Loading))
+                .any(|l| l.paging || matches!(l.candidates, Candidates::Loading))
     }
 
     fn finish(&self, state: &mut State, library: &Library, done: Done) {
@@ -1251,8 +1313,9 @@ impl Artwork {
                 result,
             } => {
                 let dated = |date: Learnt| date.is_some_and(|date| self.record_date(library, game_id, date));
+                let mut next = None;
                 let candidates = match result {
-                    Ok((game, release_date, list)) => {
+                    Ok((game, release_date, page)) => {
                         let dated = dated(release_date);
                         update_record(library, game_id, |record| {
                             let mut record = record.searched(&title, Some(game));
@@ -1260,7 +1323,8 @@ impl Artwork {
                             record
                         });
                         state.matched(game_id, &title);
-                        Candidates::Ready(list.into())
+                        next = page.next;
+                        Candidates::Ready(page.candidates.into())
                     }
                     Err(Failure::NoMatch { at }) => {
                         let dated = dated(Some(None));
@@ -1273,8 +1337,31 @@ impl Artwork {
                     candidates,
                     asked: Asked::default(),
                     first: Asked::default(),
+                    next,
+                    paging: false,
                 };
                 state.candidates.insert((game_id, kind, title), listing);
+            }
+            Done::Page {
+                game_id,
+                kind,
+                title,
+                result,
+            } => {
+                let Some(listing) = state.candidates.get_mut(&(game_id, kind, title)) else {
+                    return;
+                };
+                listing.paging = false;
+                // A page that failed to arrive leaves the list as it is, to be asked for again.
+                if let (Ok(page), Candidates::Ready(list)) = (result, &listing.candidates) {
+                    // SteamGridDB's list may have moved on by a few since the page before.
+                    let new = page
+                        .candidates
+                        .into_iter()
+                        .filter(|c| list.iter().all(|l| l.id != c.id));
+                    listing.next = page.next;
+                    listing.candidates = Candidates::Ready(list.iter().cloned().chain(new).collect());
+                }
             }
             Done::Date {
                 game_id,
@@ -1517,6 +1604,13 @@ enum NetJob {
         title: String,
         game: Option<u64>,
     },
+    /// Lists a further page of what [`NetJob::Candidates`] listed.
+    Page {
+        game_id: i64,
+        kind: Kind,
+        title: String,
+        next: NextPage,
+    },
     /// Asks for a Game's Release Date, and nothing else.
     Date(DateJob),
 }
@@ -1549,6 +1643,14 @@ impl NetJob {
                 title: title.clone(),
                 result: Err(Failure::Failed),
             },
+            NetJob::Page {
+                game_id, kind, title, ..
+            } => Done::Page {
+                game_id: *game_id,
+                kind: *kind,
+                title: title.clone(),
+                result: Err(Failure::Failed),
+            },
             NetJob::Date(job) => Done::Date {
                 game_id: job.game_id,
                 title: job.title.clone(),
@@ -1569,7 +1671,13 @@ enum Done {
         kind: Kind,
         /// The search title they were listed for.
         title: String,
-        result: Result<(u64, Learnt, Vec<Candidate>), Failure>,
+        result: Result<(u64, Learnt, Page), Failure>,
+    },
+    Page {
+        game_id: i64,
+        kind: Kind,
+        title: String,
+        result: Result<Page, Failure>,
     },
     /// What asking for a Game's Release Date found: the match for `title` (`None`: none) and its
     /// Release Date.
@@ -1621,6 +1729,13 @@ enum Failure {
     Failed,
 }
 
+/// One page of a candidate list.
+struct Page {
+    candidates: Vec<Candidate>,
+    /// The page after it, if there is one.
+    next: Option<NextPage>,
+}
+
 /// Why an Artwork file couldn't be shown.
 enum FileError {
     Fetch(FetchError),
@@ -1634,6 +1749,9 @@ struct Envelope<T> {
     /// An array for searches and lists, one object for a game by id.
     #[serde(default)]
     data: T,
+    /// In a list: how many results there are over all pages, and how many a page holds at most.
+    total: Option<u64>,
+    limit: Option<u64>,
 }
 
 #[derive(Deserialize)]
@@ -1722,7 +1840,7 @@ impl Net {
             } => {
                 let result = self
                     .resolve(&title, game)
-                    .and_then(|(game, date)| Ok((game, date, self.list(kind, game)?)));
+                    .and_then(|(game, date)| Ok((game, date, self.list(kind, game, 0)?)));
                 Done::Candidates {
                     game_id,
                     kind,
@@ -1730,6 +1848,17 @@ impl Net {
                     result,
                 }
             }
+            NetJob::Page {
+                game_id,
+                kind,
+                title,
+                next,
+            } => Done::Page {
+                game_id,
+                kind,
+                title,
+                result: self.list(kind, next.game, next.page),
+            },
             NetJob::Date(DateJob {
                 game_id,
                 title,
@@ -1765,7 +1894,7 @@ impl Net {
             Err(Failure::NoMatch { at }) => return Outcome::NoMatch { at },
             Err(Failure::Failed) => return Outcome::Failed,
         };
-        let Ok(list) = self.list(kind, game) else {
+        let Ok(Page { candidates: list, .. }) = self.list(kind, game, 0) else {
             return Outcome::Failed;
         };
         // A file that is no good, or whose host has nothing at it (404, 410), gives way to the
@@ -1835,10 +1964,24 @@ impl Net {
         found.map_err(|at| Failure::NoMatch { at })
     }
 
-    /// `game`'s Artwork of `kind` that is on SteamGridDB's own hosts, in SteamGridDB's order.
-    fn list(&self, kind: Kind, game: u64) -> Result<Vec<Candidate>, Failure> {
-        let listed: Vec<ApiArtwork> = self.api(&kind.list_path(game))?;
+    /// A page (from 0) of `game`'s Artwork of `kind` that is on SteamGridDB's own hosts, in
+    /// SteamGridDB's order.
+    fn list(&self, kind: Kind, game: u64, page: u64) -> Result<Page, Failure> {
+        let mut path = kind.list_path(game);
+        if page > 0 {
+            path.push_str(&format!("&page={page}"));
+        }
+        let Some(listed) = self.envelope::<Vec<ApiArtwork>>(&path)? else {
+            return Ok(Page {
+                candidates: Vec::new(),
+                next: None,
+            });
+        };
+        let through = (page + 1).saturating_mul(listed.limit.unwrap_or(0));
+        let more = !listed.data.is_empty() && through > 0 && through < listed.total.unwrap_or(0);
+        let next = more.then_some(NextPage { game, page: page + 1 });
         let candidates = listed
+            .data
             .into_iter()
             .filter_map(|i| {
                 let (url, preview) = (i.url?, i.thumb?);
@@ -1854,7 +1997,7 @@ impl Net {
                 })
             })
             .collect();
-        Ok(candidates)
+        Ok(Page { candidates, next })
     }
 
     /// GETs an API path and returns its `data`. A 404 (SteamGridDB's "Game not found") is no data.
@@ -1864,6 +2007,11 @@ impl Net {
 
     /// Like [`Net::api`], with `None` for a 404.
     fn api_or_404<T: DeserializeOwned + Default>(&self, path: &str) -> Result<Option<T>, Failure> {
+        Ok(self.envelope(path)?.map(|envelope| envelope.data))
+    }
+
+    /// GETs an API path and returns its whole answer, or `None` for a 404.
+    fn envelope<T: DeserializeOwned + Default>(&self, path: &str) -> Result<Option<Envelope<T>>, Failure> {
         let Some(key) = &self.key else {
             return Err(Failure::Failed);
         };
@@ -1873,7 +2021,7 @@ impl Net {
             Err(_) => return Err(Failure::Failed),
         };
         match serde_json::from_slice::<Envelope<T>>(&body) {
-            Ok(envelope) if envelope.success => Ok(Some(envelope.data)),
+            Ok(envelope) if envelope.success => Ok(Some(envelope)),
             _ => Err(Failure::Failed),
         }
     }
@@ -2055,7 +2203,7 @@ pub(crate) mod tests {
             self.gate.1.notify_all();
         }
 
-        fn urls(&self) -> Vec<String> {
+        pub(crate) fn urls(&self) -> Vec<String> {
             self.log
                 .lock()
                 .unwrap()
@@ -2075,6 +2223,30 @@ pub(crate) mod tests {
             .write_to(&mut Cursor::new(&mut bytes), image::ImageFormat::Png)
             .unwrap();
         bytes
+    }
+
+    /// Alpha's covers on `fake` as `total` of them, with ids from 100, in pages of `limit`.
+    pub(crate) fn paged_covers(fake: &Fake, total: u64, limit: u64) {
+        let pages = total.div_ceil(limit);
+        for page in 0..pages {
+            let ids = (page * limit..total.min((page + 1) * limit)).map(|i| 100 + i);
+            let urls: Vec<(u64, String)> = ids.map(|id| (id, format!("{CDN}/grid/{id}.png"))).collect();
+            let list: Vec<(u64, &str)> = urls.iter().map(|(id, url)| (*id, url.as_str())).collect();
+            let data = listing(&list);
+            let body = format!(
+                "{{\"success\":true,\"page\":{page},\"total\":{total},\"limit\":{limit},\"data\":{data}}}"
+            );
+            // Later pages go in front, so the first page's shorter address doesn't answer for them.
+            fake.route_first(&cover_page(page), Ok(body.into_bytes()));
+        }
+    }
+
+    /// The address of a page of Alpha's covers.
+    pub(crate) fn cover_page(page: u64) -> String {
+        match page {
+            0 => format!("{API}/grids/game/42?{COVER_QUERY}"),
+            _ => format!("{API}/grids/game/42?{COVER_QUERY}&page={page}"),
+        }
     }
 
     fn listing(list: &[(u64, &str)]) -> String {
