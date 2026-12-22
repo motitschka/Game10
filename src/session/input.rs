@@ -213,7 +213,7 @@ fn axis(value: i16) -> i16 {
     value.max(-i16::MAX)
 }
 
-/// Swaps the DS and 3DS screens from the keyboard, as R3 does on a pad: Tab, which none of
+/// Swaps the DS, 3DS and Wii U screens from the keyboard, as R3 does on a pad: Tab, which none of
 /// RetroArch's player 1 keys in [`KEYBOARD`] use.
 pub const SWAP_SCREENS_KEY: Scancode = Scancode::Tab;
 

@@ -701,8 +701,8 @@ impl Session {
     /// restarted by [loading it again](cores::Restart::LoadAgain), shuts it down as quitting does
     /// and loads it again for the same Game, in this session. Nothing on disk changes beyond what
     /// the Core writes itself as it shuts down (swigino its NAND, Cemu its MLC, with the In-game
-    /// Saves). Swapped screens stay swapped, as they do over a reset. `Err` is the message to show when the Core couldn't load again; the session has no
-    /// Core then and must end.
+    /// Saves). Swapped screens stay swapped, as they do over a reset. `Err` is the message to show
+    /// when the Core couldn't load again; the session has no Core then and must end.
     fn restart(&mut self) -> Result<(), String> {
         let Some(again) = &self.load_again else {
             self.core_mut().reset();
@@ -1104,6 +1104,7 @@ mod tests {
     use super::*;
     use crate::app::close;
     use crate::libretro::tests::serial;
+    use crate::libretro::{GlRequest, HwGetProcAddressFn};
     use crate::ui::input::Input;
 
     const TESTDATA: &str = "/home/matei/Panthalassa/.testdata";
@@ -4003,6 +4004,89 @@ mod tests {
             session.core_mut().serialize().is_err(),
             "Cemu saves states now: CoreInfo::has_states can offer them"
         );
+        quit_promptly(session);
+    }
+
+    /// The OpenGL host of a driver that can't make the Core's context.
+    struct NoContext(SdlGl);
+
+    impl GlHost for NoContext {
+        fn create_context(&mut self, request: GlRequest) -> Result<(), String> {
+            Err(format!("no {request} context"))
+        }
+        fn make_core_current(&mut self) {
+            self.0.make_core_current();
+        }
+        fn make_frontend_current(&mut self) {
+            self.0.make_frontend_current();
+        }
+        fn loader(&self) -> HwGetProcAddressFn {
+            self.0.loader()
+        }
+        fn destroy_context(&mut self) {
+            self.0.destroy_context();
+        }
+    }
+
+    /// Cemu on a driver without the OpenGL it asks for (M12): the load fails promptly, saying so,
+    /// and the renderer, whose context is current as Cemu shuts down, draws on, also a Game started
+    /// next.
+    #[test]
+    #[ignore = "needs /home/matei/Panthalassa/.testdata"]
+    fn hw_cemu_without_its_opengl_context_fails_promptly_and_the_renderer_draws_on() {
+        use crate::ui::gfx::{Align, TextStyle};
+        use crate::ui::text::{Fonts, Weight};
+
+        let _serial = serial();
+        let (_root, _data, ctx) = wiiu_world();
+        let (_sdl, canvas) = offscreen_renderer();
+        let creator = canvas.texture_creator();
+        let mut gfx = Gfx::new(canvas, &creator, Fonts::new().unwrap());
+        let game = ctx.games_root.join("wiiu").join(TANK_TRAP);
+        let dirs = CoreDirs {
+            system: cores::system_dir(&cores::CEMU, &ctx.data_dir, &ctx.games_root),
+            save: saves::save_dir(&ctx.games_root, "wiiu"),
+        };
+        for dir in [&dirs.system, &dirs.save] {
+            fs::create_dir_all(dir).unwrap();
+        }
+        let options = core_options(&ctx, systems::by_id("wiiu").unwrap(), &cores::CEMU, &game);
+        let setup = CoreSetup {
+            options: &options,
+            ..CoreSetup::default()
+        };
+        let shot = ctx.data_dir.join("shot.bmp");
+        let style = TextStyle::new(32, Weight::SemiBold, crate::ui::theme::TEXT);
+        let message = |gfx: &mut Gfx<'_>| {
+            gfx.clear(crate::ui::theme::Colour::hex(0x203040));
+            gfx.text(100.0, 200.0, FAILED_TITLE, style, Align::Left);
+            gfx.save_bmp(&shot).unwrap();
+            fs::read(&shot).unwrap()
+        };
+        let before = message(&mut gfx);
+        let (window, context) = gfx.gl_context().unwrap();
+        let host = NoContext(SdlGl::new(window, context));
+        let core_path = cores::installed_path(&ctx.data_dir, &cores::CEMU);
+
+        let loading = Instant::now();
+        let error = Core::load(&core_path, &game, dirs, setup, Some(Box::new(host)))
+            .err()
+            .expect("no context, no Core");
+        let took = loading.elapsed();
+        eprintln!("{error} after {took:?}");
+        assert!(error.to_string().contains("no OpenGL 4.5"), "{error}");
+        assert!(took.as_secs() < 10, "the failure took {took:?}");
+        assert!(message(&mut gfx) == before, "the renderer draws text as before");
+
+        let mut session = Session::start(
+            &Play::resume(wiiu_game(TANK_TRAP)),
+            &ctx,
+            gfx.gl_context(),
+            None,
+            Some(60.0),
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
+        tank_trap_title(&mut session, &mut gfx, &ctx);
         quit_promptly(session);
     }
 
