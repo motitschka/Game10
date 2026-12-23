@@ -2308,13 +2308,21 @@ mod tests {
         press(&mut nav, &mut ctx, down);
         press(&mut nav, &mut ctx, confirm);
         assert!(!super::run(&mut nav).unwrap().panel_shown);
+        press(&mut nav, &mut ctx, PadButton::DPadRight);
+        assert_eq!(
+            super::run(&mut nav).unwrap().timer().comparison,
+            Comparison::PersonalBest
+        );
         let middle = picture(&mut nav);
         assert_eq!((beside.w, beside.h), (middle.w, middle.h));
         assert!(beside.x < middle.x && (middle.x * 2.0 + middle.w - 1920.0).abs() < 0.1);
+        // Compare against is the row below.
+        press(&mut nav, &mut ctx, down);
         for comparison in [Comparison::SumOfBest, Comparison::PersonalBest] {
             press(&mut nav, &mut ctx, PadButton::DPadRight);
             assert_eq!(super::run(&mut nav).unwrap().timer().comparison, comparison);
         }
+        press(&mut nav, &mut ctx, PadButton::DPadUp);
         press(&mut nav, &mut ctx, confirm);
         assert!(super::run(&mut nav).unwrap().panel_shown);
         assert_eq!(picture(&mut nav), beside);

@@ -1226,23 +1226,25 @@ def screen_pause_run():
            text(M, 244, "SNES  ·  11 Exit  ·  Attempt 144", 19, 500, fill=C["muted"]))
     groups = [[("Resume", None)],
               [("Undo split", "Numpad 8"), ("Skip split", "Numpad 2"), ("Reset", "Numpad 3"),
-               ("Restart run", None), ("Hide timer", None)],
+               ("Restart run", None), ("Hide timer", None),
+               ("Compare against", "‹  Personal Best  ›")],
               [("Save state", None), ("Load state", "Resets the Run"), ("Quit to library", "Resets the Run")]]
-    y, focus = 286, "Undo split"
+    y, focus = 272, "Undo split"
     for g, items in enumerate(groups):
         if g:
             sv.add(rect(M, y + 8, 408, 1, C["line"]))
             y += 18
         for label, extra in items:
             if label == focus:
-                sv.add(rect(M - 24, y, 456, 60, C["surface2"], rx=14), rect(M - 24, y + 12, 5, 36, C["accent"], rx=2))
-            sv.add(text(M, y + 39, label, 24, 700 if label == focus else 500))
+                sv.add(rect(M - 24, y, 456, 56, C["surface2"], rx=14), rect(M - 24, y + 10, 5, 36, C["accent"], rx=2))
+            sv.add(text(M, y + 37, label, 24, 700 if label == focus else 500))
             arrow = label in ("Save state", "Load state")
             if extra:
-                sv.add(text(M + (380 if arrow else 408), y + 38, extra, 16, 500, fill=C["dim"], anchor="end"))
+                sv.add(text(M + (380 if arrow else 408), y + 36, extra, 16, 500,
+                            fill=C["muted" if label == "Compare against" else "dim"], anchor="end"))
             if arrow:
-                sv.add(text(M + 408, y + 39, "›", 26, 600, fill=C["muted"], anchor="end"))
-            y += 64
+                sv.add(text(M + 408, y + 37, "›", 26, 600, fill=C["muted"], anchor="end"))
+            y += 60
     sv.add(text(M, 934, "The timer keeps running while paused.", 16, 500, fill=C["muted"]),
            text(M, 962, "Opens with Guide, Select + Start, or Esc", 16, 500, fill=C["dim"]))
     hintbar(sv, [(["A"], "Choose"), (["B"], "Resume")])

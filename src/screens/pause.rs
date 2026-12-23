@@ -81,25 +81,28 @@ enum Item {
     /// One of [`RUN_CONTROLS`], by its place there.
     Control(usize),
     RestartRun,
-    /// Hides or shows the splits panel; Left and Right switch the comparison.
+    /// Hides or shows the splits panel.
     Timer,
+    /// Switches the comparison, also with Left and Right.
+    Compare,
 }
 
 const ITEMS: [Item; 5] = [Item::Resume, Item::Save, Item::Load, Item::Restart, Item::Quit];
 /// The items during a Run (FR-RUN-11).
-const RUN_ITEMS: [Item; 9] = [
+const RUN_ITEMS: [Item; 10] = [
     Item::Resume,
     Item::Control(0),
     Item::Control(1),
     Item::Control(2),
     Item::RestartRun,
     Item::Timer,
+    Item::Compare,
     Item::Save,
     Item::Load,
     Item::Quit,
 ];
 /// Which of [`RUN_ITEMS`] start a new group, with a rule above.
-const RUN_GROUPS: [usize; 2] = [1, 6];
+const RUN_GROUPS: [usize; 2] = [1, 7];
 const RESTART_TITLE: &str = "Restart the Game?";
 const RESTART_BODY: &str = "Progress since your last save is lost. Your In-game Save and Save States stay.";
 const CONFIRM_PAD: f32 = 56.0;
@@ -151,8 +154,6 @@ pub struct PauseMenu {
     uploads: Vec<(usize, Option<Rgb>)>,
     request: Option<Request>,
     item_hits: Vec<(Rect, usize)>,
-    /// Where the comparison can be clicked, on [`Item::Timer`]'s row.
-    comparison_hit: Option<Rect>,
     slot_hits: Vec<(Rect, usize)>,
     /// In `View::ConfirmRestart`: whether "Restart" has the focus rather than Cancel.
     restart_focused: bool,
@@ -177,7 +178,6 @@ impl PauseMenu {
             uploads: Vec::new(),
             request: None,
             item_hits: Vec::new(),
-            comparison_hit: None,
             slot_hits: Vec::new(),
             restart_focused: false,
             confirm_hits: Vec::new(),
@@ -232,7 +232,7 @@ impl PauseMenu {
             Item::Save | Item::Load => states,
             Item::Restart | Item::RestartRun => resets,
             Item::Control(i) => self.run.as_ref().is_some_and(|run| run.controls[i].0),
-            Item::Resume | Item::Timer | Item::Quit => true,
+            Item::Resume | Item::Timer | Item::Compare | Item::Quit => true,
         };
         self.available = self.items().iter().map(can).collect();
     }
@@ -253,6 +253,7 @@ impl PauseMenu {
             Item::RestartRun => "Restart run",
             Item::Timer if self.run.as_ref().is_some_and(|run| !run.panel_shown) => "Show timer",
             Item::Timer => "Hide timer",
+            Item::Compare => "Compare against",
         }
     }
 
@@ -261,7 +262,7 @@ impl PauseMenu {
         let (y, h) = if self.run.is_some() {
             let groups = RUN_GROUPS.iter().filter(|&&first| first <= i).count();
             let y = RUN_LIST_Y + i as f32 * RUN_LIST_PITCH + groups as f32 * RUN_GROUP_GAP;
-            (y, 60.0)
+            (y, 56.0)
         } else {
             (LIST_Y + i as f32 * LIST_PITCH, 70.0)
         };
@@ -358,6 +359,7 @@ impl PauseMenu {
                 let shown = self.run.as_ref().is_some_and(|run| run.panel_shown);
                 self.request = Some(Request::ShowPanel(!shown));
             }
+            Item::Compare => self.switch_comparison(),
             Item::Quit => self.request = Some(Request::Quit),
         }
         Transition::None
@@ -487,7 +489,9 @@ impl Screen for PauseMenu {
             Input::Action(Action::Down) if list => self.item = self.next_available(self.item, 1),
             Input::Action(Action::Confirm) if list => return self.open(self.item),
             Input::Action(Action::Back) | Input::Pointer(Pointer::Back) if list => return Transition::Pop,
-            Input::Action(Action::Left | Action::Right) if list && self.items()[self.item] == Item::Timer => {
+            Input::Action(Action::Left | Action::Right)
+                if list && self.items()[self.item] == Item::Compare =>
+            {
                 self.switch_comparison();
             }
             Input::Action(Action::Left) if !list => self.move_slot(-1),
@@ -508,11 +512,6 @@ impl Screen for PauseMenu {
             Input::Pointer(Pointer::Click { x, y }) => {
                 if let Some(i) = hit(&self.item_hits, x, y) {
                     self.back_to_list();
-                    if self.comparison_hit.is_some_and(|r| r.contains(x, y)) {
-                        self.item = i;
-                        self.switch_comparison();
-                        return Transition::None;
-                    }
                     return self.open(i);
                 } else if let Some(i) = hit(&self.slot_hits, x, y).filter(|_| !list) {
                     self.activate_slot(i);
@@ -558,7 +557,7 @@ impl Screen for PauseMenu {
             Hint::new(&[Action::Confirm], confirm),
             Hint::new(&[Action::Back], back),
         ];
-        if self.view == View::List && self.items()[self.item] == Item::Timer {
+        if self.view == View::List && self.items()[self.item] == Item::Compare {
             hints.insert(0, Hint::new(&[Action::Left, Action::Right], "Compare against"));
         }
         hints
@@ -575,8 +574,8 @@ const SLIDE_IN: f32 = 72.0;
 const LIST_Y: f32 = 320.0;
 const LIST_PITCH: f32 = 84.0;
 /// The same during a Run, whose list is longer, and the extra distance between its groups.
-const RUN_LIST_Y: f32 = 286.0;
-const RUN_LIST_PITCH: f32 = 64.0;
+const RUN_LIST_Y: f32 = 272.0;
+const RUN_LIST_PITCH: f32 = 60.0;
 const RUN_GROUP_GAP: f32 = 18.0;
 /// How much higher the heading is during a Run.
 const RUN_HEADING_UP: f32 = 22.0;
@@ -613,7 +612,6 @@ impl PauseMenu {
         let mark = if self.run.is_some() { 36.0 } else { 40.0 };
         let mark_y = bar_y + (bar.h - mark) / 2.0;
         gfx.fill_round_rect(Rect::new(bar.x, mark_y, 5.0, mark), 2.0, ACCENT);
-        self.comparison_hit = None;
         for (i, &item) in self.items().iter().enumerate() {
             let r = self.row(i);
             let base = r.y + r.h / 2.0 + 9.0;
@@ -636,17 +634,13 @@ impl PauseMenu {
                 let extra = match item {
                     Item::Control(i) => run.controls[i].1.clone(),
                     Item::Load | Item::Quit if run.going() => "Resets the Run".to_owned(),
-                    Item::Timer => format!("‹  {}  ›", run.comparison.label()),
+                    Item::Compare => format!("‹  {}  ›", run.comparison.label()),
                     _ => String::new(),
                 };
                 let right = M + if item == Item::Load { 380.0 } else { 408.0 };
-                let ink = if item == Item::Timer { MUTED } else { DIM };
+                let ink = if item == Item::Compare { MUTED } else { DIM };
                 let style = TextStyle::new(16, Weight::Medium, ink);
-                let w = gfx.text(right, base - 1.0, &extra, style, Align::Right);
-                if item == Item::Timer {
-                    let x = right - w - 12.0;
-                    self.comparison_hit = Some(Rect::new(x, r.y, r.x + r.w - x, r.h));
-                }
+                gfx.text(right, base - 1.0, &extra, style, Align::Right);
             }
             self.item_hits.push((r, i));
         }
@@ -907,6 +901,7 @@ mod tests {
                 "Reset",
                 "Restart run",
                 "Hide timer",
+                "Compare against",
                 "Save state",
                 "Load state",
                 "Quit to library"
@@ -950,12 +945,20 @@ mod tests {
     }
 
     #[test]
-    fn left_and_right_switch_the_comparison_on_the_timers_item_only() {
+    fn left_and_right_switch_the_comparison_on_its_own_item_only() {
         let mut menu = over_a_run([true; 3]);
         act(&mut menu, Action::Right);
         assert_eq!(menu.take_request(), None);
         assert_eq!(menu.hints().len(), 2);
         menu.item = 5;
+        assert_eq!(menu.label(Item::Timer), "Hide timer");
+        for action in [Action::Left, Action::Right] {
+            act(&mut menu, action);
+            assert_eq!(menu.take_request(), None);
+        }
+        assert_eq!(menu.hints().len(), 2);
+        act(&mut menu, Action::Down);
+        assert_eq!(menu.label(menu.items()[menu.item]), "Compare against");
         assert_eq!(menu.hints().len(), 3);
         act(&mut menu, Action::Right);
         let sum_of_best = Some(Request::CompareWith(Comparison::SumOfBest));
@@ -964,9 +967,11 @@ mod tests {
             comparison: Comparison::SumOfBest,
             ..run_info([true; 3])
         });
-        act(&mut menu, Action::Left);
-        let personal_best = Some(Request::CompareWith(Comparison::PersonalBest));
-        assert_eq!(menu.take_request(), personal_best);
+        for action in [Action::Left, Action::Confirm] {
+            act(&mut menu, action);
+            let personal_best = Some(Request::CompareWith(Comparison::PersonalBest));
+            assert_eq!(menu.take_request(), personal_best);
+        }
     }
 
     #[test]
@@ -978,7 +983,7 @@ mod tests {
     }
 
     /// The menu dims the Game but not the splits panel, except under the slots, which reach over it.
-    /// A click on the comparison switches it, and one beside it hides the timer.
+    /// A click anywhere on the comparison's row switches it, and one on the timer's row hides it.
     #[test]
     fn the_splits_panel_stays_bright_beside_the_list() {
         use crate::ui::gfx::tests::{Shot, offscreen_canvas};
@@ -999,17 +1004,18 @@ mod tests {
         };
         let dimmed = (255.0 * (1.0 - BACKDROP)).round() as u8;
         assert_eq!(brightness(&mut menu), [dimmed, 255, 255]);
-        menu.open(6);
+        menu.open(7);
         assert_eq!(brightness(&mut menu), [dimmed; 3]);
 
-        let row = menu.row(5);
-        let y = row.y + 20.0;
+        let (timer, compare) = (menu.row(5), menu.row(6));
         menu.back_to_list();
-        for (x, expected) in [
-            (row.x + row.w - 40.0, Request::CompareWith(Comparison::SumOfBest)),
-            (row.x + 40.0, Request::ShowPanel(false)),
+        let sum_of_best = Request::CompareWith(Comparison::SumOfBest);
+        for (row, x, expected) in [
+            (compare, compare.x + 40.0, sum_of_best),
+            (compare, compare.x + compare.w - 40.0, sum_of_best),
+            (timer, timer.x + timer.w - 40.0, Request::ShowPanel(false)),
         ] {
-            let click = Input::Pointer(Pointer::Click { x, y });
+            let click = Input::Pointer(Pointer::Click { x, y: row.y + 20.0 });
             menu.handle(click, &mut Ctx::empty());
             assert_eq!(menu.take_request(), Some(expected));
         }
