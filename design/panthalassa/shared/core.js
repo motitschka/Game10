@@ -240,8 +240,6 @@
       requestAnimationFrame(poll);
     };
     requestAnimationFrame(poll);
-    // Round two steers both of its previews at once.
-    addEventListener('message', (e) => { if (e.source === parent && e.origin === location.origin && e.data && e.data.px) send(e.data.px); });
     if (PX.auto) {
       const tour = 'right right right down right right a . b r1 right right right right l1 up .'.split(' ');
       let i = 0;
@@ -258,7 +256,7 @@
       const url = (i) => PX.designs[(i + n) % n] + '.html';
       const bar = document.createElement('div');
       bar.id = 'px-switch';
-      bar.innerHTML = `<a href="${url(here - 1)}" aria-label="Previous design">&larr;</a><a href="index.html">${here + 1} of ${n} &middot; Round two</a><a href="${url(here + 1)}" aria-label="Next design">&rarr;</a>`;
+      bar.innerHTML = `<a href="${url(here - 1)}" aria-label="Previous design">&larr;</a><a href="index.html">${here + 1} of ${n} &middot; Overview</a><a href="${url(here + 1)}" aria-label="Next design">&rarr;</a>`;
       const st = document.createElement('style');
       st.textContent = '#px-switch{position:fixed;z-index:99999;top:8px;left:50%;transform:translate(-50%,-120px);display:flex;gap:2px;background:#111;border-radius:99px;padding:4px;font:600 13px/1 system-ui,sans-serif;transition:transform .3s cubic-bezier(.2,.8,.2,1)}#px-switch.on{transform:translate(-50%,0)}#px-switch a{color:#fff;text-decoration:none;padding:9px 14px;border-radius:99px}#px-switch a:hover,#px-switch a:focus-visible{background:#333;outline:none}';
       document.head.append(st);

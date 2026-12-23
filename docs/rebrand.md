@@ -4,15 +4,16 @@ The owner renamed the app from its placeholder name to **Panthalassa** on 2026-1
 is the plan for the name and the new look. It comes before step 4 of [plan.md](plan.md) (the manual
 checks), so that the owner checks the app that will become 1.0. All work happens on `rebrand-panthalassa`.
 
-**The look isn't decided yet.** Round one had 20 prototypes. Nine are left for round two: Reef, Seafloor,
-Strata, Superocean, Leviathan, Kelp, Signals, Lagoon and Sixteen-Bit, in `design/panthalassa/`. Its start
-page lets them meet in pairs: `python3 -m http.server 4625 --directory design/panthalassa`. Stages R2 to
-R7 start when the owner has picked one, and are adapted to it then. The pick gets its own ADR.
+**The look isn't decided yet.** Round one had 20 prototypes. Nine are left: Reef, Seafloor, Strata,
+Superocean, Leviathan, Kelp, Signals, Lagoon and Sixteen-Bit, in `design/panthalassa/`. The owner wants to
+combine several, so the start page shows them sorted by part (Home, Systems, Details, opening, starting a
+Game): `python3 -m http.server 4625 --directory design/panthalassa`. Stages R2 to R7 start when the owner
+has settled on a combination, and are adapted to it then. It gets its own ADR.
 
 | Stage | What | Status |
 |---|---|---|
 | R1 | The name in code, texts and packages | Done 2026-12-23 |
-| R2 | The pick from round two, then designs for the screens its prototype lacks | Round two started 2026-12-23 |
+| R2 | One prototype of the combined look, then designs for the screens it lacks | Waits for the owner |
 | R3 | The drawing toolkit: palette, font, shapes, effects | Not started |
 | R4 | Home, the Systems scroll and the Details Page | Not started |
 | R5 | Every other screen | Not started |
