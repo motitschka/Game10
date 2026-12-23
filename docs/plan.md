@@ -12,9 +12,9 @@ step's Status changes in the commit that finishes it.
 | 3 | Bug clean-up before 1.0 | Claude | Done, except that #42 needs the owner's replay |
 | 4 | B2: the 65 manual checks | The owner; Claude fixes what fails | Not started |
 | 5 | **1.0.0-rc.1**, then **1.0.0** | Claude, the owner approves each release | Not started |
-| 6 | **1.1**: M7 Speedrun timer, and the issues deferred past 1.0 | Claude | Started early on `m7-run` and `v11-artwork`; into `main` only after 1.0 |
-| 7 | **1.2**: M10 PS3, and Switch Game updates (M14, proposed) | Claude, needs the owner's PS3 firmware file | Not started |
-| 8 | **1.3**: M12 Wii U | Claude | Done on `m12-wiiu` except the owner's checks; into `main` only after 1.0 |
+| 6 | **1.1**: M7 Speedrun timer, and the issues deferred past 1.0 | Claude | Built 2026-12-23, joined on `v1.1`; into `main` only after 1.0 |
+| 7 | **1.2**: M10 PS3, and Switch Game updates (M14, proposed) | Claude, needs the owner's PS3 firmware file | M14 started early on `m14-switch-updates`, into `main` only after 1.0; M10 not started |
+| 8 | **1.3**: M12 Wii U | Claude | Built and reviewed 2026-12-23 on `m12-wiiu`; into `main` only after 1.0 |
 | 9 | M11 PS4 | Waits for decision A below | Blocked |
 
 Steps 3 and 4 overlap: the owner can start checking as soon as 0.3.0-beta.1 is out. Everything from

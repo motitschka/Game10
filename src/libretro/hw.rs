@@ -998,6 +998,7 @@ mod tests {
             duped: false,
             reread_timing: false,
             boot_before_unload: false,
+            leftover_thread: None,
             audio: Vec::new(),
             game_path: c"/game".into(),
             game_data: None,

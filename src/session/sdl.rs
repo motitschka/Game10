@@ -296,6 +296,7 @@ struct LoadAgain {
     clear_below: bool,
     boot_before_unload: bool,
     private_copy: Option<PathBuf>,
+    leftover_thread: Option<&'static str>,
 }
 
 /// The file `core` loads for the Game at `game_path`: a file inside it for a folder Game (Wii U),
@@ -351,6 +352,7 @@ impl LoadAgain {
             clear_below: self.clear_below,
             boot_before_unload: self.boot_before_unload,
             private_copy: self.private_copy.as_deref(),
+            leftover_thread: self.leftover_thread,
         }
     }
 }
@@ -423,6 +425,7 @@ impl Session {
             boot_before_unload: core_info.boots_before_unload(),
             // The data dir holds the installed Cores, so libraries can be loaded from it.
             private_copy: core_info.needs_private_copy().then(|| ctx.data_dir.clone()),
+            leftover_thread: core_info.leftover_thread(),
         };
         // When the Core says why (a missing BIOS, an encrypted dump), that is the reason shown
         // (FR-EMB-14).
@@ -2630,6 +2633,30 @@ mod tests {
             release_date: None,
         };
         (root, data, ctx, game)
+    }
+
+    /// swigino now and then leaves its `ButtonPoller` running over freed memory when a Game stops, which
+    /// crashes Panthalassa later, usually in the next Switch Game (`libretro::park`). Each session has one,
+    /// under the name Panthalassa looks for, and none is left running after any stop. suyu leaves one behind
+    /// in about one stop of twenty on a busy machine and fewer on an idle one, so without the parking
+    /// this fails only now and then.
+    #[test]
+    #[ignore = "needs /home/matei/Panthalassa/.testdata"]
+    fn hw_swigino_leaves_no_button_poller_running_after_any_of_several_stops() {
+        let _serial = serial();
+        let (_root, _data, ctx, game) = space_nx_world();
+        let name = cores::SWIGINO.leftover_thread().unwrap();
+        for stop in 1..=4 {
+            let mut session = Session::start(&Play::resume(game.clone()), &ctx, None, None, Some(60.0))
+                .unwrap_or_else(|e| panic!("{e}"));
+            for _ in 0..60 {
+                session.tick(&mut NoPicture, 1.0 / 60.0, &[], Mouse::default(), |_| false);
+                std::thread::sleep(Duration::from_millis(16));
+            }
+            assert_eq!(crate::libretro::threads(name).len(), 1, "session {stop} polls");
+            drop(session);
+            assert_eq!(crate::libretro::threads(name).len(), 0, "after stop {stop}");
+        }
     }
 
     /// Restart game over a Switch Game (M9 S1, ADR 0023), through the Pause Menu: with Save state
