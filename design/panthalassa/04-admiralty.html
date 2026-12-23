@@ -356,7 +356,7 @@ const frame = (dt, time) => {
   // Sea names (slanted) and land names (upright)
   if (z > .4 && cy < 4600) shelves.forEach((sh, s) => {
     font(58 * zu, 'italic', 400); c.letterSpacing = 20 * zu + 'px'; c.fillStyle = 'rgba(40,84,108,.85)';
-    for (let i = 0; i < sh.length; i += 4) { const a = sh[i], b = sh[Math.min(i + 1, sh.length - 1)], y0 = Y(Math.min(a.y, b.y) - 505), y = y0 > -160 * u ? Math.max(y0, 128 * u) : y0, x = X(a.x + 300); if (y > -80 && y < HH + 80) c.fillText(PX.shelves[s].name, x, y); }
+    for (let i = 0; i < sh.length; i += 4) { const a = sh[i], b = sh[Math.min(i + 1, sh.length - 1)], y0 = Y(Math.min(a.y, b.y) - 505), pin = S.v === 'home' && y0 > -160 * u, y = pin ? Math.max(y0, 128 * u) : y0, x = pin ? W * .6 : X(a.x + 300); if (pin && i) break; if (y > -80 && y < HH + 80) c.fillText(PX.shelves[s].name, x, y); }
     c.letterSpacing = '0px';
   });
   if (cy > 4000) for (const [s, x, w] of [['NINTENDO', 2500, 0], ['NINTENDO', 5300, 0], ['SONY', 8600, 0]]) { font(104 * zu, '', 600); c.letterSpacing = 90 * zu + 'px'; c.fillStyle = 'rgba(27,26,23,.72)'; c.fillText(s, X(x), Y(4850)); c.letterSpacing = '0px'; }

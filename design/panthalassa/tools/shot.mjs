@@ -1,5 +1,5 @@
 // Screenshots of a prototype in headless Chromium, with key presses, page errors and the frame rate.
-//   node tools/shot.mjs 01-abyss.html <out dir> [--size 1920x1080] [--hash home] [--steps "wait:3500 shot:home right right wait:700 shot:moved r1 wait:900 shot:systems"]
+//   node tools/shot.mjs 01-abyss.html <out dir> [--size 1920x1080] [--hash home] [--reduce] [--steps "wait:3500 shot:home right right wait:700 shot:moved r1 wait:900 shot:systems"]
 // Steps: wait:<ms>, shot:<name>, fps, move:<x>,<y>, click:<x>,<y>, eval:<js without spaces>, or an action: left right up down a b x y l1 r1.
 import { spawn } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync, readdirSync } from 'node:fs';
@@ -36,6 +36,7 @@ const sleep = (ms) => new Promise((ok) => setTimeout(ok, ms));
 const K = { left: 'ArrowLeft', right: 'ArrowRight', up: 'ArrowUp', down: 'ArrowDown', a: 'Enter', b: 'Escape', x: 'x', y: 'y', l1: 'q', r1: 'e' };
 await cdp('Page.enable'); await cdp('Runtime.enable'); await cdp('Log.enable');
 await cdp('Emulation.setDeviceMetricsOverride', { width: w, height: h, deviceScaleFactor: 1, mobile: false });
+if (args.includes('--reduce')) await cdp('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
 mkdirSync(out, { recursive: true });
 await cdp('Page.navigate', { url: 'file://' + resolve(file) + (hash ? '#' + hash : '') });
 for (const s of steps) {
