@@ -16,6 +16,8 @@
 //! window stays reserved but for the image, so that no other Core's maps take the room, except
 //! while the Core loads its Game: [`Lease::open`] lets it go right before `retro_load_game`, and
 //! the [`Lease`] takes it back once the Core is gone.
+//!
+//! swigino needs the opposite, space around its image that stays empty: see [`load_clear_below`].
 
 use std::ffi::{c_int, c_void};
 use std::io::{Read, Seek, SeekFrom};
@@ -212,6 +214,26 @@ fn window() -> MutexGuard<'static, Option<Window>> {
     WINDOW.lock().unwrap_or_else(|e| e.into_inner())
 }
 
+/// How much stays reserved below an image loaded with [`load_clear_below`].
+const CLEAR: usize = 0x1_4000_0000;
+
+/// Runs `load`, which loads the Core's library at `path`, so that nothing is ever mapped in the 5 GB
+/// below its image. For swigino: suyu's recompiler takes one of its own functions up to 4 GB above
+/// the code it writes for one within a near call's reach (`IsWithin2G` in suyu's
+/// `common/x64/xbyak.h`), which is 2 GB. Code written in between throws a C++ exception, which ends
+/// the process. The kernel places maps downwards, and each Game leaves some behind, so sooner or
+/// later a Game's code would land there.
+///
+/// The space is reserved for good, as the image stays mapped too, and commits no memory. Where it
+/// can't be had, the library loads as it would without.
+pub(super) fn load_clear_below<T>(path: &Path, load: impl FnOnce() -> T) -> T {
+    let room = image_room(path);
+    match Window::new(CLEAR + room) {
+        Some(mut window) => window.map_into_top(room, load),
+        None => load(),
+    }
+}
+
 /// The window, leased to the one Core that needs it: it is held again when the lease ends.
 #[derive(Debug)]
 pub(super) struct Lease(());
@@ -375,6 +397,27 @@ ffffffffff600000-ffffffffff601000 --xp 00000000 00:00 0                  [vsysca
         std::fs::write(&path, "not a library").unwrap();
         assert_eq!(image_size(&path), None);
         assert!(image_room(&path) > DEFAULT_IMAGE);
+    }
+
+    /// What a start of a Switch Game relies on: nothing can be mapped within 4 GB below swigino.
+    #[test]
+    #[ignore = "needs /home/matei/Panthalassa/.testdata"]
+    fn the_space_below_swiginos_image_is_taken_for_good() {
+        let _serial = crate::libretro::tests::serial();
+        let core = Path::new("/home/matei/Panthalassa/.testdata/data/cores/swigino_libretro.so");
+        // SAFETY: as in `Core::load`; the library stays mapped, and nothing of it is called.
+        let lib = load_clear_below(core, || unsafe {
+            libloading::os::unix::Library::open(Some(core), super::super::DLOPEN_FLAGS)
+        })
+        .unwrap();
+        // SAFETY: only its address is used.
+        let init = unsafe { lib.get::<*const c_void>(b"retro_init\0") }.unwrap();
+        let below = *init as usize - 0x1_0000_0000..*init as usize;
+        assert_eq!(free_ranges(&mappings(), &below), []);
+        assert!(
+            super::super::is_mapped(core),
+            "so the next start loads it where it is"
+        );
     }
 
     /// Needs no PS2 BIOS, as no Game is loaded.
