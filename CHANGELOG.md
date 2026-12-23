@@ -1,8 +1,6 @@
 # Changelog
 
-## 0.3.0-beta.2 (2026-12-23)
-
-Fixes for crashes with PS2 and Switch Games in 0.3.0-beta.1. Nothing new otherwise.
+## Unreleased
 
 ### New
 - **Wii U plays inside Panthalassa,** on the Cemu Core, with the Pause Menu, one way to quit and Playtime like
@@ -13,6 +11,10 @@ Fixes for crashes with PS2 and Switch Games in 0.3.0-beta.1. Nothing new otherwi
   quit Panthalassa. Only homebrew has been tried so far. In-game Saves are in `~/Games/saves/wiiu/Cemu/mlc01/`,
   and Delete save data can't remove them. Cemu the Standalone Emulator is no longer used: saves made in
   it aren't taken over, but they stay where they are, and Cemu stays installed.
+
+## 0.3.0-beta.2 (2026-12-23)
+
+Fixes for crashes with PS2 and Switch Games in 0.3.0-beta.1. Nothing new otherwise.
 
 ### Fixed
 - **A PS2 Game started after Games of other Systems** could make Panthalassa crash. The PS2 Core takes
