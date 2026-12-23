@@ -20,6 +20,8 @@
   loads.
 - **Starting several Switch Games in one sitting,** or restarting one, could make Panthalassa crash. The more
   Games you had started, the likelier it was.
+- **Starting another Switch Game after one** could, rarely, crash Panthalassa: the Switch Core sometimes left
+  a part of itself running when a Game stopped. Panthalassa now stops that part.
 - **Switch Games started only once if your key files are read-only:** the next start failed with "Can't
   copy the keys".
 - **A Game SteamGridDB didn't know is looked up again after 30 days,** the next time it is on screen;

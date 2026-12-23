@@ -21,7 +21,10 @@ way, and what's still open.
 | M13 Switch on Panthalassa's own Core | Done; the owner's manual checks are still to do | `m13-switch-core` | Yes |
 | M9 Switch: Restart and Delete save data | Done | `m9-switch-saves` | Yes |
 | B3 Release engineering | Done, reviewed; released as 0.3.0-beta.1 (2026-12-22) | `b3-release` (held M9 too) | Yes |
-| M7 Speedrun timer (1.1) | Built 2026-12-22, not merged; goes into `main` after 1.0 | `v1.1` | No |
+| Fixes after 0.3.0-beta.1: crashes with PS2 and Switch, read-only Switch keys | Done; waits for the owner's merge | `fix-ps2-window` | No |
+| M7 Speedrun timer (1.1), and issues #53 to #57 | Built 2026-12-23; goes into `main` after 1.0 | `v1.1` | No |
+| M12 Wii U inside Panthalassa (1.3) | Built, reviewed; goes into `main` after 1.0 | `m12-wiiu` | No |
+| M14 Switch Game updates (1.2) | Built, its review's fixes are being finished; goes into `main` after 1.0 | `m14-switch-updates` | No |
 
 Each milestone branch builds on the previous one. `main` has everything through M6 (merged on
 2026-10-26), plus the M7 spec, the license and the README: v1 is complete. M8 (ADR 0016), built on

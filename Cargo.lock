@@ -225,6 +225,7 @@ dependencies = [
  "cc",
  "dirs",
  "image",
+ "libc",
  "libloading",
  "notify",
  "png",

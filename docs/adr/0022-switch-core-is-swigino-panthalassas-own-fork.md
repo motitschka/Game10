@@ -38,3 +38,7 @@ match. `scripts/build-swigino-core.sh` builds the same Core locally.
   The recipe is in the repository (`scripts/ci/build-swigino-portable.sh`).
 - ADR 0019's other decisions stand: Switch is Embedded, Ryubing is gone, the player's keys are copied
   in before each start, and there are no Save States, Resume State or Restart until M9.
+- Bugs of suyu's that Panthalassa can't fix in `swigino/` (ADR 0023) are worked around in Rust, each with a
+  flag in `CoreSetup` that only swigino sets: `clear_below`, `boot_before_unload`, and
+  `leftover_thread`, which stops for good a `ButtonPoller` thread suyu can leave running when a Game
+  stops. Each can go once a suyu release fixes its bug.
