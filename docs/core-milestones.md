@@ -142,7 +142,9 @@ those would need new code inside suyu, and Panthalassa is written in Rust only.
   stays behind (the crash), or the thread is handed a `KLightLock` it can never give back, and
   `~ServiceManager` waits for it for ever (the hang). No libretro call comes between the two steps, so Rust
   can't prevent it. The fix is suyu's: wait for the service threads to end before `ShutdownCores`. suyu's
-  code of 2026-12-21 doesn't have it yet. Once a suyu release does, take it in, then drop `park` too.
+  code of 2026-12-21 doesn't have it yet; reported on 2026-12-23 as
+  <https://github.com/suyu-emu/suyu-main/issues/86>. Once a suyu release has it, take it in, then drop
+  `park` too.
   Until then the only sure way out is the Core in a process of its own, which needs an ADR.
 - **S3 done (2026-12-22).** FR-NEW-5, FR-EMB-15, ADR 0019, README, CHANGELOG and manual checks. The
   README had still called Switch an External System in five places.
