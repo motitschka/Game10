@@ -1,8 +1,6 @@
 # Changelog
 
-## 0.3.0-beta.2 (2026-12-23)
-
-Fixes for crashes with PS2 and Switch Games in 0.3.0-beta.1. Nothing new otherwise.
+## Unreleased
 
 ### New
 - **Speedrun timer.** A Game's Details Page has a Speedrun action: its Categories with their Splits,
@@ -17,6 +15,20 @@ Fixes for crashes with PS2 and Switch Games in 0.3.0-beta.1. Nothing new otherwi
   controller's Split button.
 
 ### Fixed
+- **A Game SteamGridDB didn't know is looked up again after 30 days,** the next time it is on screen;
+  before, only a new file name did that. Choose artwork on such a Game looks again at once.
+- **Choose artwork lists every result SteamGridDB has,** not only the first page: more arrive as you near
+  the end of the list.
+- **A Games Root that is itself a mounted drive is followed when it is unmounted and mounted again:** its
+  Games leave the library and come back with their data, and later changes are noticed without a restart.
+- **Settings and the Controller test no longer show the Home and Consoles tabs,** only the way back; L1
+  and R1 do nothing there.
+
+## 0.3.0-beta.2 (2026-12-23)
+
+Fixes for crashes with PS2 and Switch Games in 0.3.0-beta.1. Nothing new otherwise.
+
+### Fixed
 - **A PS2 Game started after Games of other Systems** could make Panthalassa crash. The PS2 Core takes
   686 MB of address space, more than the room Panthalassa kept for it. Panthalassa now measures the Core it
   loads.
@@ -26,14 +38,6 @@ Fixes for crashes with PS2 and Switch Games in 0.3.0-beta.1. Nothing new otherwi
   a part of itself running when a Game stopped. Panthalassa now stops that part.
 - **Switch Games started only once if your key files are read-only:** the next start failed with "Can't
   copy the keys".
-- **A Game SteamGridDB didn't know is looked up again after 30 days,** the next time it is on screen;
-  before, only a new file name did that. Choose artwork on such a Game looks again at once.
-- **Choose artwork lists every result SteamGridDB has,** not only the first page: more arrive as you near
-  the end of the list.
-- **A Games Root that is itself a mounted drive is followed when it is unmounted and mounted again:** its
-  Games leave the library and come back with their data, and later changes are noticed without a restart.
-- **Settings and the Controller test no longer show the Home and Consoles tabs,** only the way back; L1
-  and R1 do nothing there.
 
 ## 0.3.0-beta.1 (2026-12-22)
 
