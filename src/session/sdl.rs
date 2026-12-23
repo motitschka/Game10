@@ -295,6 +295,7 @@ struct LoadAgain {
     device: PortDevice,
     reread_timing: bool,
     address_window: bool,
+    clear_below: bool,
     boot_before_unload: bool,
     private_copy: Option<PathBuf>,
     /// The Core's name and the Display Title, for the message when it can't load again.
@@ -308,6 +309,7 @@ impl LoadAgain {
             device: self.device,
             reread_timing: self.reread_timing,
             address_window: self.address_window,
+            clear_below: self.clear_below,
             boot_before_unload: self.boot_before_unload,
             private_copy: self.private_copy.as_deref(),
         }
@@ -395,6 +397,7 @@ impl Session {
             device: port_device(ctx, system, core_info, game),
             reread_timing: core_info.rereads_timing(),
             address_window: core_info.needs_address_window(),
+            clear_below: core_info.needs_clear_below(),
             boot_before_unload: core_info.boots_before_unload(),
             private_copy,
             core_name: core_info.name,
