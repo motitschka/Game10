@@ -1,13 +1,15 @@
 # Changelog
 
-## 0.3.0-beta.2 (2026-12-23)
-
-Fixes for crashes with PS2 and Switch Games in 0.3.0-beta.1. Nothing new otherwise.
+## Unreleased
 
 ### New
 - **Switch update files are no longer Games of their own.** Put an update (`.nsp` or `.xci`) in
   `~/Games/switch/`, and its Game starts with the newest one; the Details Page names it. If the Core
   refuses the update, you can play without it. DLC isn't supported.
+
+## 0.3.0-beta.2 (2026-12-23)
+
+Fixes for crashes with PS2 and Switch Games in 0.3.0-beta.1. Nothing new otherwise.
 
 ### Fixed
 - **A PS2 Game started after Games of other Systems** could make Panthalassa crash. The PS2 Core takes
