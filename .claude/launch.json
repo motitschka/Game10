@@ -1,0 +1,11 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "panthalassa-designs",
+      "runtimeExecutable": "python3",
+      "runtimeArgs": ["-m", "http.server", "4625", "--bind", "127.0.0.1", "--directory", "design/panthalassa"],
+      "port": 4625
+    }
+  ]
+}
