@@ -675,8 +675,8 @@ PX.loop((_, now) => {
   const sys = PX.systems[S.sys]; label(sys.name + ', ' + sys.count + (sys.count === 1 ? ' Game' : ' Games'), SMALL, W - 90, H * 0.64 - 19, S.lab2, { right: 1 });
   // logo: large and cut by the sea itself at first, then small in the corner with a tide of its own
   const e = smooth(0, 1, logoT), LS = 196, ls = lerp(1, 44 / LS, e), big = textTex('@logo', LS), al = intro ? smooth(0.05, 0.8, intro.t) : 1;
-  if (e < 1) label('@logo', LS, lerp((W - big.w) / 2, 90, e), lerp(H * 0.5, 80, e) + LS * lerp(0.3, 0.2, e) * ls, al, { scale: ls, REF: lerp(3.4, 0.75, e), FR: lerp(0.5, 1.7, e), OWN: e, OWNY: lerp(H * 0.5, 80, e), FO: e > 0 ? FOAM.map((c, i) => lerp(c, sk[6][i], sky.ink === DARK ? e : e * 0.0)) : FOAM });
-  else label('@logo', 44, 90, 80 + 8.8, 1, { REF: 0.75, FR: 1.7, OWN: 1, OWNY: 80 - (S.shelf - 1.5) * 1.6, FO: sky.ink === DARK ? sk[6] : sk[5].map((c) => c * 0.4 + 0.6) });
+  if (e < 1) label('@logo', LS, lerp((W - big.w) / 2, 90, e), lerp(H * 0.5, 80, e) + LS * lerp(0.3, 0.2, e) * ls, al, { scale: ls, REF: lerp(3.4, 0.75, e), FR: lerp(0.5, 1.7, e), OWN: e, OWNY: lerp(H * 0.5, 88, e), FO: e > 0 ? FOAM.map((c, i) => lerp(c, sk[6][i], sky.ink === DARK ? e : e * 0.0)) : FOAM });
+  else label('@logo', 44, 90, 80 + 8.8, 1, { REF: 0.75, FR: 1.7, OWN: 1, OWNY: 88 - (S.shelf - 1.5) * 1.6, FO: sky.ink === DARK ? sk[6] : sk[5].map((c) => c * 0.4 + 0.6) });
 
   for (const p of drops) { const st = clamp(p.vy / 900, 0, 1); pt(p.x, p.y, p.s * (1.3 + st * 0.7), 0, Math.max(st, 0), 0.95 * wet, 0); }
   if (S.view === 'details') for (const b of bubs) pt(b.x + Math.sin(T * 3 + b.p) * 5, b.y, b.s, 1, 0, 0.45 * (play < 0 ? 1 : 0), 0);

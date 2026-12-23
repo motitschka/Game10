@@ -431,9 +431,9 @@ function homeScene(t, dt) {
   const z = 400 / CAP, ww = meas(w.t || name).w * z, n = PX.shelves[it.sh].games.length - 1; w.x = follow(w.x, w.t === name ? it.ix / n : w.x, 4, dt); const wx = 64 + Math.min(0, W - 128 - ww) * w.x, by = 512 + (H - 1080) * 0.2;
   if (w.t) { letters(w.t, wx, by, z, (i) => i % 3 !== 1, ink(0, 0.86 * w.a), 'lighten'); letters(w.t, wx, by, z, (i) => i % 3 === 1, ink(0, 1, 0.92 * w.a)); }
   const fy = disp(it.x / WL, ph, A); for (const f of floods) f.y = wy + disp(f.x / WL, ph, A); pour(h.cam, 0, t, dt, w.t && (() => letters(w.t, wx, by, z, () => true, ink(w.a, 0), 'lighten')));
-  hits.length = 0; const ord = []; items.forEach((o, i) => { const foc = i === h.i; o.v += (((foc ? 1 : 0) - o.f) * 180 - o.v * 19) * dt; o.f += o.v * dt; o.sp = follow(o.sp, i === h.i ? 0 : i < h.i ? -1 : 1, 11, dt); const x = o.x - h.cam + o.sp * 150; if (x > -260 && x < W + 260) ord.push([o, x, i]); });
+  hits.length = 0; const ord = []; items.forEach((o, i) => { const foc = i === h.i; o.v += (((foc ? 1 : 0) - o.f) * 180 - o.v * 19) * dt; o.f += o.v * dt; o.sp = follow(o.sp, i === h.i ? 0 : i < h.i ? -1 : 1, 11, dt); o.ex = follow(o.ex || 0, clamp(i - h.i, -4, 4) * 64, 9, dt); const x = o.x - h.cam + o.sp * 150 + o.ex; if (x > -260 && x < W + 260) ord.push([o, x, i]); });
   ord.sort((a, b) => (a[2] === h.i ? 1 : b[2] === h.i ? -1 : Math.abs(b[2] - h.i) - Math.abs(a[2] - h.i)));
-  for (const [o, x, i] of ord) { const f = clamp(o.f, -0.1, 1.1), hh = lerp(334, 540, f), y = wy + disp((o.x + o.sp * 150) / WL, ph, A) + o.jy * (1 - f), sl = Math.sin(t * 0.7 + i) * 0.006; cover(o.g, x, y, hh, o.rot * (1 - f) + sl, o.f, lerp(5, 9, f)); hits.unshift({ x: x - hh / 3, y: y - hh / 2, w: hh / 1.5, h: hh, on: i === h.i, go: () => focusHome(i) }); }
+  for (const [o, x, i] of ord) { const f = clamp(o.f, -0.1, 1.1), hh = lerp(334, 540, f), y = wy + disp((o.x + o.sp * 150 + o.ex) / WL, ph, A) + o.jy * (1 - f), sl = Math.sin(t * 0.7 + i) * 0.006; cover(o.g, x, y, hh, o.rot * (1 - f) + sl, o.f, lerp(5, 9, f)); hits.unshift({ x: x - hh / 3, y: y - hh / 2, w: hh / 1.5, h: hh, on: i === h.i, go: () => focusHome(i) }); }
   swarm(48, 70, h.cam, t, 130, H - 250); drawSong(it.g, 1080, H - 186, 1, dt); drawMap(mid);
 }
 function podScene(t, dt) {

@@ -1,0 +1,557 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Panthalassa: Signals</title>
+<!-- Ships talk with flags, and so does this library: the International Code of Signals is its second alphabet. The focused
+     Game's title runs up the halyards letter by letter, each Shelf is a line of the rig with the covers bent on as flags,
+     every System has a two-letter hoist in the signal locker, playtime flies in numeral pennants, the Blue Peter means Play.
+     Every slant is the same 10 degrees. One wind blows over the whole screen and gusts when you move.
+     Palette: signal red #E0161B, blue #0B46B4, yellow #FFD200, black #111318, white #FFFFFF on sky #6FCBFA.
+     Fonts: Alumni Sans 900 (painted hull letters), Overpass 600-800 (road-sign grotesque) for reading.
+     SDL3: moderate. One instanced cloth shader (wave in the vertex stage, three hard tones in the pixel stage), one small sea
+     and sky shader, everything else is flat triangles and text. -->
+<script src="shared/core.js"></script>
+<style>
+@font-face{font-family:"Alumni Sans";font-weight:900;src:url("fonts/alumni-sans-900-latin.woff2") format("woff2")}
+@font-face{font-family:"Overpass";font-weight:100 900;src:url("fonts/overpass-latin.woff2") format("woff2")}
+:root{--k:#111318;--w:#fff;--y:#FFD200}
+*{box-sizing:border-box;margin:0}
+html,body{height:100%;overflow:hidden;background:#6FCBFA;color:var(--k);font:700 2.6rem/1.1 Overpass,sans-serif;cursor:default;user-select:none}
+#gl{position:absolute;inset:0;width:100%;height:100%}
+.layer{position:absolute;inset:0;opacity:0;pointer-events:none;will-change:transform,opacity}
+.d{font-family:"Alumni Sans",sans-serif;font-weight:900;text-transform:uppercase;line-height:.72;white-space:nowrap}
+.fl{display:inline-block;flex:none}
+#word{position:absolute;left:16.6rem;top:5rem;font-size:7.6rem}
+#home,#hintH{color:var(--w)}
+#title{position:absolute;left:6.4rem;bottom:10.4rem}
+#meta{position:absolute;left:6.4rem;bottom:3.2rem;display:flex;align-items:center;gap:1.2rem;font-size:3.2rem;font-weight:800;height:5.2rem}
+#meta .gap{width:3rem}
+.hints{position:absolute;display:flex;align-items:center;gap:2.6rem;font-size:2.4rem;white-space:nowrap}
+.hints span{display:flex;align-items:center;gap:.9rem}
+.hints b{font:900 3.4rem/1 "Alumni Sans"}
+.hints em{font:900 4.4rem/1 "Alumni Sans";margin-left:1rem}
+#hintH .hints{right:5rem;bottom:3.6rem}
+#hintS .hints{left:6.4rem;bottom:3.2rem}
+.row{position:absolute;left:0;top:0;font-size:6.2rem;transform-origin:0 100%;will-change:transform,opacity}
+.row small{font-size:4rem;margin-left:1.6rem}
+#hoist b{position:absolute;font:900 4rem/1 "Alumni Sans";width:3rem;margin-left:-1.5rem;margin-top:-1.8rem;text-align:center}
+.hole{position:absolute;font-size:3.1rem;letter-spacing:.005em}
+#sys b{position:absolute;font:900 17rem/.72 "Alumni Sans";width:7rem;text-align:center}
+#sysName{position:absolute;left:131rem}
+#sysSub{position:absolute;left:131rem;font-size:3.3rem;font-weight:800;white-space:nowrap}
+#det>div{position:absolute}
+#dTitle{left:70rem}
+#dCode{left:71.5rem;display:flex;gap:.8rem}
+#dCode span{display:flex;flex-direction:column;align-items:center;gap:.7rem;font:900 3.4rem/1 "Alumni Sans"}
+#dCode u{width:1.6rem}
+.lb{font-size:2.3rem;font-weight:600;margin-bottom:1.3rem}
+.fs{display:flex;gap:.8rem;margin-bottom:1.7rem;height:5.8rem}
+.v{font-size:6.2rem}
+#dFacts,#dLast{color:var(--w)}
+#dFacts{display:flex;gap:8rem}#dFacts .v{font-size:7rem}
+.act{font-size:12.5rem;display:flex;align-items:center;gap:3rem}
+#dHints{color:var(--w)}
+#dA{min-width:9.2rem}
+#dHints .hints{position:static}
+#intro b{position:absolute;font:900 30rem/.72 "Alumni Sans";color:var(--w);text-align:center;width:16rem;will-change:transform,opacity}
+#play{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4rem}
+#play p{font-size:4.6rem;font-weight:800}
+</style>
+</head>
+<body>
+<canvas id="gl"></canvas>
+<div class="layer" id="rows"></div>
+<div class="layer" id="hoist"></div>
+<div class="layer" id="home"><div id="title" class="d"></div><div id="meta"></div></div>
+<div class="layer" id="hintH"><div class="hints"></div></div>
+<div class="layer" id="lock"></div>
+<div class="layer" id="sys"></div>
+<div class="layer" id="hintS"><div class="hints"></div></div>
+<div class="layer" id="det"><div id="dTitle" class="d"></div><div id="dCode"></div><div id="dSys"></div><div id="dTime"></div><div id="dLast"></div><div id="dFacts"></div><div id="dPlay" class="act d"></div><div id="dOpt" class="act d"></div><div id="dHints"><div class="hints"></div></div></div>
+<div class="layer" id="logo"><div id="word" class="d">Panthalassa</div></div>
+<div class="layer" id="intro"></div>
+<div class="layer" id="play"></div>
+<script>
+'use strict';
+const { clamp, lerp } = PX, $ = (s) => document.querySelector(s), PI = Math.PI;
+const sm = (a, b, x) => { x = clamp((x - a) / (b - a), 0, 1); return x * x * (3 - 2 * x); };
+const hex = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16) / 255);
+const cR = '#E0161B', cB = '#0B46B4', cY = '#FFD200', cK = '#111318', cW = '#FFFFFF';
+const RED = hex(cR), BLUE = hex(cB), YEL = hex(cY), INK = hex(cK), WHITE = hex(cW);
+const AN = 10 * PI / 180, TN = Math.tan(AN), CO = Math.cos(AN), SI = Math.sin(AN);
+const CODE = { nes: 'NE', gb: 'GB', snes: 'SN', n64: 'NF', gbc: 'BC', gba: 'BA', gc: 'GC', nds: 'DS', wii: 'WI', '3ds': 'TD', wiiu: 'WU', switch: 'SW', switch2: 'ST', ps1: 'PS', ps2: 'PT', psp: 'PP', ps3: 'PH', ps4: 'PF', ps5: 'PV' };
+const XM = 1450, YM = 100;          // where the Shelf's line meets the mast
+let W = 1920, H = 1080, SEA = 800;  // design pixels; SEA is the waterline
+
+// ---- the flags of the International Code: letters 1.2:1, numeral pennants 1.9:1 and tapered ----------------------
+const FW = 480, FH = 400;
+function flag(c, ch, edge = cK) {
+  const num = ch >= '0' && ch <= '9', w = num ? 760 : 480, h = 400;
+  const r = (f, x, y, a, b) => { c.fillStyle = f; c.fillRect(x * w, y * h, a * w, b * h); };
+  const p = (f, ...q) => { c.fillStyle = f; c.beginPath(); for (let i = 0; i < q.length; i += 2) c.lineTo(q[i] * w, q[i + 1] * h); c.fill(); };
+  const disc = (f, x, y, k) => { c.fillStyle = f; c.beginPath(); c.arc(x * w, y * h, k * h, 0, 7); c.fill(); };
+  const cross = (f, t, x = .5) => { r(f, 0, .5 - t / 2, 1, t); r(f, x - t * h / w / 2, 0, t * h / w, 1); };
+  const salt = (f) => { c.strokeStyle = f; c.lineWidth = 84; c.beginPath(); c.moveTo(0, 0); c.lineTo(w, h); c.moveTo(w, 0); c.lineTo(0, h); c.stroke(); };
+  const rows = (...f) => f.forEach((k, i) => r(k, 0, i / f.length, 1, 1 / f.length + .004));
+  const cols = (...f) => f.forEach((k, i) => r(k, i / f.length, 0, 1 / f.length + .004, 1));
+  c.save(); c.clearRect(0, 0, FW, FH); c.scale(FW / w, 1);
+  const shape = new Path2D(), pt = num ? [0, 0, 1, .27, 1, .73, 0, 1] : ch === 'A' || ch === 'B' ? [0, 0, 1, 0, .74, .5, 1, 1, 0, 1] : [0, 0, 1, 0, 1, 1, 0, 1];
+  for (let i = 0; i < pt.length; i += 2) shape.lineTo(pt[i] * w, pt[i + 1] * h);
+  shape.closePath(); c.clip(shape);
+  ({
+    A: () => cols(cW, cB), B: () => r(cR, 0, 0, 1, 1), C: () => rows(cB, cW, cR, cW, cB),
+    D: () => { r(cY, 0, 0, 1, 1); r(cB, 0, .25, 1, .5); }, E: () => rows(cB, cR),
+    F: () => { r(cW, 0, 0, 1, 1); p(cR, .5, 0, 1, .5, .5, 1, 0, .5); }, G: () => cols(cY, cB, cY, cB, cY, cB), H: () => cols(cW, cR),
+    I: () => { r(cY, 0, 0, 1, 1); disc(cK, .5, .5, .27); }, J: () => rows(cB, cW, cB), K: () => cols(cY, cB),
+    L: () => { r(cY, 0, 0, 1, 1); r(cK, .5, 0, .5, .5); r(cK, 0, .5, .5, .5); }, M: () => { r(cB, 0, 0, 1, 1); salt(cW); },
+    N: () => { r(cB, 0, 0, 1, 1); for (let i = 0; i < 16; i++) if ((i + (i >> 2)) & 1) r(cW, (i & 3) / 4, (i >> 2) / 4, .25, .25); },
+    O: () => { r(cY, 0, 0, 1, 1); p(cR, 0, 0, 1, 0, 1, 1); }, P: () => { r(cB, 0, 0, 1, 1); r(cW, .3, .3, .4, .4); }, Q: () => r(cY, 0, 0, 1, 1),
+    R: () => { r(cR, 0, 0, 1, 1); cross(cY, .22); }, S: () => { r(cW, 0, 0, 1, 1); r(cB, .3, .3, .4, .4); }, T: () => cols(cR, cW, cB),
+    U: () => { r(cW, 0, 0, 1, 1); r(cR, 0, 0, .5, .5); r(cR, .5, .5, .5, .5); }, V: () => { r(cW, 0, 0, 1, 1); salt(cR); },
+    W: () => { r(cB, 0, 0, 1, 1); r(cW, .19, .19, .62, .62); r(cR, .365, .365, .27, .27); }, X: () => { r(cW, 0, 0, 1, 1); cross(cB, .24); },
+    Y: () => { for (let i = 0; i < 10; i++) { const a = i / 5, b = (i + 1) / 5; p(i & 1 ? cR : cY, a, 0, b, 0, b - 2, 2, a - 2, 2); } },
+    Z: () => { p(cY, 0, 0, 1, 0, .5, .5); p(cK, 0, 0, .5, .5, 0, 1); p(cB, 1, 0, 1, 1, .5, .5); p(cR, 0, 1, .5, .5, 1, 1); },
+    1: () => { r(cW, 0, 0, 1, 1); disc(cR, .3, .5, .24); }, 2: () => { r(cB, 0, 0, 1, 1); disc(cW, .3, .5, .24); }, 3: () => cols(cR, cW, cB),
+    4: () => { r(cR, 0, 0, 1, 1); cross(cW, .2, .32); }, 5: () => cols(cY, cB), 6: () => rows(cK, cW), 7: () => rows(cY, cR),
+    8: () => { r(cW, 0, 0, 1, 1); cross(cR, .2, .32); }, 9: () => { r(cW, 0, 0, .5, .5); r(cK, .5, 0, .5, .5); r(cR, 0, .5, .5, .5); r(cY, .5, .5, .5, .5); }, 0: () => cols(cY, cR, cY),
+  })[ch]();
+  c.strokeStyle = edge; c.lineWidth = edge === cW ? 34 : 17; c.stroke(shape);
+  c.restore();
+}
+// A flag rolled up in the locker, seen from its end: a spiral of its own colours.
+const ROLL = { N: [cB, cW], E: [cB, cR], G: [cY, cB], B: [cR], S: [cW, cB], F: [cW, cR], C: [cB, cW, cR], A: [cW, cB], D: [cY, cB], W: [cB, cW, cR], I: [cY, cK], T: [cR, cW, cB], U: [cR, cW], P: [cB, cW], H: [cW, cR], V: [cW, cR] };
+function roll(c, ch) {
+  const f = ROLL[ch], st = 46; c.clearRect(0, 0, FW, FH); c.lineWidth = 9; c.strokeStyle = cK;
+  for (let k = 0; k < 8; k++) {
+    const r = 188 - k * st / 2; if (r < 12) break;
+    c.fillStyle = f[(k >> 1) % f.length]; c.beginPath();
+    if (k & 1) c.arc(240 - st / 4, 200, r, 0, PI); else c.arc(240, 200, r, k ? PI : 0, k ? 2 * PI : 7);
+    c.fill(); c.stroke();
+  }
+}
+
+// ---- WebGL: flat triangles and one instanced cloth ----------------------------------------------------------------
+const cv = $('#gl'), gl = cv.getContext('webgl2', { alpha: false, antialias: true, depth: false, powerPreference: 'high-performance' });
+const prog = (v, f) => {
+  const p = gl.createProgram();
+  for (const [t, s] of [[gl.VERTEX_SHADER, v], [gl.FRAGMENT_SHADER, f]]) { const o = gl.createShader(t); gl.shaderSource(o, '#version 300 es\nprecision highp float;\n' + s); gl.compileShader(o); if (!gl.getShaderParameter(o, gl.COMPILE_STATUS)) console.error(gl.getShaderInfoLog(o)); gl.attachShader(p, o); }
+  gl.linkProgram(p); if (!gl.getProgramParameter(p, gl.LINK_STATUS)) console.error(gl.getProgramInfoLog(p));
+  const u = {}; for (let i = gl.getProgramParameter(p, gl.ACTIVE_UNIFORMS); i--;) { const n = gl.getActiveUniform(p, i).name; u[n] = gl.getUniformLocation(p, n); }
+  return { p, u };
+};
+const FULL = 'uniform vec2 V;out vec2 q;void main(){vec2 g=vec2(gl_VertexID&1,gl_VertexID>>1)*2.;q=vec2(g.x,1.-g.y)*V;gl_Position=vec4(g*2.-1.,0,1);}';
+const pSky = prog(FULL, `in vec2 q;out vec4 o;uniform float t;uniform vec2 V;
+float cl(vec2 p,float s){p/=s;float d=min(min(length(p-vec2(0,-.2))-.62,length(p-vec2(-.72,-.04))-.38),min(length(p-vec2(.74,-.1))-.44,length(p-vec2(1.28,0))-.24));return max(d,p.y)*s;}
+void main(){vec3 c=vec3(.435,.796,.98);
+ for(int i=0;i<5;i++){float f=float(i);float s=70.+45.*fract(f*.618);vec2 a=vec2(mod(f*517.+t*(7.+3.*fract(f*.37)),V.x+500.)-250.,V.y*(.2+.115*f));
+  float d=cl(q-a,s);c=mix(c,vec3(.83,.94,1.),1.-smoothstep(-.7,.7,d));}
+ o=vec4(c,1);}`);
+const pSea = prog(FULL, `in vec2 q;out vec4 o;uniform float t,S,off;uniform vec2 V;
+float top(float y,float a,float k,float s,out float n){n=abs(sin(q.x*k+s));return y-a*(1.-1.7*pow(n,.85));}
+void main(){float y=q.y-off-S+(q.x/V.x-.5)*8.*sin(t*.5);float n,h;vec4 c=vec4(0);
+ h=top(4.,13.,.0125,t*.42,n);c=mix(c,vec4(.231,.62,.955,1),smoothstep(-.7,.7,y-h));c=mix(c,vec4(1),smoothstep(-.7,.7,y-h)*smoothstep(.7,-.7,y-h-9.*(1.-n*2.6)));
+ h=top(27.,14.,.0091,-t*.34+2.,n);c=mix(c,vec4(.106,.427,.863,1),smoothstep(-.7,.7,y-h));c=mix(c,vec4(1),smoothstep(-.7,.7,y-h)*smoothstep(.7,-.7,y-h-10.*(1.-n*2.6)));
+ h=top(52.,13.,.0068,t*.27+4.,n);c=mix(c,vec4(.043,.275,.706,1),smoothstep(-.7,.7,y-h));
+ o=c*step(q.y-off,V.y);}`);
+const pPoly = prog('layout(location=0) in vec2 a;layout(location=1) in vec4 c;uniform vec2 V;out vec4 k;void main(){k=c;gl_Position=vec4(a.x/V.x*2.-1.,1.-a.y/V.y*2.,0,1);}', 'in vec4 k;out vec4 o;void main(){o=vec4(k.rgb*k.a,k.a);}');
+const pCloth = prog(`layout(location=0) in vec2 g;layout(location=1) in vec4 a0;layout(location=2) in vec4 a1;layout(location=3) in vec4 a2;layout(location=4) in vec4 a3;layout(location=5) in vec4 a4;
+uniform vec2 V;out vec2 uv;flat out vec4 b0,b1,b3,b4;flat out float hg;
+void main(){uv=g;b0=a0;b1=a1;b3=a3;b4=a4;hg=a2.w;float u=g.x,v=g.y,H=a2.w,F=a1.w,r=mix(u,v,H),m=r*(1.6-.6*r);
+ float ph=a1.y-(u*a4.z+v*a4.w),z=sin(ph)+.4*sin(ph*2.1+1.7),A=a1.z*m*(1.-.85*F);
+ vec2 s=a0.zw,p=g*s;p.x*=mix(1.,.15,F);
+ p+=mix(vec2(-.3*u,1.)*s.y,vec2(.8,.3)*s.x,H)*z*A;
+ p.x-=(1.-H)*u*s.x*(A*.7+a2.z*.22);p.y+=(1.-H)*a2.z*u*u*s.x*.55*(1.-F);
+ float c=cos(a1.x),n=sin(a1.x);p=vec2(p.x*c-p.y*n,p.x*n+p.y*c)+a0.xy+a2.xy*pow(r,1.5);
+ gl_Position=vec4(p.x/V.x*2.-1.,1.-p.y/V.y*2.,0,1);}`,
+`precision highp sampler2DArray;in vec2 uv;flat in vec4 b0,b1,b3,b4;flat in float hg;out vec4 o;uniform sampler2DArray Fl,Co;
+void main(){float r=mix(uv.x,uv.y,hg),ph=b1.y-(uv.x*b4.z+uv.y*b4.w);
+ float s=(cos(ph)+.5*cos(ph*2.1+1.7))*smoothstep(0.,.3,r)*b4.x;s=mix(s,sin(uv.x*19.)*1.2,b1.w);
+ float f=fwidth(s)+1e-4,dk=smoothstep(-f,f,-s-.5),lt=smoothstep(-f,f,s-.66);
+ vec2 px=uv*b0.zw;float hem=b3.z;vec2 q=(px-hem)/(b0.zw-2.*hem);
+ vec4 a=texture(Fl,vec3(uv,b3.x)),c=texture(Co,vec3(clamp(q,0.,1.),b3.x));
+ if(b3.y>1.5){vec2 e=abs(uv-.5);vec2 w=fwidth(uv);float k=(1.-smoothstep(-w.x,w.x,e.x-.24))*(1.-smoothstep(-w.y,w.y,e.y-.24));a=vec4(mix(vec3(.043,.275,.706),vec3(1),k),1);}
+ else if(b3.y>.5){float d=min(min(px.x,b0.z-px.x),min(px.y,b0.w-px.y)),w=fwidth(d);
+  a=mix(vec4(mix(vec3(1),vec3(1.,.824,0.),b3.w),1),vec4(c.rgb,1),smoothstep(-w,w,d-hem));
+  a=mix(vec4(.067,.075,.094,1),a,smoothstep(-w,w,d-mix(2.5,7.,b3.w)));}
+ a.rgb*=mix(vec3(1),vec3(.76,.81,.88),dk);a.rgb=mix(a.rgb,vec3(a.a),lt*.2);
+ o=a*b4.y;}`);
+const NX = 18, NY = 14, grid = [];
+for (let j = 0; j < NY; j++) for (let i = 0; i < NX; i++) for (const [a, b] of [[0, 0], [1, 0], [0, 1], [0, 1], [1, 0], [1, 1]]) grid.push((i + a) / NX, (j + b) / NY);
+const PV = new Float32Array(6 * 60000), CV = new Float32Array(20 * 400), buf = () => gl.createBuffer(), bG = buf(), bP = buf(), bC = buf();
+const vP = gl.createVertexArray(), vC = gl.createVertexArray(), v0 = gl.createVertexArray();
+gl.bindVertexArray(vP); gl.bindBuffer(gl.ARRAY_BUFFER, bP); gl.bufferData(gl.ARRAY_BUFFER, PV.byteLength, gl.DYNAMIC_DRAW);
+gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 24, 0); gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 4, gl.FLOAT, false, 24, 8);
+gl.bindVertexArray(vC); gl.bindBuffer(gl.ARRAY_BUFFER, bG); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(grid), gl.STATIC_DRAW); gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+gl.bindBuffer(gl.ARRAY_BUFFER, bC); gl.bufferData(gl.ARRAY_BUFFER, CV.byteLength, gl.DYNAMIC_DRAW); for (let i = 1; i < 6; i++) { gl.enableVertexAttribArray(i); gl.vertexAttribDivisor(i, 1); }
+const texArray = (w, h, n) => { const t = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D_ARRAY, t); gl.texStorage3D(gl.TEXTURE_2D_ARRAY, 8, gl.RGBA8, w, h, n); gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR); for (const k of [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T]) gl.texParameteri(gl.TEXTURE_2D_ARRAY, k, gl.CLAMP_TO_EDGE); const x = gl.getExtension('EXT_texture_filter_anisotropic'); if (x) gl.texParameteri(gl.TEXTURE_2D_ARRAY, x.TEXTURE_MAX_ANISOTROPY_EXT, 4); return t; };
+
+let pn = 0, cn = 0, cmds = [], ox = 0, oy = 0, dt = 0, T = 0, rate = PX.reduce ? .12 : 1;
+const cmd = (k) => { let c = cmds[cmds.length - 1]; if (!c || c.k !== k) cmds.push(c = { k, s: k === 'p' ? pn : cn, n: 0 }); return c; };
+const tri = (c, a, x1, y1, x2, y2, x3, y3) => { cmd('p').n++; let o = pn * 18; pn++; for (const [x, y] of [[x1, y1], [x2, y2], [x3, y3]]) { PV[o++] = x + ox; PV[o++] = y + oy; PV[o++] = c[0]; PV[o++] = c[1]; PV[o++] = c[2]; PV[o++] = a; } };
+const fan = (c, p, a = 1) => { for (let i = 4; i < p.length; i += 2) tri(c, a, p[0], p[1], p[i - 2], p[i - 1], p[i], p[i + 1]); };
+const line = (c, x1, y1, x2, y2, w, a = 1) => { const l = Math.hypot(x2 - x1, y2 - y1) || 1, nx = -(y2 - y1) / l * w / 2, ny = (x2 - x1) / l * w / 2; fan(c, [x1 + nx, y1 + ny, x2 + nx, y2 + ny, x2 - nx, y2 - ny, x1 - nx, y1 - ny], a); };
+const rect = (c, x, y, w, h) => fan(c, [x, y, x + w, y, x + w, y + h, x, y + h]);
+const disc = (c, x, y, r) => { const p = []; for (let i = 0; i < 28; i++) p.push(x + Math.cos(i * PI / 14) * r, y + Math.sin(i * PI / 14) * r); fan(c, p); };
+
+// One wind for the whole screen; a move sends a gust front across it.
+let front = 9999, gustA = 0;
+const gust = (a = 1) => { if (PX.reduce) return; front = -250; gustA = a; };
+const wind = (x) => .62 + .2 * Math.sin(T * .5 - x * .0012) + .13 * Math.sin(T * 1.23 - x * .0031) + gustA * 1.1 * Math.exp(-(((x - front) / 420) ** 2));
+const spring = (s, to, w, z) => { for (let i = 0; i < 2; i++) { const h = dt / 2; s.v += ((to - s.x) * w * w - 2 * z * w * s.v) * h; s.x += s.v * h; } if (Math.abs(to - s.x) < 1e-4 && Math.abs(s.v) < 1e-3) { s.x = to; s.v = 0; } return s.x; };
+// Draws a cloth and lets it trail behind its own movement (a damped spring on the free edge).
+function put(c, layer, x, y, w, h, o) {
+  x += ox; y += oy;
+  if (c.x === undefined) Object.assign(c, { x, y, lx: 0, ly: 0, vx: 0, vy: 0, ph: Math.random() * 6.3 });
+  const lim = .55 * Math.min(w, h), k = (o.lag ?? 1) * .04, d = Math.max(dt, .004);
+  const tx = clamp(-(x - c.x) / d * k, -lim, lim), ty = clamp(-(y - c.y) / d * k, -lim, lim); c.x = x; c.y = y;
+  c.vx += ((tx - c.lx) * 190 - c.vx * 11) * dt; c.vy += ((ty - c.ly) * 190 - c.vy * 11) * dt; c.lx += c.vx * dt; c.ly += c.vy * dt;
+  const wd = wind(x); c.ph += dt * (2.4 + 4.4 * wd) * rate * (o.sp ?? 1);
+  if (x > W + 60 || y > H + 60 || x + w < -200 || y + h < -200 || cn >= 399) return;
+  cmd('c').n++;
+  CV.set([x, y, w, h, o.r || 0, c.ph, (o.amp ?? .075) * (.35 + .8 * wd), clamp(o.furl || 0, 0, 1), c.lx, c.ly, clamp(1.05 - wd, 0, .8) * (o.droop ?? .35), o.hang || 0, layer, o.kind || 0, o.hem || 0, o.foc || 0, o.shade ?? 1, o.a ?? 1, o.kx ?? 5.2, o.ky ?? 1.5], cn++ * 20);
+}
+const LET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789', ly = (c) => LET.indexOf(c), isN = (c) => c >= '0' && c <= '9';
+
+// ---- text layers: they fade out, change, measure the flags set in the text, and fade in ---------------------------
+const FL = (c, h) => `<i class="fl" data-c="${c}" style="height:${h}rem;width:${h * (isN(c) ? 1.75 : 1.2)}rem"></i>`;
+const layers = [];
+const layer = (id, off) => { const L = { el: $(id), off, to: 0, vis: 0, sw: 1, fl: [], next: null, born: 0, last: '' }; layers.push(L); return L; };
+const scan = (L) => { const b = L.el.getBoundingClientRect(), u = PX.u; L.fl = [...L.el.querySelectorAll('.fl')].map((e, i) => { const r = e.getBoundingClientRect(), old = L.fl[i]; return { c: (old && old.c) || {}, ch: e.dataset.c, x: (r.left - b.left) / u, y: (r.top - b.top) / u, w: r.width / u, h: r.height / u, act: e.dataset.act, wh: !!e.closest('#home,#hintH,#dHints') }; }); L.born = T; };
+const change = (L, fn) => { L.next = fn; if (L.vis < .02) { fn(); L.next = null; scan(L); } };
+const mc = document.createElement('canvas').getContext('2d');
+const fit = (el, text, max, avail) => { mc.font = '900 100px "Alumni Sans"'; el.textContent = text; el.style.fontSize = Math.min(max, avail / mc.measureText(text.toUpperCase()).width * 10) + 'rem'; };
+const at = (el, x, y) => { el.style.left = x / 10 + 'rem'; el.style.top = y / 10 + 'rem'; };
+const camOff = () => -cam.x * H, sysOff = () => (1 - cam.x) * H, still = () => 0;
+const Lrow = layer('#rows', camOff), Lhoi = layer('#hoist', camOff), Lhom = layer('#home', camOff), LhH = layer('#hintH', camOff), Llock = layer('#lock', sysOff), Lsys = layer('#sys', sysOff), LhS = layer('#hintS', sysOff), Ldet = layer('#det', still), Llogo = layer('#logo', still), Lint = layer('#intro', still), Lplay = layer('#play', still);
+
+const clock = '<em class="clk"></em>', hint = (c, l, t) => `<span>${FL(c, 4.2)}<b>${l}</b>${t}</span>`;
+$('#hintH .hints').innerHTML = hint('A', 'A', 'Open') + hint('B', 'B', 'Back').replace('<span', '<span id="hB" style="display:none"') + `<span>${FL('R', 4.2)}<b>R1</b>Systems</span>` + clock;
+$('#hintS .hints').innerHTML = hint('A', 'A', 'Open') + hint('B', 'B', 'Back') + `<span>${FL('L', 4.2)}<b>L1</b>Home</span>` + clock;
+$('#dHints .hints').innerHTML = hint('A', 'A', '<span id="dA">Play</span>') + hint('B', 'B', 'Back') + `<span>${FL('L', 4.2)}<b>L1</b>Home</span><span>${FL('R', 4.2)}<b>R1</b>Systems</span>` + clock;
+document.querySelectorAll('.clk').forEach(PX.clock);
+
+// ---- state --------------------------------------------------------------------------------------------------------
+const sp = (x = 0) => ({ x, v: 0 }), cam = sp(), det = sp(), rise = sp(), bounce = sp(), actF = sp();
+let view = 'home', from = 'home', sel = 0, act = 0, intro = PX.skipIntro ? 99 : 0, playT = -1, lastMove = 0, wheel = 0;
+const pull = PX.systems.map(() => sp());
+const mkRig = (rows) => ({ rows, row: 0, rowF: sp(), col: rows.map(() => 0), colF: rows.map(() => sp()), cl: rows.map((r) => r.games.map(() => ({}))) });
+const homeRig = mkRig(PX.shelves); let rig = homeRig;
+const blanks = PX.systems.filter((s) => !PX.gamesOf(s.id).length);
+const systemRig = (s) => { const g = PX.gamesOf(s.id); return mkRig([{ name: s.name, count: s.count, games: g.length ? g : [{ id: s.id, title: s.name, system: s, blank: 1 }] }]); };
+const coverLayer = (g) => g.blank ? PX.games.length + blanks.indexOf(g.system) : PX.games.indexOf(g);
+const game = () => rig.rows[rig.row].games[rig.col[rig.row]];
+
+let hoists = [], dress = null, rowEls = [];
+function setRowLabels() {
+  $('#rows').textContent = '';
+  rowEls = rig.rows.map((r) => { const e = document.createElement('div'); e.className = 'row d'; e.innerHTML = r.name + (r.count ? `<small>${r.count} ${r.count > 1 ? 'Games' : 'Game'}</small>` : ''); $('#rows').append(e); return e; });
+}
+const yard = (x) => YM + 14 - (x - XM) * TN;
+function runUp(title) {
+  for (const h of hoists) h.out ??= T;
+  if (hoists.length > 2) hoists.shift();
+  const words = title.toUpperCase().split(' '), n = words.length, cw = (W - 16 - 1482) / n, len = Math.max(...words.map((w) => w.length));
+  const pitch = Math.min((SEA - 34 - yard(1482)) / len, 118), h = Math.min(pitch - 8, (cw - 46) / 1.2), box = $('#hoist'); box.textContent = '';
+  hoists.push({ h, p: h + 8, words: words.map((w, i) => {
+    const x = 1482 + i * cw + 36, y = yard(x) + 26, el = document.createElement('div'); el.style.opacity = 0;
+    [...w].forEach((ch, j) => { const b = document.createElement('b'); b.textContent = ch; at(b, x - 21, y + j * (h + 8) + h / 2); el.append(b); }); box.append(el);
+    return { x, y, el, s: sp(SEA - y + 40), t: T + .1 * i, fl: [...w].map((ch) => ({ ch, c: {} })) };
+  }) });
+}
+function showGame() {
+  const g = game(), s = g.system, row = rig.rows[rig.row];
+  change(Lhom, () => {
+    fit($('#title'), g.title, 18, 1360);
+    $('#meta').innerHTML = [...CODE[s.id]].map((c) => FL(c, 4.8)).join('') + `<span>${g.blank ? s.maker + ', ' + s.year : s.name}</span><i class="gap"></i>` +
+      (g.blank ? [...String(s.count)].map((c) => FL(c, 4.8)).join('') + `<span>${s.count} ${s.count > 1 ? 'Games' : 'Game'}, no covers yet</span>` : [...g.playtime.replace(/\D/g, '')].map((c) => FL(c, 4.8)).join('') + `<span>${g.playtime}</span>`);
+  });
+  runUp(g.title);
+  if (!dress || dress.name !== row.name) dress = { name: row.name, t: T, fl: [...row.name.toUpperCase()].map((ch) => ({ ch, c: {} })) };
+}
+function showSystem() {
+  const s = PX.systems[sel];
+  change(Lsys, () => {
+    $('#sys').innerHTML = `<b>${CODE[s.id][0]}</b><b>${CODE[s.id][1]}</b><div id="sysName" class="d"></div><div id="sysSub">${s.maker}, ${s.year}. ${s.count} ${s.count > 1 ? 'Games' : 'Game'}</div>`;
+    const b = document.querySelectorAll('#sys b'); at(b[0], 1838, .07 * H + .131 * H - 56); at(b[1], 1838, .355 * H + .131 * H - 56);
+    fit($('#sysName'), s.name, 17, 570); $('#sysName').style.top = .765 * H / 10 + 'rem'; $('#sysSub').style.top = (.765 * H + 138) / 10 + 'rem';
+  });
+}
+const EX = (y) => 590 + y * TN;     // the page's leaning edge in Details
+let B = [];                         // its rows: y of each cut
+function fillDetails() {
+  const g = game(), s = g.system, n = g.title.length;
+  change(Ldet, () => {
+    fit($('#dTitle'), g.title, 25, W - 780);
+    const letters = [...g.title.toUpperCase()], sps = letters.filter((c) => c === ' ').length, cell = Math.min(84, (W - 790 - sps * 24) / (n - sps) - 8);
+    $('#dCode').innerHTML = letters.map((c) => c === ' ' ? '<u></u>' : `<span><i class="fl" data-c="${c}" style="width:${cell / 10}rem;height:${cell / 12}rem"></i>${c}</span>`).join('');
+    const box = (l, f, v) => `<p class="lb">${l}</p><div class="fs">${f}</div><p class="d v">${v}</p>`, dg = g.playtime.replace(/\D/g, '');
+    $('#dSys').innerHTML = box('System', [...CODE[s.id]].map((c) => FL(c, 5.8)).join(''), s.name);
+    $('#dTime').innerHTML = box('Playtime', [...dg].map((c, i) => (i === dg.length - 2 ? '<i style="width:1.4rem"></i>' : '') + FL(c, 5.8)).join(''), g.playtime);
+    $('#dLast').innerHTML = `<p class="lb">Last played</p><p class="d" style="margin-top:3.6rem"></p>`; fit($('#dLast .d'), g.last, 11, 262);
+    $('#dFacts').innerHTML = [['Save states', g.states], ['Size', g.size], ['Released', g.year], ['Core', g.core]].map(([a, b]) => `<div><p class="lb">${a}</p><p class="d v">${b}</p></div>`).join('');
+    $('#dPlay').innerHTML = FL('P', 12).replace('data-c', 'data-act="0" data-c') + 'Play'; $('#dOpt').innerHTML = FL('O', 12).replace('data-c', 'data-act="1" data-c') + 'Options';
+    placeDetails();
+  });
+}
+function placeDetails() {
+  const q = (id, x, y) => at($(id), x, y);
+  q('#dTitle', 700, B[0] + 56); const th = parseFloat($('#dTitle').style.fontSize) * 7.2;
+  q('#dCode', EX(B[1]) + 60, Math.max(B[0] + 56 + th + 34, B[1] - 150));
+  q('#dSys', EX(B[2]) + 44, B[1] + 26); q('#dTime', EX(B[2]) + 390, B[1] + 26); q('#dLast', EX(B[2]) + 936, B[1] + 26);
+  q('#dFacts', EX(B[3]) + 44, B[2] + 34); q('#dPlay', EX(B[4]) + 44, (B[3] + B[4]) / 2 - 62); q('#dOpt', EX(B[4]) + 560, (B[3] + B[4]) / 2 - 62); q('#dHints', EX(H) + 34, B[4] + 24);
+}
+const setAct = (i) => { act = i; $('#dA').textContent = i ? 'Options' : 'Play'; gust(.5); };
+
+function go(v) {
+  const was = view; if (v === was) return; view = v; lastMove = T; gust(1.2);
+  if (v === 'home' && rig !== homeRig) { rig = homeRig; setRowLabels(); if (cam.x < .5) rise.x = 1; showGame(); }
+  if (v === 'home' || v === 'games') change(LhH, () => { $('#hB').style.display = v === 'games' ? '' : 'none'; });
+  if (v === 'systems') showSystem();
+  if (v === 'details') { from = was; setAct(0); fillDetails(); }
+}
+function move(dc, dr) {
+  const r = rig, row = clamp(r.row + dr, 0, r.rows.length - 1), n = r.rows[row].games.length, col = dr ? r.col[row] : clamp(r.col[row] + dc, 0, n - 1);
+  if (row === r.row && col === r.col[row]) { bounce.v += 260; return gust(.4); }
+  r.row = row; r.col[row] = col; lastMove = T; bounce.v += dr ? 500 : 340; gust(1); showGame();
+}
+const RC = (i) => i < 7 ? [0, i] : i < 13 ? [1, i - 7] : [2, i - 13], IX = (r, c) => r === 0 ? c : r === 1 ? 7 + Math.min(c, 5) : 13 + Math.min(c, 5);
+function pick(i) { i = clamp(i, 0, 18); if (i === sel) return gust(.4); sel = i; lastMove = T; gust(.9); showSystem(); }
+function openSystem() { rig = systemRig(PX.systems[sel]); setRowLabels(); rise.x = 0; showGame(); go('games'); }
+function play() { playT = 0; gust(1.6); const g = game(); $('#play').innerHTML = '<div class="d"></div><p>Blue Peter is up. Casting off.</p>'; fit($('#play div'), g.title, 24, .44 * W); }
+function input(a) {
+  if (intro < 2.5) { intro = 2.5; return; }
+  if (playT >= 0) return;
+  if (a === 'l1' || a === 'r1') { const to = a === 'l1' ? 'home' : 'systems'; return go(view !== to ? to : to === 'home' ? 'systems' : 'home'); }
+  if (view === 'details') {
+    if (a === 'left' || a === 'up') setAct(0); else if (a === 'right' || a === 'down') setAct(1);
+    else if (a === 'b') go(from); else if (a === 'a') act ? gust(1.8) : play();
+  } else if (view === 'systems') {
+    const [r, c] = RC(sel);
+    if (a === 'left') pick(sel - 1); else if (a === 'right') pick(sel + 1); else if (a === 'up' && r) pick(IX(r - 1, c)); else if (a === 'down' && r < 2) pick(IX(r + 1, c));
+    else if (a === 'a') openSystem(); else if (a === 'b') go('home');
+  } else {
+    if (a === 'left') move(-1, 0); else if (a === 'right') move(1, 0); else if (a === 'up') move(0, -1); else if (a === 'down') move(0, 1);
+    else if (a === 'a') game().blank ? gust(1.5) : go('details'); else if (a === 'b' && view === 'games') go('systems');
+  }
+}
+
+// ---- the rig ------------------------------------------------------------------------------------------------------
+const L = (x, off) => YM + (XM - x) * TN + off + bounce.x * Math.exp(-(((x - 640) / 330) ** 2));
+let hits = [];
+function poses(r) {
+  const D = view === 'details' || det.x > .001 ? sm(0, 1, det.x) : 0, d = r - rig.rowF.x + rise.x, e = clamp(d, 0, 1);
+  if (d < -1.2 || d > 1.7) return null;
+  const nh = lerp(.297, .18, e) * H, fh = lerp(.472, .18, e) * H, nw = nh / 1.5, fw = fh / 1.5, gap = lerp(32, 22, e), xF = lerp(470, 950, e), off = (d > 0 ? .385 : .82) * H * d;
+  const y0 = .262 * H, dOff = D * (y0 - 8 - YM - (XM - 64) * TN), sq = lerp(.95, .56, e), st = nw * CO + gap, out = [];
+  const slot = (s) => s >= 0 ? xF + Math.min(s, 1) * (fw * CO + gap) + clamp(s - 1, 0, 1) * st + clamp(s - 2, 0, 1) * st * sq + Math.max(0, s - 3) * 30 : lerp(xF + s * st, xF + s * 24, e);
+  rig.rows[r].games.forEach((g, i) => {
+    const s = i - rig.colF[r].x; if (s > 6.4 || s < -4) return;
+    let x = slot(s);
+    let h = lerp(nh, fh, clamp(1 - Math.abs(s), 0, 1)), furl = s > 0 ? clamp(s - 2, 0, 1) : clamp(-s, 0, 1) * e, y, a = 1 - sm(1346, 1378, x);
+    const f = r === rig.row && i === rig.col[r];
+    if (f) { x = lerp(x, 64, D); h = lerp(h, .69 * H, D); } else if (s < 0) x -= D * 620;
+    y = L(x, off + dOff) + 9;
+    out.push({ g, i, r, x, y, w: h / 1.5, h, furl, a, f, foc: clamp(1 - Math.abs(s) * 1.5, 0, 1) * (1 - e) });
+  });
+  return { r, d, e, off: off + dOff, out, slot, D };
+}
+function rope(R) {
+  for (let x = -60; x < XM - 10; x += 50) line(INK, x, L(x, R.off), Math.min(x + 51, XM - 6), L(Math.min(x + 51, XM - 6), R.off), 5);
+}
+function pulley(x, y, r) {
+  line(INK, x, y, x + 30, y - 12, 9); disc(INK, x, y, r); disc(WHITE, x, y, r * .72);
+  for (let i = 0; i < 3; i++) { const a = wheel + i * PI / 3, c = Math.cos(a) * r * .74, s = Math.sin(a) * r * .74; line(INK, x - c, y - s, x + c, y + s, 5); } disc(RED, x, y, r * .3);
+}
+function cover(p) {
+  const c = rig.cl[p.r][p.i];
+  for (const k of p.furl > .6 ? [.06] : [.03, .97]) { const w = p.w * k; line(INK, p.x + w * CO, p.y - w * SI - 14, p.x + w * CO + 1.5, p.y - w * SI + 6, 9, p.a); }
+  put(c, coverLayer(p.g), p.x, p.y, p.w, p.h, { r: -AN, hang: 1, kind: 1, hem: lerp(8, 20, p.foc) * p.h / (p.foc > .5 ? 510 : 320), foc: p.foc, amp: lerp(.05, .012, p.foc), shade: lerp(.8, .42, p.foc), furl: p.furl, a: p.a, kx: 2.6, ky: 4.6, sp: .7, lag: .55 });
+  if (p.a > .5 && p.furl < .5) hits.push(p);
+}
+const MANTLE = hex('#A9C3D4');
+function gull(x, y, s, t, dir) {
+  const f = Math.sin(t) * (.35 + .65 * sm(-.3, .5, Math.sin(t * .13))), P = (q) => q.map((v, i) => i & 1 ? y + v * s : x + v * s * dir);
+  const el = -16 - 15 * f, tip = -4 - 40 * f;
+  fan(MANTLE, P([2, -3, 10, -4, 30, el - 5, 22, el + 3])); fan(MANTLE, P([22, el + 3, 30, el - 5, 62, tip + 2, 40, el + 4])); fan(INK, P([44, el + (tip - el) * .45 - 1, 62, tip + 2, 72, tip + 6, 50, el + (tip - el) * .5 + 5]));
+  fan(WHITE, P([-34, 2, -28, -3, -10, -6, 10, -7, 20, -8, 27, -5, 27, -1, 20, 3, 8, 7, -8, 7, -22, 4])); fan(WHITE, P([-24, 0, -44, -3, -42, 5]));
+  fan(YEL, P([26, -5, 36, -1, 26, 0])); disc(INK, x + 22 * s * dir, y - 4.5 * s, 1.5 * s);
+  fan(WHITE, P([-6, -3, 9, -5, -6, el - 4, -20, el + 3])); fan(WHITE, P([-20, el + 3, -6, el - 4, -52, tip - 2, -36, el + 6])); fan(INK, P([-34, el + (tip - el) * .5 - 3, -52, tip - 2, -64, tip + 5, -40, el + (tip - el) * .6 + 5]));
+}
+const SHADE = hex('#D5ECFA'), SEAM = hex('#B5DCF2'), RED2 = hex('#AE0F18'), HOLE = hex('#0A2F85'), HOLE2 = hex('#071F5C');
+function sail() {
+  const hx = XM - 16, hy = -80, by = SEA + 40, x0 = 96, x1 = XM - 40, w = wind(700), b = [];
+  const leech = (k) => [lerp(hx, x1, k) - Math.sin(k * PI) * (30 + 22 * w), lerp(hy, by, k)], luff = (k) => [lerp(hx, x0, k) - Math.sin(k * PI) * 18, lerp(hy, by, k) + Math.sin(k * PI) * 26 * w];
+  for (let i = 0; i < 16; i++) { const a = luff(i / 16), c = luff((i + 1) / 16), d = leech((i + 1) / 16), e = leech(i / 16); fan(WHITE, [...a, ...c, ...d, ...e]); }
+  // folds fan out from the head and wander with the wind
+  [[.2, .1, .7], [.46, .06, 1.1], [.68, .13, .5]].forEach(([p, wd, s], j) => { const m = p + .03 * Math.sin(T * s * rate + j), q = wd * (.7 + .5 * w); for (let i = 0; i < 16; i++) { const f = (k, g) => { const a = luff(k), c = leech(k), bend = g + .02 * Math.sin(k * 7 - T * 1.6 * rate + j * 2) * k; return [lerp(a[0], c[0], bend), lerp(a[1], c[1], bend)]; }, k0 = i / 16, k1 = (i + 1) / 16; fan(SHADE, [...f(k0, m), ...f(k1, m), ...f(k1, m + q), ...f(k0, m + q)]); } });
+  for (const k of [.3, .47, .64, .81]) { const a = luff(k), c = leech(k - .1); line(SEAM, ...a, ...c, 3); }
+  for (let i = 0; i < 16; i++) line(INK, ...luff(i / 16), ...luff((i + 1) / 16), 5);
+}
+function drawHoists() {
+  for (const h of hoists) h.words.forEach((w, i) => {
+    if (h.out) w.s.x += (260 + (T - h.out) * 3400) * dt; else if (T > w.t) spring(w.s, 0, 7.5, .78);
+    const o = w.s.x * (1 + (h.out ? 0 : .02 * Math.sin(w.s.x * .035)));
+    if (!h.out) { w.el.style.opacity = sm(70, 8, Math.abs(w.s.x)); line(INK, w.x - 2, yard(w.x) + 4, w.x - 2, SEA + 60, 4); }
+    w.fl.forEach((f, j) => { const y = w.y + j * h.p + o; if (y < SEA + 30) put(f.c, ly(f.ch), w.x, y, isN(f.ch) ? Math.min(h.h * 1.75, h.h * 1.2 + 26) : h.h * 1.2, h.h, { furl: sm(SEA - 120, SEA + 10, y) * .7 }); });
+  });
+  hoists = hoists.filter((h) => !h.out || T - h.out < .9);
+}
+function drawRig() {
+  const Rs = rig.rows.map((_, r) => poses(r)).filter(Boolean), base = oy; hits = [];
+  sail();
+  // dressing line: spells the Shelf's name
+  const dl = (x) => 26 + (XM - x) * TN * .62; line(INK, -40, dl(-40), XM, dl(XM), 4);
+  if (dress) { const n = dress.fl.length, p = Math.min(56, 780 / n); dress.fl.forEach((f, i) => { const x = XM - 40 - (n - i) * p; if (f.ch !== ' ') put(f.c, ly(f.ch), x, dl(x) + 2, 46, 38, { r: -Math.atan(TN * .62), hang: 1, furl: 1 - sm(0, .35, T - dress.t - i * .035), amp: .1, ky: 2, kx: 4 }); }); }
+  for (const R of Rs) if (R.d > .5) { rope(R); R.out.forEach(cover); }
+  line(INK, 1392, yard(1392), W + 20, yard(W + 20), 15);
+  rect(RED, XM - 16, -80 - H, 32, SEA + 140 + H); rect(RED2, XM + 3, -80 - H, 13, SEA + 140 + H); rect(WHITE, XM - 16, YM + 72, 32, 46); rect(INK, XM - 16, YM + 118, 32, 12);
+  drawHoists();
+  oy = -cam.x * H; cmds.push({ k: 'sea', off: oy }); oy = base;
+  for (const R of Rs) if (R.d <= .5) { rope(R); R.out.filter((p) => !p.f).sort((a, b) => b.furl - a.furl).forEach(cover); }
+  // an opened System flies its own hoist after its last Game
+  if (rig !== homeRig && !game().blank) for (const R of Rs) [...CODE[game().system.id]].forEach((ch, j) => { const s = rig.rows[0].games.length + j - rig.colF[0].x, x = R.slot(s); if (s > .4 && s < 2.4) { const w = 214; line(INK, x + 8, L(x + 8, R.off) - 6, x + 9, L(x + 8, R.off) + 12, 9); line(INK, x + w - 14, L(x + w - 14, R.off) - 6, x + w - 13, L(x + w - 14, R.off) + 12, 9); put(sysCl[j], ly(ch), x, L(x, R.off) + 9, w, w / 1.2, { r: -AN, hang: 1, amp: .06, kx: 3, ky: 3.6 }); } });
+  for (const R of Rs) if (R.d < 1.4) pulley(XM - 8, L(XM - 8, R.off) - 2, lerp(27, 19, R.e));
+  Rs.forEach((R) => { const x = lerp(64, 968, R.e), k = lerp(1, .74, R.e), e = rowEls[R.r]; e.style.opacity = R.d < 0 ? clamp(1 + R.d * 2.2, 0, 1) : clamp(2.4 - R.d * 1.4, 0, 1); e.style.transform = `translate(${x / 10}rem,${(L(x, R.off) - 15) / 10}rem) translateY(-100%) rotate(-10deg) scale(${k})`; });
+  rowEls.forEach((e, r) => { if (!Rs.some((R) => R.r === r)) e.style.opacity = 0; });
+  return Rs;
+}
+
+// ---- the signal locker --------------------------------------------------------------------------------------------
+const HW = 158, hole = (i) => { const [r, c] = RC(i); return [64 + c * 178, .152 * H + r * .262 * H, HW, .158 * H]; };
+const lockCl = PX.systems.map(() => [{}, {}, {}, {}]);
+function drawLocker() {
+  const xe = (y) => 1412 - 190 * y / H;
+  fan(YEL, [xe(0), 0, W, 0, W, H, xe(H), H]); fan(WHITE, [0, 0, xe(0), 0, xe(H), H, 0, H]); line(INK, xe(-10), -10, xe(H + 10), H + 10, 12); line(INK, 0, 0, W, 0, 14);
+  line(INK, 1488, 0, 1488, .74 * H, 6);
+  PX.systems.forEach((s, i) => {
+    const [x, y, w, h] = hole(i), p = clamp(pull[i].x, 0, 1);
+    if (p > .01) { const g = 15 * p; rect(INK, x - g, y - g, w + 2 * g, h + 2 * g); }
+    rect(HOLE, x, y, w, h); fan(HOLE2, [x, y, x + w, y, x + 26, y + 34, x + 26, y + h, x, y + h]);
+    if (p > .01) rect(YEL, x, y + h * (1 - p), w, h * p);
+    if (p < .6) for (const j of [0, 1]) { const k = 1 - p / .6, q = 98 * k; put(lockCl[i][2 + j], 36 + 'NEGBSFCADWITUPHV'.indexOf(CODE[s.id][j]), x + w * (.34 + .34 * j) - q * .6, y + h * (.68 - .36 * j) - q * .5, q * 1.2, q, { amp: 0, droop: 0, shade: 0, lag: 0 }); }
+  });
+  PX.systems.forEach((s, i) => {
+    const p = pull[i].x; if (p < .03) return;
+    const [x, y, w, h] = hole(i), k = sm(0, 1, p), fh = Math.min(.262 * H, 283);
+    for (const j of [0, 1]) put(lockCl[i][j], ly(CODE[s.id][j]), lerp(x + w * .3 + j * 50, 1490, k), lerp(y + h * .2, (.07 + .285 * j) * H, k), lerp(110, fh * 1.2, k), lerp(90, fh, k), { furl: 1 - sm(.55, .97, p), amp: .062 });
+  });
+  const s = PX.systems[sel], dg = String(s.count);
+  for (let j = 0; j < dg.length; j++) put(cntCl[j], ly(dg[j]), 1490 + j * 178, .648 * H, 164, .082 * H, { furl: 1 - sm(.6, .95, pull[sel].x) });
+}
+const cntCl = [{}, {}];
+
+// ---- the code book page -------------------------------------------------------------------------------------------
+const SKY2 = hex('#6FCBFA');
+function drawPage() {
+  const D = clamp(det.x, 0, 1.05), ln = (i) => { const e = 1 - (1 - clamp(D * 1.7 - i * .14, 0, 1)) ** 3; return (1 - e) * 1700; };
+  const row = (i, c, y0, y1, a = 0, b = 9999) => { const o = ln(i); ox = o * CO; oy = -o * SI; const r = (y) => Math.min(W + 20, EX(y) + b); fan(c, [EX(y0) + a, y0, r(y0), y0, r(y1), y1, EX(y1) + a, y1]); };
+  row(0, WHITE, -20, B[1] + 1); row(1, WHITE, B[1], B[2] + 1); row(1.4, RED, B[1], B[2] + 1, 890); row(2, BLUE, B[2], B[3] + 1); row(3, WHITE, B[3], B[4] + 1); row(4, INK, B[4], H + 20);
+  const f = clamp(actF.x, -.03, 1.03), a = lerp(0, 512, f), b = lerp(512, W - EX(B[4]) + 60, f); row(3, INK, B[3], B[4], a, b); row(3, YEL, B[3] + 11, B[4] - 11, a + 13, b >= W - EX(B[3]) ? 9999 : b - 11);
+  const o = ln(0); ox = o * CO; oy = -o * SI; line(INK, EX(-20), -20, EX(H + 20), H + 20, 12); ox = oy = 0;
+}
+
+// ---- frame --------------------------------------------------------------------------------------------------------
+function resize() {
+  const r = Math.min(devicePixelRatio || 1, 1.5); cv.width = innerWidth * r; cv.height = innerHeight * r; W = innerWidth / PX.u; H = innerHeight / PX.u; SEA = H - 280;
+  B = [0, .4 * H, .605 * H, .755 * H, .915 * H];
+  $('#lock').innerHTML = ''; PX.systems.forEach((s, i) => { const [x, y, w, h] = hole(i), e = document.createElement('div'); e.className = 'hole d'; fit(e, s.name, 3.2, 152); at(e, x, y + h + 24); $('#lock').append(e); });
+  const cw = (W - 100) / 11; $('#intro').innerHTML = [...'PANTHALASSA'].map((c, i) => `<b style="left:${(50 + i * cw + (cw - 160) / 2) / 10}rem;top:${(H - 226) / 10}rem;opacity:0">${c}</b>`).join('');
+  if (ready) { for (const h of hoists) h.out = -9; hoists = []; showGame(); showSystem(); if (view === 'details') fillDetails(); layers.forEach(scan); }
+}
+let ready = false;
+const introCl = [...'PANTHALASSA'].map((ch) => ({ ch, c: {} }));
+function drawIntro() {
+  const cw = (W - 100) / 11, n = 11, end = 2.5, els = $('#intro').children;
+  for (let i = n; i--;) {
+    const t = intro - .12 - i * .1, w = Math.min(cw - 26, 150), h = w / 1.2, y1 = lerp(SEA - 190, 74, i / 10), up = 1 - (1 - clamp(t / .75, 0, 1)) ** 3, x = 50 + i * cw + 16;
+    const lv = sm(end + (i ? (11 - i) * .025 : 0), end + .65, intro);
+    let y = lerp(SEA + 90, y1, up) + Math.sin(up * PI * 3) * 9 * (1 - up), fx = x, fw = w, fh = h;
+    if (i) y -= lv * lv * (H + 100); else { fx = lerp(x, 66, lv); y = lerp(y, 40, lv); fw = lerp(w, 86, lv); fh = lerp(h, 72, lv); }
+    if (t > 0 && lv < 1) line(INK, x - 2, i ? lerp(SEA + 60, -40, clamp(up * 1.6, 0, 1)) - lv * H : lerp(SEA + 60, -40, clamp(up * 1.6, 0, 1)), x - 2, SEA + 70 - lv * (H + 200), 4);
+    if (t > 0) put(introCl[i].c, ly(introCl[i].ch), fx, y, fw, fh, { furl: 1 - sm(.35, .85, up), amp: .085 });
+    const l = sm(.35, .7, t) * (1 - sm(end, end + .25, intro)); els[i].style.opacity = l; els[i].style.transform = `translateY(${((1 - sm(.35, .8, t)) * 9).toFixed(2)}rem)`;
+  }
+}
+function frame(d, t) {
+  dt = d; T += d; pn = cn = 0; cmds = [];
+  if (front < 9000) front += dt * 2600; gustA *= Math.exp(-dt * .75);
+  const intr = intro < 3.3; if (intr) { intro += dt; if (intro > 3.3) intro = 99; }
+  const home = view === 'home' || view === 'games';
+  spring(cam, view === 'systems' ? 1 : 0, 6.6, .86); spring(det, view === 'details' ? 1 : 0, 7.4, view === 'details' ? .9 : 1); spring(rise, 0, 7, .8); spring(bounce, 0, 13, .28); spring(actF, act, 13, .8);
+  const f0 = rig.colF[rig.row].x + rig.rowF.x * 2; spring(rig.rowF, rig.row, 7.6, .8); rig.colF.forEach((c, r) => spring(c, rig.col[r], 9.5, .8)); wheel += (rig.colF[rig.row].x + rig.rowF.x * 2 - f0) * 4;
+  pull.forEach((p, i) => spring(p, i === sel ? 1 : 0, i === sel ? 8.5 : 12, i === sel ? .85 : 1));
+  // ground and rig
+  const rigUp = intr ? 1 - (1 - clamp((intro - 2.6) / .7, 0, 1)) ** 3 : 1;
+  oy = -cam.x * H;
+  const gx = (k, v, o) => ((o + T * v * rate * 1.6) % (W + 300)) - 150;
+  if (cam.x < .99) { gull(gx(0, 46, 300), .235 * H + Math.sin(T * .6) * 18, 1.25, T * 5.2 * rate, 1); gull(W - gx(0, 30, 900), .60 * H + Math.sin(T * .5 + 2) * 14, .9, T * 6 * rate + 2, -1); }
+  let Rs = [];
+  if (intr && intro < 2.6) { drawIntro(); cmds.push({ k: 'sea', off: 0 }); }
+  else if (cam.x < .995) { oy += (1 - rigUp) * H * 1.05; Rs = drawRig(); oy = -cam.x * H; if (intr) drawIntro(); }
+  if (cam.x > .003) { oy = (1 - cam.x) * H; drawLocker(); }
+  ox = oy = 0;
+  if (det.x > .003) drawPage();
+  oy = -cam.x * H + (1 - rigUp) * H * 1.05; for (const R of Rs) if (R.d <= .5) R.out.filter((p) => p.f).forEach(cover); oy = 0;
+  // text layers
+  const settled = !intr || intro > 3;
+  Lrow.to = Lhoi.to = Lhom.to = LhH.to = home && settled && det.x < .22 ? 1 : 0; Llock.to = LhS.to = Lsys.to = view === 'systems' ? 1 : 0; Ldet.to = view === 'details' && det.x > .8 && !(playT > .1 && playT < 1.3) ? 1 : 0; Llogo.to = (intr && intro < 2.9) || (playT > .12 && playT < 1.5) ? 0 : 1; Lint.to = intr ? 1 : 0; Lplay.to = playT > .42 && playT < 1.35 ? 1 : 0;
+  for (const l of layers) {
+    l.vis = clamp(l.vis + (l.to ? dt / .2 : -dt / .12), 0, 1); if (l === Lint) l.vis = l.to;
+    if (l.next) { l.sw -= dt / .1; if (l.sw <= 0) { l.sw = 0; l.next(); l.next = null; scan(l); } } else l.sw = Math.min(1, l.sw + dt / .18);
+    const o = l.off(), a = l.vis * l.sw, st = a.toFixed(3) + '|' + o.toFixed(1); if (st !== l.last) { l.last = st; l.el.style.opacity = a; l.el.style.transform = `translate3d(0,${(o * PX.u).toFixed(2)}px,0)`; }
+    if (a > .01) { oy = o; l.fl.forEach((f, i) => { if (f.act && +f.act === 0 && playT >= 0) return; const big = f.act !== undefined, on = big && +f.act === act; put(f.c, ly(f.ch) + (f.wh ? 52 : 0), f.x, f.y, f.w, f.h, { a, shade: f.h < 56 ? .62 : 1, furl: 1 - sm(0, .3, T - l.born - Math.min(i, 24) * .022), amp: big ? (on ? .09 : .03) : .06, droop: big && !on ? .9 : .25, lag: .4 }); }); oy = 0; }
+  }
+  if (!intr || intro > 3.15) { line(INK, 63, 32, 63, 132, 7); put(logoCl, ly('P'), 66, 40, 86, 72, { amp: .085 }); }
+  if (playT >= 0) {
+    playT += dt; const f = Ldet.fl.find((q) => q.act === '0'), k = sm(0, .5, playT), up = clamp((playT - 1.4) / .5, 0, 1);
+    if (f) put(playCl, 0, lerp(f.x, -90, k), lerp(f.y, -60, k) - up * up * (H + 300), lerp(f.w, W + 230, k), lerp(f.h, H + 120, k), { kind: 2, amp: lerp(.08, .03, k), droop: .05, kx: 6.4, ky: 1.8, lag: .5 });
+    if (playT > 1.95) playT = -1;
+  }
+  // draw
+  gl.viewport(0, 0, cv.width, cv.height); gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+  gl.bindBuffer(gl.ARRAY_BUFFER, bP); gl.bufferSubData(gl.ARRAY_BUFFER, 0, PV, 0, pn * 18); gl.bindBuffer(gl.ARRAY_BUFFER, bC); gl.bufferSubData(gl.ARRAY_BUFFER, 0, CV, 0, cn * 20);
+  const full = (p) => { gl.useProgram(p.p); gl.bindVertexArray(v0); gl.uniform2f(p.u.V, W, H); gl.uniform1f(p.u.t, T * rate); };
+  full(pSky); gl.drawArrays(gl.TRIANGLES, 0, 3);
+  for (const c of cmds) {
+    if (c.k === 'sea') { full(pSea); gl.uniform1f(pSea.u.S, SEA); gl.uniform1f(pSea.u.off, c.off); gl.drawArrays(gl.TRIANGLES, 0, 3); }
+    else if (c.k === 'p') { gl.useProgram(pPoly.p); gl.bindVertexArray(vP); gl.uniform2f(pPoly.u.V, W, H); gl.drawArrays(gl.TRIANGLES, c.s * 3, c.n * 3); }
+    else { gl.useProgram(pCloth.p); gl.bindVertexArray(vC); gl.uniform2f(pCloth.u.V, W, H); gl.uniform1i(pCloth.u.Co, 1); for (let i = 0; i < 5; i++) gl.vertexAttribPointer(i + 1, 4, gl.FLOAT, false, 80, c.s * 80 + i * 16); gl.drawArraysInstanced(gl.TRIANGLES, 0, NX * NY * 6, c.n); }
+  }
+}
+const sysCl = [{}, {}], logoCl = {}, playCl = {};
+
+// ---- mouse --------------------------------------------------------------------------------------------------------
+const spot = (e) => {
+  const x = e.clientX / PX.u, y = e.clientY / PX.u;
+  if (view === 'details') { if (y > B[3] && y < B[4] && x > EX(y)) return { act: x > EX(y) + 512 ? 1 : 0 }; return x < EX(y) ? { back: 1 } : null; }
+  if (view === 'systems') { const i = PX.systems.findIndex((_, i) => { const [a, b, w, h] = hole(i); return x > a - 8 && x < a + w + 8 && y > b - 8 && y < b + h + 54; }); return i < 0 ? x > 1420 ? { sys: sel } : null : { sys: i }; }
+  for (const p of [...hits].reverse()) { const a = x - p.x, b = y - p.y, u = a * CO - b * SI, v = a * SI + b * CO; if (u > 0 && u < p.w && v > 0 && v < p.h) return { p }; }
+  return null;
+};
+const aim = (s) => { if (!s) return; if (s.act !== undefined) s.act !== act && setAct(s.act); else if (s.sys !== undefined) s.sys !== sel && pick(s.sys); else if (s.p && !s.p.f) s.p.r !== rig.row ? move(0, Math.sign(s.p.r - rig.row)) : move(s.p.i - rig.col[rig.row], 0); };
+addEventListener('mousemove', (e) => { if (intro > 90 && playT < 0 && T - lastMove > .45 && Math.hypot(e.movementX, e.movementY) > 0) aim(spot(e)); });
+addEventListener('click', (e) => { if (e.target.closest('#px-switch')) return; if (intro < 90) return input('a'); if (playT >= 0) return; const s = spot(e); if (!s) return; if (s.back) return input('b'); if (s.p && !s.p.f) return aim(s); aim(s); input('a'); });
+addEventListener('wheel', (e) => { if (T - lastMove > .28 && intro > 90) input(e.deltaY > 0 ? (view === 'systems' ? 'right' : 'down') : view === 'systems' ? 'left' : 'up'); });
+
+(async () => {
+  await Promise.all([document.fonts.load('900 20px "Alumni Sans"'), document.fonts.load('700 20px Overpass')]);
+  gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true);
+  const c = document.createElement('canvas'); c.width = FW; c.height = FH; const x = c.getContext('2d', { willReadFrequently: true });
+  gl.activeTexture(gl.TEXTURE0); const rolls = [...'NEGBSFCADWITUPHV']; texArray(FW, FH, 72 + rolls.length);
+  const up = (z, w, h, e) => gl.texSubImage3D(gl.TEXTURE_2D_ARRAY, 0, 0, 0, z, w, h, 1, gl.RGBA, gl.UNSIGNED_BYTE, e);
+  [...LET].forEach((l, i) => { flag(x, l); up(i, FW, FH, c); });
+  rolls.forEach((l, i) => { roll(x, l); up(36 + i, FW, FH, c); }); [...LET].forEach((l, i) => { flag(x, l, cW); up(52 + i, FW, FH, c); }); // white-edged, for flags on blue and black
+  gl.generateMipmap(gl.TEXTURE_2D_ARRAY);
+  gl.activeTexture(gl.TEXTURE1); texArray(480, 720, PX.games.length + blanks.length);
+  const k = document.createElement('canvas'); k.width = 480; k.height = 720; const y = k.getContext('2d', { willReadFrequently: true });
+  // a System without covers flies its own two-letter hoist
+  blanks.forEach((s, i) => { y.fillStyle = cW; y.fillRect(0, 0, 480, 720); [...CODE[s.id]].forEach((l, j) => { flag(x, l); y.drawImage(c, 48, 32 + j * 338, 384, 320); }); up(PX.games.length + i, 480, 720, k); });
+  await Promise.all(PX.games.map(async (g, i) => { const im = new Image(); im.src = g.cover; await im.decode(); y.clearRect(0, 0, 480, 720); y.drawImage(im, 0, 0, 480, 720); up(i, 480, 720, k); })); gl.generateMipmap(gl.TEXTURE_2D_ARRAY);
+  pull[0].x = 1; resize(); addEventListener('resize', resize); setRowLabels(); ready = true; showGame(); showSystem(); layers.forEach(scan);
+  if (PX.view === 'systems') { go('systems'); cam.x = 1; } if (PX.view === 'details') { go('details'); det.x = 1; }
+  PX.input(input); PX.loop(frame);
+})();
+</script>
+</body>
+</html>

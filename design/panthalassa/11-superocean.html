@@ -597,12 +597,12 @@ const frame = (dt, t) => {
       if (z <= 0.02) { L.a = 0; continue; }
       g.globalAlpha = S.pts; g.beginPath(); g.arc(x, y, L.r * u, 0, TAU); g.fill();
       if (f) { g.lineWidth = 6 * u; g.beginPath(); g.arc(x, y, (L.r + 14 + Math.sin(t * 2.4) * 2) * u, 0, TAU); g.stroke(); }
-      const w = g.measureText(PX.systems[i].name).width, box = (s) => (s > 0 ? [x + 16 * u, y - 15 * u, x + 20 * u + w, y + 15 * u] : [x - 20 * u - w, y - 15 * u, x - 16 * u, y + 15 * u]);
+      const w = g.measureText(PX.systems[i].name).width, box = (s) => (s > 0 ? [x + 16 * u, y - 20 * u, x + 36 * u + w, y + 20 * u] : [x - 36 * u - w, y - 20 * u, x - 16 * u, y + 20 * u]);
       let ok = !f && z > 0.3;
       if (ok && !free(box(L.side))) { if (L.a < 0.05 && free(box(-L.side))) L.side *= -1; else ok = false; }
       if (ok) boxes.push(box(L.side));
       L.a = follow(L.a, ok ? 1 : 0, ok ? 6 : 16, dt);
-      if (L.a > 0.02) { g.globalAlpha = L.a * S.pts; g.textAlign = L.side > 0 ? 'left' : 'right'; g.fillText(PX.systems[i].name, x + L.side * 18 * u, y); }
+      if (L.a > 0.02) { g.globalAlpha = L.a * S.pts; g.textAlign = 'left'; const X = L.side > 0 ? x + 18 * u : x - 34 * u - w; g.fillStyle = '#000'; g.fillRect(X, y - 18 * u, w + 16 * u, 36 * u); g.fillStyle = '#fff'; g.fillText(PX.systems[i].name, X + 8 * u, y + 1.5 * u); g.fillStyle = '#000'; }
     }
     g.globalAlpha = 1;
     if (v === 'systems' && mouse && sinceView > 1 && Math.abs(look.vo) + Math.abs(look.va) < 2) { const i = hit(...mouse); mouse = null; if (i >= 0 && i !== S.sys) (S.sys = i), showSys(); }
