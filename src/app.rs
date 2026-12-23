@@ -544,7 +544,8 @@ fn game_mouse(gfx: &Gfx<'_>, timer: &TimerWindow, events: &EventPump) -> Mouse {
 /// finishing then would start a Game that closing ends at once.
 ///
 /// An emulator taken back takes the controller presses in `feeds` with it: they were made while it
-/// ran, and would act in the menus now that the Playing screen is gone.
+/// ran, and would act in the menus now that the Playing screen is gone. Of a stick's motion, where
+/// the stick is stays: SDL doesn't say it again until the stick moves.
 fn background(
     feeds: &mut Vec<Feed>,
     nav: &mut Nav,
@@ -577,7 +578,10 @@ fn background(
     }
     // The emulator exited: come back in front (FR-EXT-2).
     if launcher.poll(nav, ctx, ctx::now()).is_some() {
-        feeds.retain(|feed| !feed.presses_pad());
+        *feeds = std::mem::take(feeds)
+            .into_iter()
+            .filter_map(Feed::after_emulator)
+            .collect();
         restore();
     }
     // Lets a Core download (FR-EMB-2) progress every frame, not only on input.
@@ -903,13 +907,25 @@ enum Feed {
     },
     /// The held direction's repeat, if due at this time.
     Repeat(u64),
+    /// Where a controller's stick is on one axis, moved there while an emulator had it.
+    StickAt {
+        pad: JoystickId,
+        axis: StickAxis,
+        value: i16,
+    },
 }
 
 impl Feed {
-    /// Whether it is a controller's button pressed or its stick moved.
-    fn presses_pad(&self) -> bool {
-        use ControlEvent::{PadButtonDown, StickMotion};
-        matches!(self, Feed::Control(_, PadButtonDown { .. } | StickMotion { .. }))
+    /// What is left of it for the menus when the emulator it was made for has exited: nothing of a
+    /// controller's button pressed, and where the stick is of its motion.
+    fn after_emulator(self) -> Option<Feed> {
+        match self {
+            Feed::Control(_, ControlEvent::PadButtonDown { .. }) => None,
+            Feed::Control(_, ControlEvent::StickMotion { pad, axis, value }) => {
+                Some(Feed::StickAt { pad, axis, value })
+            }
+            feed => Some(feed),
+        }
     }
 }
 
@@ -974,6 +990,7 @@ fn feed(
                 }
             }
             Feed::Repeat(at) => inputs.extend(controls.poll(at)),
+            Feed::StickAt { pad, axis, value } => controls.hold_over(pad, axis, value),
         }
         for input in inputs.drain(..) {
             // A running Game takes no menu input: it reads the keyboard itself.
@@ -2265,6 +2282,28 @@ mod tests {
         w.frame(vec![Feed::Repeat(2000)]);
         assert_eq!(*w.seen.borrow(), []);
         assert!(w.nav.modal().is_none(), "back in the menus");
+    }
+
+    /// A stick moved in the frame the emulator exits is where the menus find it: let go, its next push
+    /// acts; pushed, it does nothing until it is let go.
+    #[test]
+    fn the_menus_know_where_the_stick_is_as_the_emulator_exits() {
+        let down = [Input::Action(Action::Down)];
+        let mut w = ExternalRun::start();
+        w.frame(vec![left_stick(0, i16::MAX), Feed::Repeat(0)]);
+        w.recorder.exit(0, Instant::now());
+        assert!(w.frame(vec![left_stick(10, 0), Feed::Repeat(10)]));
+        w.frame(vec![left_stick(20, i16::MAX)]);
+        assert_eq!(*w.seen.borrow(), down, "let go as it exits");
+
+        let mut w = ExternalRun::start();
+        w.frame(vec![Feed::Repeat(0)]);
+        w.recorder.exit(0, Instant::now());
+        assert!(w.frame(vec![left_stick(10, i16::MAX), Feed::Repeat(10)]));
+        w.frame(vec![left_stick(20, i16::MAX - 9), Feed::Repeat(1000)]);
+        assert_eq!(*w.seen.borrow(), [], "pushed as it exits");
+        w.frame(vec![left_stick(1010, 0), left_stick(1020, i16::MAX)]);
+        assert_eq!(*w.seen.borrow(), down);
     }
 
     /// FR-RUN-13: the Timer Window is there while the emulator runs, and the Run is reset with it.

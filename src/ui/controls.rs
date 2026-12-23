@@ -112,7 +112,7 @@ impl Stick {
         self.dir
     }
 
-    /// Records an axis value without taking a direction, while raw controller input is on.
+    /// Records an axis value without taking a direction.
     fn track(&mut self, axis: StickAxis, value: i16) {
         match axis {
             StickAxis::X => self.x = value,
@@ -303,6 +303,14 @@ impl Controls {
                 }
             }
         }
+    }
+
+    /// Records where `pad`'s left stick is on one axis when the motion wasn't meant for the menus. A
+    /// stick still held is no direction until it is let go.
+    pub fn hold_over(&mut self, pad: JoystickId, axis: StickAxis, value: i16) {
+        let stick = self.sticks.entry(pad).or_default();
+        stick.track(axis, value);
+        stick.held_over = stick_direction(stick.x, stick.y).is_some();
     }
 
     /// Text the keyboard typed (SDL's text input event), as one input per character; nothing unless
