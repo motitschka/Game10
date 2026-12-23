@@ -477,10 +477,12 @@ fn read_pads_unfocused(on: bool) {
 /// get to it. Not before `last_read`, when the events before it were read: SDL reckons a
 /// controller's timestamps from the system clock, which may be set back.
 fn happened(event: &Event, last_read: Instant) -> Instant {
+    // Read before SDL's clock: a pause between the two then never makes the press later than it was.
+    let now = Instant::now();
     // SAFETY: only reads SDL's clock.
     let ticks = unsafe { sdl3::sys::timer::SDL_GetTicksNS() };
     let ago = Duration::from_nanos(ticks.saturating_sub(event.get_timestamp()));
-    let at = Instant::now().checked_sub(ago);
+    let at = now.checked_sub(ago);
     at.map_or(last_read, |at| at.max(last_read))
 }
 
@@ -2362,9 +2364,12 @@ mod tests {
         read_pads_unfocused(false);
         assert_eq!(w.phase(), Phase::Running);
         let time = w.launcher.run().unwrap().timer().time(after + late);
+        // SDL's clock is CLOCK_MONOTONIC_RAW and `Instant`'s is CLOCK_MONOTONIC, which NTP speeds up or
+        // slows down by up to 500 millionths, so the two disagree a little on how long `late` was.
+        let drift = late / 1000;
         assert!(
-            time >= late.into() && time <= (after + late - before).into(),
-            "{time}"
+            time >= (late - drift).into() && time <= (after + late - before + drift).into(),
+            "{time:?}"
         );
     }
 
