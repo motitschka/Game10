@@ -2261,18 +2261,16 @@ mod tests {
     /// Plays `order` on ftpd in the test `name`'s own process, which must end cleanly with every
     /// Save State loaded.
     fn azahar_in_its_own_process(name: &str, order: fn(&mut Ftpd<'_, '_>)) {
-        let Some((status, out)) = in_its_own_process(name) else {
+        let Some(out) = passes_in_its_own_process(name) else {
             let (_sdl, canvas) = offscreen_renderer();
             let creator = canvas.texture_creator();
             let mut gfx = Gfx::new(canvas, &creator, crate::ui::text::Fonts::new().unwrap());
             return order(&mut Ftpd::new(&mut gfx));
         };
-        let tail = tail(&out);
-        assert!(status.success(), "the child process ended with {status}:\n{tail}");
-        assert!(out.contains("1 passed"), "the child ran the test:\n{tail}");
         assert!(
             !out.contains("can't start from"),
-            "a Resume State was refused:\n{tail}"
+            "a Resume State was refused:\n{}",
+            tail(&out)
         );
     }
 
@@ -3021,6 +3019,10 @@ mod tests {
         use crate::ui::theme::Colour;
 
         let _serial = serial();
+        let name = "hw_lrps2_without_a_bios_fails_to_start_with_the_ps2_bios_message";
+        if passes_in_its_own_process(name).is_some() {
+            return;
+        }
         let (root, data, ctx, elf) = ps2_world();
         fs::create_dir_all(cores::PS2_BIOS.dir(root.path())).unwrap();
         let (_sdl, canvas) = offscreen_renderer();
@@ -3049,8 +3051,7 @@ mod tests {
         let game = root.path().join("ps2").join(elf);
         let options = core_options(&ctx, systems::by_id("ps2").unwrap(), &cores::LRPS2, &game);
         let core_path = cores::installed_path(data.path(), &cores::LRPS2);
-        // Into the address window, as a session loads it: once loaded anywhere else, LRPS2's image
-        // stays there, and a later PS2 test in this process may find no room for its maps.
+        // Into the address window, as a session loads it.
         let setup = CoreSetup {
             options: &options,
             address_window: cores::LRPS2.needs_address_window(),
@@ -3152,6 +3153,10 @@ mod tests {
         use crate::ui::text::Fonts;
 
         let _serial = serial();
+        let name = "needs_ps2_bios_lrps2_boots_wlaunchelf_on_the_renderer_and_states_round_trip";
+        if passes_in_its_own_process(name).is_some() {
+            return;
+        }
         let (root, data, ctx, elf) = ps2_world();
         link_ps2_bios(root.path());
         let (_sdl, canvas) = offscreen_renderer();
@@ -3275,6 +3280,17 @@ mod tests {
         // A Core may print bytes that are no UTF-8.
         let out = String::from_utf8_lossy(&fs::read(&log_path).unwrap()).into_owned();
         Some((status, out))
+    }
+
+    /// [`in_its_own_process`], where the test must pass: `None` in that process, else all it printed.
+    /// Every test that starts a 3DS or PS2 Game on the real Core runs so, as Panthalassa refuses those
+    /// Systems a second save folder in one process ([`needs_copy`]) and each test has its own.
+    fn passes_in_its_own_process(name: &str) -> Option<String> {
+        let (status, out) = in_its_own_process(name)?;
+        let tail = tail(&out);
+        assert!(status.success(), "the child process ended with {status}:\n{tail}");
+        assert!(out.contains("1 passed"), "the child ran the test:\n{tail}");
+        Some(out)
     }
 
     /// The last 30 lines of a child process's output `out`.
@@ -3778,6 +3794,10 @@ mod tests {
         use crate::ui::text::Fonts;
 
         let _serial = serial();
+        let name = "hw_azahar_boots_ftpd_on_the_renderer_touches_swaps_and_states_round_trip";
+        if passes_in_its_own_process(name).is_some() {
+            return;
+        }
         let (_root, data, ctx, game) = three_ds_world();
         let (_sdl, canvas) = offscreen_renderer_sized(1920, 1200);
         let creator = canvas.texture_creator();
@@ -4027,6 +4047,10 @@ mod tests {
         use crate::ui::text::Fonts;
 
         let _serial = serial();
+        let name = "hw_azahar_swaps_the_screens_in_side_by_side_and_one_screen_layouts";
+        if passes_in_its_own_process(name).is_some() {
+            return;
+        }
         let press_r3 = |session: &mut Session, gfx: &mut Gfx<'_>| {
             let mut r3 = PadState::default();
             r3.press(sdl3::gamepad::Button::RightStick);
@@ -4043,16 +4067,24 @@ mod tests {
             tick_n(session, gfx, 30);
         };
 
+        // One Games Root for both layouts: this process takes only one save folder for 3DS.
+        let (_root, _data, mut ctx, game) = three_ds_world();
+
         // Side by side: R3 puts the touch screen (the old right half) on the left; Tab swaps it
         // back.
         {
-            let (_root, _data, mut ctx, game) = three_ds_world();
             ctx.set_screen_layout(systems::by_id("3ds").unwrap(), ScreenLayout::SideBySide);
             let (_sdl, canvas) = offscreen_renderer();
             let creator = canvas.texture_creator();
             let mut gfx = Gfx::new(canvas, &creator, Fonts::new().unwrap());
-            let mut session = Session::start(&Play::resume(game), &ctx, gfx.gl_context(), None, Some(60.0))
-                .unwrap_or_else(|e| panic!("{e}"));
+            let mut session = Session::start(
+                &Play::resume(game.clone()),
+                &ctx,
+                gfx.gl_context(),
+                None,
+                Some(60.0),
+            )
+            .unwrap_or_else(|e| panic!("{e}"));
             tick_n(&mut session, &mut gfx, 600);
             let before = session.core().frame().clone();
             assert_eq!(
@@ -4085,7 +4117,6 @@ mod tests {
         // One screen: R3 shows the other screen, at its own size (400×240 for the top, 320×240
         // for the touch screen); Tab shows the first one again.
         {
-            let (_root, _data, mut ctx, game) = three_ds_world();
             ctx.set_screen_layout(systems::by_id("3ds").unwrap(), ScreenLayout::OneScreen);
             let (_sdl, canvas) = offscreen_renderer();
             let creator = canvas.texture_creator();
@@ -4123,6 +4154,10 @@ mod tests {
         use crate::ui::text::Fonts;
 
         let _serial = serial();
+        let name = "hw_azahar_refuses_an_encrypted_dump_and_says_it_must_be_decrypted";
+        if passes_in_its_own_process(name).is_some() {
+            return;
+        }
         let (root, _data, ctx, mut game) = three_ds_world();
         let mut ncch = vec![0u8; 0x4000];
         ncch[0x100..0x104].copy_from_slice(b"NCCH");
