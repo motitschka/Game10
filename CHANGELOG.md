@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.3.0-beta.2 (2026-12-23)
+
+Fixes for crashes with PS2 and Switch Games in 0.3.0-beta.1. Nothing new otherwise.
 
 ### New
 - **Speedrun timer.** A Game's Details Page has a Speedrun action: its Categories with their Splits,
