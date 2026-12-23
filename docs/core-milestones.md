@@ -493,8 +493,11 @@ already takes one update path (`SUYU_LIBRETRO_UPDATE_PATH`). Proposed; default y
   a fake Core, and with Space NX on swigino, which refuses an update for a `.nro`; no real update yet.
 - **Found on the way, not from M14:** `cargo test hw_swigino -- --ignored` sometimes aborts with "Rust
   cannot catch foreign exceptions", a C++ exception out of swigino, when several of its tests run in one
-  process. The code before U2 does it too (1 of 2 runs). Not looked into.
-- **U3 done (2026-12-22).** FR-NEW-6, manual checks (section 10, after 1.0), README, CHANGELOG and the
+  process. The code before U2 does it too (1 of 2 runs). Fixed on `fix-ps2-window`, merged in here.
+- **Open (2026-12-23):** with that fix, `cargo test hw_swigino -- --ignored` still crashed in 5 of 10
+  runs, with a SIGSEGV on suyu's `ButtonPoller` thread (`KEvent::Signal`), while a Game played or shut
+  down. One crash came before any update was refused. The cause isn't known.
+- **U3 done (2026-12-22).** FR-NEW-7, manual checks (section 10, after 1.0), README, CHANGELOG and the
   smoke shot `m14-switch-update`.
 - **Review fixes done (2026-12-23).** Only the watcher's worker reads Switch files. A Rescan or a new
   Games Root on the UI thread goes by what is known and by the names, and has the worker read the rest,
