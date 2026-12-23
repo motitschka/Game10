@@ -574,8 +574,8 @@ fn each_private_copy_of_a_core_has_its_own_name_and_none_is_left_behind() {
     assert_eq!(std::fs::read_dir(cores.path()).unwrap().count(), 1);
 }
 
-/// A Core that goes on using the save folder it was first given (Azahar) must get a private copy for
-/// every other one: the first load decides, and one from a copy doesn't count.
+/// A Core may go on using the save folder it was first given, so it needs a private copy, or a
+/// restart of Panthalassa, for every other one: the first load decides, and one from a copy doesn't count.
 #[test]
 fn a_cores_first_save_folder_is_remembered() {
     let _serial = serial();

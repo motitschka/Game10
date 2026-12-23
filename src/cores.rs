@@ -897,6 +897,16 @@ impl CoreInfo {
         std::ptr::eq(self, &LRPS2)
     }
 
+    /// Whether this Core also works from a [private copy](crate::libretro::CoreSetup::private_copy)
+    /// beside its first library, which is how a Run gets a save folder of its own (FR-RUN-12). Not
+    /// LRPS2: its image takes 686 MB and must share an address window with its maps, which has room
+    /// for one image only, and without that it aborts Panthalassa. Nor Azahar: glibc shares its
+    /// `STB_GNU_UNIQUE` symbols, over ten thousand, between both libraries, and so the copy makes
+    /// states but crashes Panthalassa (SIGSEGV) every time it loads one.
+    pub fn works_from_a_copy(&self) -> bool {
+        ![&LRPS2, &AZAHAR].iter().any(|core| std::ptr::eq(self, *core))
+    }
+
     /// Whether the space below this Core's image must stay empty
     /// ([`crate::libretro::CoreSetup::clear_below`]): swigino, whose recompiler fails when the code
     /// it writes lands 2 to 4 GB below its own functions.
@@ -1889,6 +1899,8 @@ mod tests {
             }
             assert_eq!(core.rereads_timing(), core.name == "Dolphin", "{}", system.id);
             assert_eq!(core.needs_address_window(), system.id == "ps2", "{}", system.id);
+            let one_library = ["ps2", "3ds"].contains(&system.id);
+            assert_eq!(core.works_from_a_copy(), !one_library, "{}", system.id);
             assert_eq!(core.needs_clear_below(), system.id == "switch", "{}", system.id);
             assert_eq!(core.boots_before_unload(), system.id == "switch", "{}", system.id);
         }

@@ -975,9 +975,8 @@ fn start_state(states: &StatePaths, slot: Option<usize>) -> PathBuf {
 }
 
 /// Whether the Core at `core_path` must be loaded from a [private copy](CoreSetup::private_copy) to
-/// use the save folder `save` (FR-RUN-12). A second LRPS2 can't work in one process: its image takes
-/// 686 MB and must share an address window with its maps, which has room for one image only, and
-/// without that it aborts Panthalassa. So for it, `Err` says to restart Panthalassa instead.
+/// use the save folder `save` (FR-RUN-12). For a Core that doesn't
+/// [work from one](CoreInfo::works_from_a_copy), `Err` says to restart Panthalassa instead.
 fn needs_copy(
     core_info: &cores::CoreInfo,
     system: &System,
@@ -986,7 +985,7 @@ fn needs_copy(
     run: bool,
 ) -> Result<bool, StartError> {
     let another = libretro::first_had_another_save_folder(core_path, save);
-    if !(another && core_info.needs_address_window()) {
+    if !another || core_info.works_from_a_copy() {
         return Ok(another);
     }
     // Normal play is refused after a Run, or once the Games Root moved.
@@ -1972,16 +1971,21 @@ mod tests {
         );
     }
 
-    /// LRPS2 can't be loaded twice in one process, so it is never loaded with another save folder
-    /// (FR-RUN-12): a Run after normal play, and the other way round, is refused before anything
+    /// LRPS2 and Azahar don't work from a second library in one process, so they are never loaded with
+    /// another save folder (FR-RUN-12): a Run after normal play, and the other way round, is refused before anything
     /// happens. The same kind starts again, here up to the OpenGL its Core needs.
     #[test]
-    fn ps2_starts_no_run_after_normal_play_nor_the_other_way_round() {
+    fn ps2_and_3ds_start_no_run_after_normal_play_nor_the_other_way_round() {
         use crate::screens::Stub;
         use crate::speedrun::files;
 
         let _serial = serial();
-        for run_first in [false, true] {
+        for (id, short, run_first) in [
+            ("ps2", "PS2", false),
+            ("ps2", "PS2", true),
+            ("3ds", "3DS", false),
+            ("3ds", "3DS", true),
+        ] {
             let (root, data) = (TempDir::new().unwrap(), TempDir::new().unwrap());
             let mut ctx = Ctx::empty();
             ctx.games_root = root.path().to_path_buf();
@@ -1990,9 +1994,13 @@ mod tests {
             fs::create_dir_all(&bios).unwrap();
             let bios = fs::File::create(bios.join("ps2.bin")).unwrap();
             bios.set_len(4 * 1024 * 1024).unwrap();
-            let game = ps2_game("Game.iso");
+            let game = GameRow {
+                system: id.into(),
+                rel_path: format!("{id}/Game"),
+                ..ps2_game("Game.iso")
+            };
             let category = files::create(root.path(), "Alpha", "Any%", &["End"]).unwrap();
-            let resume = StatePaths::new(root.path(), "ps2", Path::new(&game.rel_path)).resume();
+            let resume = StatePaths::new(root.path(), id, Path::new(&game.rel_path)).resume();
             fs::create_dir_all(resume.parent().unwrap()).unwrap();
             fs::write(&resume, "state").unwrap();
             let normal = Play::resume(game.clone());
@@ -2002,11 +2010,14 @@ mod tests {
             };
 
             // The first load, of a library that is no Core.
-            let core = cores::installed_path(data.path(), &cores::LRPS2);
+            let core = cores::installed_path(
+                data.path(),
+                cores::for_system(systems::by_id(id).unwrap()).unwrap(),
+            );
             fs::create_dir_all(core.parent().unwrap()).unwrap();
             crate::libretro::tests::write_library(&core);
-            let normal_dir = saves::save_dir(root.path(), "ps2");
-            let run_dir = normal_dir.join(saves::run_folder(root.path(), "ps2"));
+            let normal_dir = saves::save_dir(root.path(), id);
+            let run_dir = normal_dir.join(saves::run_folder(root.path(), id));
             let dirs = CoreDirs {
                 system: root.path().to_path_buf(),
                 save: if run_first { run_dir } else { normal_dir },
@@ -2030,7 +2041,7 @@ mod tests {
                 (RUN_FAILED_TITLE, "start a Run")
             };
             let told = format!(
-                "Restart Panthalassa to {what}: PS2 keeps the save folder it first used until Panthalassa is closed."
+                "Restart Panthalassa to {what}: {short} keeps the save folder it first used until Panthalassa is closed."
             );
             assert_eq!(failure(other), (title, told));
             let mut nav = Nav::single(Box::new(Stub::new("Home")));
@@ -2126,23 +2137,221 @@ mod tests {
         assert_eq!(files_in(&run_dir), run, "normal play changed a Run's saves");
     }
 
-    /// Azahar keeps the save folder it is first given for as long as its library stays loaded, which
-    /// is until Panthalassa quits.
+    /// ftpd on Azahar, played as Panthalassa plays it, for the tests of its Save States across save folders.
+    struct Ftpd<'g, 'c> {
+        gfx: &'g mut Gfx<'c>,
+        ctx: Ctx,
+        nav: Nav,
+        game: GameRow,
+        category: PathBuf,
+        _dirs: (TempDir, TempDir),
+    }
+
+    impl<'g, 'c> Ftpd<'g, 'c> {
+        fn new(gfx: &'g mut Gfx<'c>) -> Self {
+            let (root, data, ctx, game) = three_ds_world();
+            let folder = crate::speedrun::files::folder(root.path(), "3ds", Path::new(&game.rel_path));
+            let category = crate::speedrun::files::create(&folder, "ftpd", "Any%", &["End"]).unwrap();
+            Ftpd {
+                gfx,
+                ctx,
+                nav: Nav::single(Box::new(crate::screens::Stub::new("Home"))),
+                game,
+                category,
+                _dirs: (root, data),
+            }
+        }
+
+        /// Starts normal play or a Run.
+        fn start(&mut self, run: bool) {
+            let play = Play {
+                run: run.then(|| self.category.clone()),
+                ..Play::resume(self.game.clone())
+            };
+            start(
+                &play,
+                &mut self.nav,
+                &self.ctx,
+                self.gfx.gl_context(),
+                None,
+                Some(60.0),
+            );
+        }
+
+        /// Starts normal play or a Run, which must be refused with `title`, changing nothing.
+        fn assert_refused(&mut self, run: bool, title: &str) {
+            let before = files_in(&self.ctx.games_root);
+            self.start(run);
+            assert!(running(&mut self.nav).is_none(), "the Game runs");
+            assert_eq!(self.nav.top().title(), title);
+            assert_eq!(files_in(&self.ctx.games_root), before);
+            self.nav.pop();
+        }
+
+        fn session(&mut self) -> &mut Session {
+            running(&mut self.nav).expect("the Game runs")
+        }
+
+        fn play(&mut self, frames: usize) {
+            let session = running(&mut self.nav).expect("the Game runs");
+            tick_n(session, self.gfx, frames);
+        }
+
+        /// Plays from power-on until ftpd has booted.
+        fn play_from_power_on(&mut self) {
+            self.play(10);
+            assert!(self.session().core().frame().is_black(), "it boots from power-on");
+            self.play(440);
+            assert!(!self.session().core().frame().is_black(), "it booted");
+        }
+
+        /// The touch screen, which shows whether ftpd's menu is open. The top screen's log doesn't tell
+        /// states apart: right after a load ftpd may add lines at any frame, as its sockets are gone.
+        fn touch_screen(&mut self) -> Vec<u8> {
+            sampled(self.session().core().frame(), AZAHAR_TOUCH)
+        }
+
+        /// Opens ftpd's menu, with Y.
+        fn open_menu(&mut self) {
+            let closed = self.touch_screen();
+            let mut y = PadState::default();
+            y.press(PadButton::West);
+            let session = running(&mut self.nav).expect("the Game runs");
+            for _ in 0..5 {
+                session.tick(self.gfx, 1.0 / 60.0, &[(0, y)], Mouse::default(), |_| false);
+            }
+            self.play(60);
+            assert!(self.touch_screen() != closed, "Y opens the menu");
+        }
+
+        /// Plays 3 s and checks that the picture moves on (ftpd shows a clock) and the renderer shows it.
+        fn assert_it_plays_on(&mut self, when: &str) {
+            let mut pictures = std::collections::HashSet::new();
+            for _ in 0..180 {
+                self.play(1);
+                pictures.insert(self.session().core().frame().data.clone());
+            }
+            assert!(pictures.len() >= 3, "{when}: the picture stands still");
+            let shot = self.ctx.data_dir.join("shot.bmp");
+            let session = running(&mut self.nav).unwrap();
+            assert_a_picture(&shown(session, self.gfx, &self.ctx, &shot), when);
+        }
+
+        /// Starts normal play from the Resume State, made when the touch screen showed `touch`.
+        fn resume(&mut self, touch: &[u8]) {
+            self.start(false);
+            self.play(3);
+            assert!(
+                !self.session().core().frame().is_black(),
+                "started afresh, not from the Resume State"
+            );
+            assert!(
+                self.touch_screen() == touch,
+                "not where the Resume State was made"
+            );
+            self.assert_it_plays_on("resumed");
+        }
+
+        fn end(&mut self) {
+            end(&mut self.nav, &mut self.ctx);
+            assert!(running(&mut self.nav).is_none());
+        }
+    }
+
+    /// Plays `order` on ftpd in the test `name`'s own process, which must end cleanly with every
+    /// Save State loaded.
+    fn azahar_in_its_own_process(name: &str, order: fn(&mut Ftpd<'_, '_>)) {
+        let Some((status, out)) = in_its_own_process(name) else {
+            let (_sdl, canvas) = offscreen_renderer();
+            let creator = canvas.texture_creator();
+            let mut gfx = Gfx::new(canvas, &creator, crate::ui::text::Fonts::new().unwrap());
+            return order(&mut Ftpd::new(&mut gfx));
+        };
+        let tail = tail(&out);
+        assert!(status.success(), "the child process ended with {status}:\n{tail}");
+        assert!(out.contains("1 passed"), "the child ran the test:\n{tail}");
+        assert!(
+            !out.contains("can't start from"),
+            "a Resume State was refused:\n{tail}"
+        );
+    }
+
+    /// Azahar crashes when a private copy of it loads a Save State
+    /// ([`works_from_a_copy`](CoreInfo::works_from_a_copy)), so after normal play a Run is refused
+    /// (FR-RUN-12), and normal play goes on from its Resume State.
     #[test]
     #[ignore = "needs /home/matei/Panthalassa/.testdata"]
-    fn hw_azahar_keeps_the_saves_of_a_run_apart_from_normal_play() {
+    fn hw_azahar_refuses_a_run_after_normal_play_which_still_resumes() {
+        let _serial = serial();
+        let name = "hw_azahar_refuses_a_run_after_normal_play_which_still_resumes";
+        azahar_in_its_own_process(name, |w| {
+            w.start(false);
+            w.play_from_power_on();
+            w.open_menu();
+            let menu = w.touch_screen();
+            w.end();
+            w.assert_refused(true, RUN_FAILED_TITLE);
+            assert!(
+                !saves::save_dir(&w.ctx.games_root, "3ds")
+                    .join("speedrun")
+                    .exists()
+            );
+            w.resume(&menu);
+            w.end();
+        });
+    }
+
+    /// The other way round: a Run saves and loads its Save States and can be followed by another,
+    /// while normal play is refused; all of it leaves the normal saves alone.
+    #[test]
+    #[ignore = "needs /home/matei/Panthalassa/.testdata"]
+    fn hw_azahar_refuses_normal_play_after_a_run_which_still_has_its_states() {
+        let _serial = serial();
+        let name = "hw_azahar_refuses_normal_play_after_a_run_which_still_has_its_states";
+        azahar_in_its_own_process(name, |w| {
+            w.start(true);
+            w.play_from_power_on();
+            let saved = w.touch_screen();
+            w.session().save_slot(1).unwrap_or_else(|e| panic!("save: {e}"));
+            w.open_menu();
+            w.session().load_slot(1).unwrap_or_else(|e| panic!("load: {e}"));
+            w.play(3);
+            assert!(w.touch_screen() == saved, "slot 1 closes the menu again");
+            w.assert_it_plays_on("after the load");
+            w.end();
+            w.assert_refused(false, FAILED_TITLE);
+            w.start(true);
+            w.play_from_power_on();
+            w.end();
+            let normal = saves::save_dir(&w.ctx.games_root, "3ds");
+            assert!(normal.join("speedrun").is_dir(), "Azahar writes files of its own");
+            assert_eq!(files_in(&normal).len(), 0, "only the Runs' folder");
+        });
+    }
+
+    /// swigino keeps a Run's NAND and SD card, which hold a Switch Game's In-game Saves, apart from
+    /// those of normal play. Space NX writes no save itself: what is checked are the files swigino
+    /// writes there, the emulated system's own saves among them.
+    #[test]
+    #[ignore = "needs /home/matei/Panthalassa/.testdata"]
+    fn hw_swigino_keeps_the_nand_of_a_run_apart_from_normal_play() {
         use crate::ui::text::Fonts;
 
         let _serial = serial();
-        let (_root, _data, ctx, game) = three_ds_world();
+        let (_root, _data, ctx, game) = space_nx_world();
         let (_sdl, canvas) = offscreen_renderer();
         let creator = canvas.texture_creator();
         let mut gfx = Gfx::new(canvas, &creator, Fonts::new().unwrap());
         assert_a_run_keeps_its_saves_apart(&mut gfx, &ctx, &game);
+        let saves = saves::save_dir(&ctx.games_root, "switch");
+        for dir in [saves.join("suyu"), saves.join("speedrun/suyu")] {
+            assert!(dir.join("nand/system/save").is_dir(), "{}", dir.display());
+            assert!(dir.join("sdmc").is_dir(), "{}", dir.display());
+        }
     }
 
-    /// The same for other Cores that write files of their own. Dolphin's Wii side and swigino keep
-    /// them apart too, but take half a minute to play three times each.
+    /// Cores that write files of their own keep those of a Run apart. Dolphin's Wii side does too, but
+    /// takes half a minute to play three times.
     #[test]
     #[ignore = "needs /home/matei/Panthalassa/.testdata"]
     fn hw_other_cores_keep_the_saves_of_a_run_apart_from_normal_play() {
@@ -3019,10 +3228,6 @@ mod tests {
         );
     }
 
-    /// Set in the child process [`needs_ps2_bios_lrps2_boots_after_azahar_dolphin_and_mupen64plus_next`]
-    /// runs itself in.
-    const PS2_AFTER_OTHERS_CHILD: &str = "PANTHALASSA_TEST_PS2_AFTER_OTHER_CORES";
-
     /// Kills a child process (by its handle, so by pid) that is still running when the test ends.
     struct KillOnDrop(std::process::Child);
 
@@ -3035,30 +3240,23 @@ mod tests {
         }
     }
 
-    /// The owner's PS2 BIOS: a PS2 Game started after Azahar, Dolphin on GameCube and
-    /// Mupen64Plus-Next have each played a Game in the same process boots and shows its picture.
-    /// Those Cores stay mapped (`RTLD_NODELETE`) beside a 1 GB reservation Mupen64Plus-Next never
-    /// releases and the holes their maps leave, and LRPS2's library would go into one of those
-    /// holes, with no room near it for the main and code maps its recompilers must reach: it then
-    /// says it "could not place" them and aborts the process (every time, in 8 runs, without the
-    /// address window). An abort ends every test of the process, so the Games play in a child
-    /// process, this test run again, and the test fails when the child doesn't exit cleanly or
-    /// LRPS2 says it couldn't place its maps.
-    #[test]
-    #[ignore = "needs a PS2 BIOS dump in /home/matei/Panthalassa/.testdata/bios/pcsx2/bios"]
-    fn needs_ps2_bios_lrps2_boots_after_azahar_dolphin_and_mupen64plus_next() {
-        let _serial = serial();
-        if std::env::var_os(PS2_AFTER_OTHERS_CHILD).is_some() {
-            return ps2_after_other_cores();
+    /// Names the test that runs again in a process of its own, set in that process.
+    const OWN_PROCESS: &str = "PANTHALASSA_TEST_OWN_PROCESS";
+
+    /// Runs the ignored test `name` of this module again in a process of its own, where no Core was
+    /// loaded before and an abort or a crash ends only that process. `None` in that process, which
+    /// then plays; else how it ended and all it printed, once it ended.
+    fn in_its_own_process(name: &str) -> Option<(std::process::ExitStatus, String)> {
+        if std::env::var_os(OWN_PROCESS).is_some_and(|own| own == name) {
+            return None;
         }
         let dir = TempDir::new().unwrap();
         let log_path = dir.path().join("child.log");
         let log = fs::File::create(&log_path).unwrap();
-        let name = "needs_ps2_bios_lrps2_boots_after_azahar_dolphin_and_mupen64plus_next";
         let path = format!("{}::{name}", module_path!().split_once("::").unwrap().1);
         let child = std::process::Command::new(std::env::current_exe().unwrap())
             .args(["--ignored", "--exact", &path, "--nocapture", "--test-threads=1"])
-            .env(PS2_AFTER_OTHERS_CHILD, "1")
+            .env(OWN_PROCESS, name)
             // The child's temp dirs go in this test's, so an abort can't leave them behind.
             .env("TMPDIR", dir.path())
             .stdout(log.try_clone().unwrap())
@@ -3074,16 +3272,35 @@ mod tests {
             assert!(Instant::now() < deadline, "the child still runs after 10 minutes");
             std::thread::sleep(Duration::from_millis(100));
         };
-        let out = fs::read_to_string(&log_path).unwrap_or_default();
-        let tail: Vec<_> = out
-            .lines()
-            .rev()
-            .take(30)
-            .collect::<Vec<_>>()
-            .into_iter()
-            .rev()
-            .collect();
-        let tail = tail.join("\n");
+        // A Core may print bytes that are no UTF-8.
+        let out = String::from_utf8_lossy(&fs::read(&log_path).unwrap()).into_owned();
+        Some((status, out))
+    }
+
+    /// The last 30 lines of a child process's output `out`.
+    fn tail(out: &str) -> String {
+        let lines: Vec<_> = out.lines().collect();
+        lines[lines.len().saturating_sub(30)..].join("\n")
+    }
+
+    /// The owner's PS2 BIOS: a PS2 Game started after Azahar, Dolphin on GameCube and
+    /// Mupen64Plus-Next have each played a Game in the same process boots and shows its picture.
+    /// Those Cores stay mapped (`RTLD_NODELETE`) beside a 1 GB reservation Mupen64Plus-Next never
+    /// releases and the holes their maps leave, and LRPS2's library would go into one of those
+    /// holes, with no room near it for the main and code maps its recompilers must reach: it then
+    /// says it "could not place" them and aborts the process (every time, in 8 runs, without the
+    /// address window). An abort ends every test of the process, so the Games play in a child
+    /// process, this test run again, and the test fails when the child doesn't exit cleanly or
+    /// LRPS2 says it couldn't place its maps.
+    #[test]
+    #[ignore = "needs a PS2 BIOS dump in /home/matei/Panthalassa/.testdata/bios/pcsx2/bios"]
+    fn needs_ps2_bios_lrps2_boots_after_azahar_dolphin_and_mupen64plus_next() {
+        let _serial = serial();
+        let name = "needs_ps2_bios_lrps2_boots_after_azahar_dolphin_and_mupen64plus_next";
+        let Some((status, out)) = in_its_own_process(name) else {
+            return ps2_after_other_cores();
+        };
+        let tail = tail(&out);
         assert!(
             !out.contains("Could not place"),
             "LRPS2 couldn't place its maps:\n{tail}"

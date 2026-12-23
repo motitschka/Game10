@@ -7,7 +7,8 @@
   Personal Best and Run history, and an editor for the Splits. Start run boots the Game from power-on
   and times you, with the splits beside or over the picture and in a Timer Window of their own for a
   second screen. The Pause Menu undoes and skips Splits, resets and restarts. A Run keeps its own
-  In-game Saves and Save States, so your normal progress stays as it is.
+  In-game Saves and Save States, so your normal progress stays as it is. On PS2 and 3DS, a Run after
+  normal play, or normal play after a Run, needs a restart of Panthalassa first; Panthalassa says so.
 - **LiveSplit files work both ways:** Categories are `.lss` files in `~/Games/splits/<system>/<game>/`.
   Copy yours in, or open Panthalassa's in LiveSplit.
 - **Settings → Speedrun controls** changes the four keys (LiveSplit's numpad keys by default) and the

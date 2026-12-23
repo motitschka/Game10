@@ -179,6 +179,9 @@ The Switch controller in PlayStation Games is checked in section 5.
       once. (FR-RUN-9)
 - [ ] Click the Timer Window, then play with the keyboard: the Game, Split and the other timer keys all
       still work, and no key stays held after switching between the windows. (FR-RUN-10)
+- [ ] Play a 3DS Game, quit it, and start a Run of it: "Couldn't start the Run" says to restart Panthalassa.
+      After a restart the Run starts, and normal play after it says the same; restarted again, the Game
+      continues where you left it. (FR-RUN-12)
 - [ ] With the Timer Window focused, a controller still plays the Game and its Split button splits.
 - [ ] A Run of an N64, GameCube or PS2 Game with both windows open, also on a second screen with another
       refresh rate: full speed, no stutter, and the sound doesn't crackle. Cover or minimise the Timer

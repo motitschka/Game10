@@ -124,9 +124,12 @@ fn open_library(path: &Path) -> Result<unix::Library, libloading::Error> {
 
 /// Copies the Core at `core_path` into `dir` for [`CoreSetup::private_copy`]. As the mapping of a
 /// closed Core stays ([`DLOPEN_FLAGS`]), loading the same file again finds its statics as the last
-/// Game left them. With Azahar's, it goes on writing to the save folder it was first given. glibc
-/// tells libraries apart by path and file, so a copy under a name of its own
-/// starts with fresh statics. The copy is deleted when dropped, which its mapping survives.
+/// Game left them, a save folder it was first given among them. glibc tells libraries apart by path
+/// and file, so a copy under a name of its own starts with statics of its own, but for the
+/// `STB_GNU_UNIQUE` ones (C++ templates' and inline functions'), which glibc shares across the whole
+/// process: the copy finds those as the first library left them. A Core that can't cope with that
+/// must not be copied ([`works_from_a_copy`](crate::cores::CoreInfo::works_from_a_copy)). The copy is
+/// deleted when dropped, which its mapping survives.
 fn copy_core(core_path: &Path, dir: &Path) -> std::io::Result<tempfile::TempPath> {
     let mut copy = tempfile::Builder::new()
         .prefix(".core-")

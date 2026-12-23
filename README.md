@@ -611,8 +611,9 @@ Oldest release on screen, once per Game.
 - PS2: after loading a Save State on a screen that doesn't change by itself, such as a still menu, the
   old picture stays until the Game draws again; pressing a button brings it back. This is a bug in the
   LRPS2 Core.
-- PS2: normal play and speedrun Runs can't follow each other until you restart Panthalassa. They save in
-  different folders, and the LRPS2 Core keeps the first one it used. Panthalassa tells you when it happens.
+- PS2 and 3DS: normal play and speedrun Runs can't follow each other until you restart Panthalassa. They save
+  in different folders, and the LRPS2 and Azahar Cores keep the first one they used. Panthalassa tells you when
+  it happens.
 - 3DS: encrypted dumps don't play (Panthalassa says the dump must be decrypted), and there's no HOME Menu,
   as the 3DS's system files aren't supported. The Azahar Core's Save States break with every update of
   the Core: a slot that can't load says so.

@@ -299,5 +299,6 @@ checks are section 13 of [manual-checks.md](manual-checks.md).
 - `src/speedrun/` holds the `.lss` files, the timer and the split keys; `src/timer_window.rs` the second
   window; `src/screens/` the Speedrun Page, the Splits editor and the splits panel.
 - A Run saves to `saves/<system>/speedrun/`. Most Cores keep the first save folder they are given, so a
-  Run after normal play loads a private copy of the Core. PS2 can't, and asks for a restart of Panthalassa.
+  Run after normal play loads a private copy of the Core. PS2 and 3DS can't (a
+  copied Azahar crashes when it loads a Save State), and ask for a restart of Panthalassa.
 - An attempt is lost if a Core crashes during the Run.
