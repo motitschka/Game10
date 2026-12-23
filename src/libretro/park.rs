@@ -20,6 +20,8 @@
 
 use std::fs;
 use std::path::PathBuf;
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicU8, Ordering};
 use std::time::{Duration, Instant};
 
 use libc::{c_int, pid_t};
@@ -32,11 +34,26 @@ const PARKED: &std::ffi::CStr = c"pantha-parked";
 /// millisecond, on a busy machine a few.
 const PATIENCE: Duration = Duration::from_millis(500);
 
+/// The name of the threads [`park`] signals, with NULs up to a thread name's 16 bytes.
+static WANTED: [AtomicU8; 16] = [const { AtomicU8::new(0) }; 16];
+/// Held while [`WANTED`] is in use.
+static PARKING: Mutex<()> = Mutex::new(());
+
 /// Runs on the thread to park, and never returns. Every signal is blocked meanwhile (`sa_mask`).
-/// Both calls are plain system calls, so they are safe wherever the thread was interrupted.
+/// On any other thread it does nothing: the signal can come from outside Panthalassa, or reach a new
+/// thread that got the id of one that just ended.
+/// It makes only plain system calls, so it is safe wherever the thread was interrupted.
 extern "C" fn stay(_: c_int) {
-    // SAFETY: `PR_SET_NAME` reads the NUL-terminated name; `pause` takes nothing.
+    let mut name = [0u8; 16];
+    // SAFETY: `PR_GET_NAME` writes at most 16 bytes, `PR_SET_NAME` reads the NUL-terminated name, and
+    // `pause` takes nothing.
     unsafe {
+        libc::prctl(libc::PR_GET_NAME, name.as_mut_ptr());
+        let text = name.split(|&b| b == 0).next().unwrap_or_default();
+        let wanted = |i: usize| WANTED[i].load(Ordering::Relaxed);
+        if text.is_empty() || (0..16).any(|i| text.get(i).copied().unwrap_or(0) != wanted(i)) {
+            return;
+        }
         libc::prctl(libc::PR_SET_NAME, PARKED.as_ptr());
         loop {
             libc::pause();
@@ -98,6 +115,10 @@ pub(super) fn park(name: &str) {
         eprintln!("panthalassa: no signal is free to park the Core's thread {name}");
         return;
     };
+    let _parking = PARKING.lock().unwrap_or_else(|e| e.into_inner());
+    for (i, byte) in WANTED.iter().enumerate() {
+        byte.store(name.as_bytes().get(i).copied().unwrap_or(0), Ordering::Relaxed);
+    }
     for &tid in &left {
         // SAFETY: `tgkill` takes three integers, and reaches only a thread of this process. One that
         // ended since it was listed is ESRCH, and gone from the list below.
@@ -124,7 +145,7 @@ pub(super) fn park(name: &str) {
 #[cfg(test)]
 mod tests {
     use std::sync::Arc;
-    use std::sync::atomic::{AtomicU64, Ordering};
+    use std::sync::atomic::AtomicU64;
 
     use super::*;
 
@@ -177,6 +198,25 @@ mod tests {
             goes_on(&other);
         }
         assert_eq!(again.load(Ordering::Relaxed), stopped);
+    }
+
+    /// A signal from outside, or for a thread that ended and whose id another one got.
+    #[test]
+    fn the_signal_parks_no_thread_of_another_name() {
+        let (parked, other) = (counting("park-one"), counting("park-another"));
+        park("park-one");
+        let stopped = parked.load(Ordering::Relaxed);
+        let (signal, tid) = (signal().unwrap(), threads("park-another")[0]);
+        // SAFETY: as in `park`.
+        assert_eq!(
+            unsafe { libc::syscall(libc::SYS_tgkill, libc::getpid(), tid, signal) },
+            0
+        );
+        for _ in 0..50 {
+            goes_on(&other);
+        }
+        assert_eq!(parked.load(Ordering::Relaxed), stopped);
+        assert_eq!(threads("park-another"), [tid]);
     }
 
     /// In a process of its own, since it takes the signal the other test parks with.
