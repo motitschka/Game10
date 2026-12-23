@@ -1,18 +1,19 @@
-# Panthalassa: the new name and the Woodblock look
+# Panthalassa: the new name and the new look
 
-The owner renamed the app from its placeholder name to **Panthalassa** and picked the **Woodblock**
-design on 2026-12-23. This file is the plan for both. It comes before step 4 of [plan.md](plan.md) (the
-manual checks), so that the owner checks the app that will become 1.0. The decisions are ADR 0024 (the
-name) and ADR 0025 (the look). All work happens on `rebrand-panthalassa`.
+The owner renamed the app from its placeholder name to **Panthalassa** on 2026-12-23 (ADR 0024). This file
+is the plan for the name and the new look. It comes before step 4 of [plan.md](plan.md) (the manual
+checks), so that the owner checks the app that will become 1.0. All work happens on `rebrand-panthalassa`.
 
-The visual spec is the prototype `design/panthalassa/05-woodblock.html`: its palette, shapes, timing
-and lettering. Open it with `python3 -m http.server 4625 --directory design/panthalassa`.
+**The look isn't decided yet.** Round one had 20 prototypes. Nine are left for round two: Reef, Seafloor,
+Strata, Superocean, Leviathan, Kelp, Signals, Lagoon and Sixteen-Bit, in `design/panthalassa/`. Its start
+page lets them meet in pairs: `python3 -m http.server 4625 --directory design/panthalassa`. Stages R2 to
+R7 start when the owner has picked one, and are adapted to it then. The pick gets its own ADR.
 
 | Stage | What | Status |
 |---|---|---|
 | R1 | The name in code, texts and packages | Done 2026-12-23 |
-| R2 | Woodblock designs for the screens the prototype lacks | Not started |
-| R3 | The drawing toolkit: palette, font, key-lines, waves, paper grain | Not started |
+| R2 | The pick from round two, then designs for the screens its prototype lacks | Round two started 2026-12-23 |
+| R3 | The drawing toolkit: palette, font, shapes, effects | Not started |
 | R4 | Home, the Systems scroll and the Details Page | Not started |
 | R5 | Every other screen | Not started |
 | R6 | Opening, Play and page transitions; Reduced motion; speed | Not started |
@@ -21,8 +22,8 @@ and lettering. Open it with `python3 -m http.server 4625 --directory design/pant
 
 ## Owner's decisions
 
-- **Home shows one Shelf at a time**, as in the prototype. This replaces the two-Shelves rule (FR-HOME-7).
-- **Systems are named in Woodblock lettering** over 19 printed scenes. The official logos are no longer shown.
+- **Open until the look is picked:** how many Shelves Home shows at once (FR-HOME-7 says two), and whether
+  Systems keep their official logos.
 - **GitHub:** the repository becomes `motitschka/Panthalassa`, the history is rewritten and force-pushed,
   and the old betas are deleted.
 - **The owner's computer:** the first start moves settings and data to the new folders after a backup.
@@ -49,36 +50,28 @@ the cover grid (Console Page, "See all", Search), Settings, the Options Menu and
 over a Game, Setup, the artwork picker, the controller test, the empty library and the notices (missing
 emulator, download, errors). **The owner sees these before R5.**
 
-## R3: the toolkit
+## R3 to R5: the toolkit and the screens
 
-All in Rust on SDL3's renderer. No shader is needed.
+Written once the look is picked. What holds for any of them:
 
-- The Woodblock palette in `ui/theme.rs`. The dark theme goes away (FR-UI-4 changes to one light theme).
-- Kaisei Tokumin (SIL Open Font License) built into the app in two weights, with its licence. Characters it
-  lacks fall back to the system's sans-serif font, so every Display Title stays readable.
-- New shapes in `ui/gfx.rs`: ink key-lines with an offset colour block, filled wave bands, polygons that
-  aren't convex, vertical colour fades, rotated covers, and the paper grain as one texture.
-- **Finished when** each has a test and a screenshot, and 1920x1080 draws at the screen's full rate.
-
-## R4 and R5: the screens
-
-Behaviour stays as it is; only the look and Home's one-Shelf rule change. What the prototype leaves open:
-
-- Home's "See all" item is a last boat. An empty Shelf is a calm sea with its hint.
-- The Systems scroll wraps around. A System without Games is printed paler. A missing Standalone Emulator
-  keeps its badge.
-- The sea runs calm behind lists and grids, so text always has at least 4.5:1 contrast.
-- Anything drawn over a running Game stays readable on any picture.
+- Everything is drawn from Rust on SDL3's renderer. If the pick needs a shader, an ADR says how.
+- The font is built into the app with its licence. Characters it lacks fall back to the system's font, so
+  every Display Title stays readable.
+- Behaviour stays as it is; only the look changes. Lists, grids and Settings stay calm and readable, with at
+  least 4.5:1 contrast. Anything over a running Game is readable on any picture.
+- `target/scratch/woodblock-leftovers/toolkit.patch` has an unreviewed start on built-in fonts and polygon
+  drawing from the Woodblock attempt.
 
 ## R6: motion
 
-The opening takes under 2 seconds and any button skips it. Reduced motion shows still prints. Input is
+The opening takes under 2 seconds and any button skips it. Reduced motion shows still pictures. Input is
 never blocked by an animation. Screens still draw nothing while the window is hidden or a Game runs.
 
 ## R7: finishing
 
 Requirements, `CONTEXT.md`, README and mockups follow the new look; `design/generate_mockups.py` and the old
-mockups go, and so do the 19 designs that weren't picked. The smoke screenshots are redone, and the
+mockups go, and so do the designs that weren't picked. The app icon, for now the seal of the dropped
+Woodblock design, becomes the picked design's logo. The smoke screenshots are redone, and the
 real-Core tests and the release check run in full.
 
 ## R8: the cut-over
@@ -86,7 +79,7 @@ real-Core tests and the release check run in full.
 One sitting, after the owner has tried the app and said yes. It can't be undone on GitHub.
 
 1. Merge into `main`. Carry the name over to `v1.1`, `m12-wiiu`, `m14-switch-updates` and `switch-stop-hang`.
-   Their new screens (Speedrun Page, Splits editor, Wii U screens) get the Woodblock look when each is merged.
+   Their new screens (Speedrun Page, Splits editor, Wii U screens) get the new look when each is merged.
 2. Back up the repository, rewrite the history on every branch and tag, check it, rename the repository
    on GitHub and force-push. Take the name out of issues, comments and release titles.
 3. Rebuild the Switch Core as `swigino-3` under the new address, pin it, and test it.

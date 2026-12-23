@@ -1,123 +1,226 @@
 <!doctype html>
 <html lang="en">
+<!-- Round two: the nine finalists meet in pairs, both live and steered by the same keys. A knockout finds the winner, then
+     second and third place come from whoever lost only to those above them. The state is just the list of answers, so
+     Undo drops the last one. -->
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Panthalassa: 20 designs</title>
+<title>Panthalassa: round two</title>
 <style>
 @font-face{font-family:"Familjen Grotesk";font-weight:400 700;font-display:swap;src:url("fonts/familjen-grotesk-latin.woff2") format("woff2")}
-:root{--ink:#14201f;--soft:#4b5b59;--line:#c9d1cd;--ground:#eef1ec;--mark:#c4381c}
+:root{--ink:#14201f;--soft:#4b5b59;--line:#c3ccc7;--ground:#eef1ec;--mark:#b8331a;--pad:clamp(16px,2.4vw,44px)}
 *{box-sizing:border-box}
-html{scroll-behavior:smooth}
-body{margin:0;background:var(--ground);color:var(--ink);font:400 18px/1.5 "Familjen Grotesk",sans-serif;padding:56px clamp(20px,4vw,72px) 140px}
+body{margin:0;background:var(--ground);color:var(--ink);font:400 18px/1.45 "Familjen Grotesk",sans-serif;padding:22px var(--pad) 72px}
 ::selection{background:var(--ink);color:var(--ground)}
-header{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,34rem);gap:24px 64px;align-items:end;margin-bottom:56px}
-h1{font-size:clamp(3rem,8vw,6rem);line-height:.9;letter-spacing:-.035em;margin:0;font-weight:700}
-header p{margin:0;color:var(--soft);text-wrap:pretty}
-header b{color:var(--ink)}
-kbd{font:inherit;font-weight:700;color:var(--ink);border:1.5px solid var(--ink);border-radius:5px;padding:0 7px;white-space:nowrap}
-main{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,620px),1fr));gap:64px 40px}
-article{display:grid;gap:14px;align-content:start}
-.shots{display:grid;grid-template-columns:3fr 1fr;grid-template-rows:1fr 1fr;gap:6px;aspect-ratio:64/27.4}
-.shots a{position:relative;display:block;overflow:hidden;background:#d5dbd6;border-radius:3px}
-.shots a:first-child{grid-row:span 2}
-.shots img,.shots iframe{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;border:0;display:block}
-.shots iframe{width:1280px;height:720px;transform-origin:0 0;pointer-events:none}
+h1{font-size:2rem;line-height:1;letter-spacing:-.025em;margin:0}
+h2{font-size:1.9rem;line-height:1.1;letter-spacing:-.02em;margin:0}
+h2 i{font-style:normal;font-weight:400;color:var(--soft);margin-right:.4em}
+p{margin:0;text-wrap:pretty}
+a{color:inherit;text-underline-offset:4px}
+.soft{color:var(--soft)}
+[hidden]{display:none!important}
+.bar{display:flex;flex-wrap:wrap;gap:12px 28px;align-items:center;margin-bottom:18px}
+.bar .grow{flex:1 1 12rem}
+.set{display:flex;border:1.5px solid var(--ink);border-radius:99px;overflow:hidden}
+.set button{border:0;border-radius:0;padding:6px 15px}
+.set button+button{border-left:1.5px solid var(--ink)}
+button{font:inherit;font-weight:700;color:var(--ink);background:none;border:1.5px solid var(--ink);border-radius:99px;padding:7px 17px;cursor:pointer;white-space:nowrap}
+button:hover{background:#dbe2dc}
+button:disabled{opacity:.4;cursor:default;background:none}
+.set button[aria-pressed=true]{background:var(--ink);color:var(--ground)}
 a:focus-visible,button:focus-visible{outline:3px solid var(--mark);outline-offset:3px}
-.row{display:flex;justify-content:space-between;align-items:baseline;gap:20px}
-h2{margin:0;font-size:1.9rem;line-height:1.1;letter-spacing:-.02em}
-h2 a{color:inherit;text-decoration:none}
-h2 a:hover{text-decoration:underline;text-decoration-thickness:2px;text-underline-offset:5px}
-h2 span{color:var(--soft);font-weight:400;margin-right:.45em;font-variant-numeric:tabular-nums}
-article p{margin:0;max-width:62ch;text-wrap:pretty}
-article p+p{color:var(--soft)}
-button{font:inherit;font-weight:700;color:var(--ink);background:none;border:1.5px solid var(--ink);border-radius:99px;padding:6px 16px;cursor:pointer;white-space:nowrap}
-button:hover{background:#dde3dd}
-button[aria-pressed=true]{background:var(--mark);border-color:var(--mark);color:#fff}
-#picks{position:fixed;left:0;right:0;bottom:0;background:var(--ink);color:var(--ground);padding:14px clamp(20px,4vw,72px);display:flex;gap:24px;align-items:center;justify-content:space-between;transform:translateY(110%);transition:transform .45s cubic-bezier(.2,.8,.2,1)}
-#picks.on{transform:none}
-#picks button{color:var(--ground);border-color:var(--ground)}
-#picks button:hover{background:#2c3b39}
-@media (max-width:900px){header{grid-template-columns:1fr}}
-@media (prefers-reduced-motion:reduce){*{transition:none!important;scroll-behavior:auto!important}}
+.set button:focus-visible{outline-offset:-5px}
+#duel{display:grid;grid-template-columns:1fr 1fr;gap:20px}
+.side{display:grid;gap:12px;align-content:start;min-width:0}
+.screen{position:relative;aspect-ratio:16/9;overflow:hidden;background:#cfd6d1;border-radius:4px}
+.screen iframe{position:absolute;left:0;top:0;border:0;transform-origin:0 0;pointer-events:none}
+.head{display:flex;justify-content:space-between;align-items:center;gap:16px}
+.pick{background:var(--mark);border-color:var(--mark);color:#fff;padding:10px 24px;font-size:1.1rem}
+.pick:hover{background:#96270f}
+.side dl{margin:0;display:grid;grid-template-columns:auto 1fr;gap:4px 16px}
+dt{font-weight:700}
+dd{margin:0;text-wrap:pretty}
+/* One at a time: both sides lie on top of each other and F turns the page. */
+#duel.one{grid-template-columns:1fr}
+#duel.one .side{grid-area:1/1}
+#duel.one .side:not(.front){visibility:hidden}
+#duel.one .screen{width:min(100%,calc((100vh - 270px)*16/9));margin:auto}
+.mid{display:flex;flex-wrap:wrap;gap:12px;justify-content:center;margin:22px 0 0}
+#podium{display:grid;grid-template-columns:2fr 1fr 1fr;gap:20px;align-items:start;margin:8px 0 28px}
+#podium article{display:grid;gap:12px}
+#podium img,#all img{display:block;width:100%;border-radius:4px}
+#podium article:first-child h2{font-size:3rem}
+#others{margin:56px 0 0}
+#all{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:18px;margin-top:14px}
+#all a{text-decoration:none;font-weight:700;display:grid;gap:6px}
+#all a:hover{text-decoration:underline}
+#all .out img{opacity:.4}
+kbd{font:inherit;font-weight:700;border:1.5px solid currentColor;border-radius:5px;padding:0 7px;white-space:nowrap}
+@media (max-width:860px){#duel,#podium{grid-template-columns:1fr}}
 </style>
 </head>
 <body>
-<header>
-  <h1>Panthalassa</h1>
-  <p><b>20 designs to choose from.</b> Point at a big picture to see it move, click it to steer it yourself: arrow keys or a controller to move, <kbd>Enter</kbd> to open, <kbd>Esc</kbd> to go back, <kbd>Q</kbd> <kbd>E</kbd> to switch between Home and Systems, <kbd>[</kbd> <kbd>]</kbd> for the previous and next design, <kbd>G</kbd> to come back here. The Games and covers are made up.</p>
-</header>
-<main></main>
-<div id="picks" role="status"><span></span><button type="button">Copy my picks</button></div>
+<div class="bar">
+  <h1>Panthalassa, round two</h1>
+  <p class="grow soft" id="count" role="status"></p>
+  <div class="set" id="scene" role="group" aria-label="What to compare">
+    <button data-s="">Opening and Home</button><button data-s="#systems">Systems</button><button data-s="#details">Details</button><button data-s="?auto">Plays by itself</button>
+  </div>
+  <div class="set" id="view" role="group" aria-label="View">
+    <button data-v="two">Side by side</button><button data-v="one">One at a time</button>
+  </div>
+</div>
+<section id="play">
+  <div id="duel"></div>
+  <div class="mid"><button id="flip" hidden>Show the other one <kbd>F</kbd></button><button id="tie">Can't decide <kbd>0</kbd></button><button id="undo">Undo <kbd>U</kbd></button></div>
+  <p class="soft" style="text-align:center;margin-top:14px">The arrow keys, <kbd>Enter</kbd>, <kbd>Esc</kbd>, <kbd>Q</kbd> and <kbd>E</kbd> steer both designs at once. <kbd>1</kbd> or <kbd>2</kbd> picks one.</p>
+</section>
+<section id="done" hidden>
+  <div id="podium"></div>
+  <div class="bar"><button id="copy" class="pick">Copy my result</button><button id="undo2">Undo the last choice</button><button id="again">Start again</button></div>
+</section>
+<section id="others"><h2>The nine finalists</h2><p class="soft">Click one to steer it in full size.</p><div id="all"></div></section>
 <script>
-const D = [
-  {"file": "01-abyss", "name": "Abyss", "idea": "You dive from bright turquoise water into total darkness. Each Shelf hangs at its own depth, a counter shows the metres, and glowing plankton gathers around the chosen Game.", "build": "Build: medium. The water needs a small graphics effect; the rest is simple."},
-  {"file": "02-kunstformen", "name": "Kunstformen", "idea": "Old engraved plates of sea life. The chosen Game sits in the middle like a museum specimen, and every System has its own drawn sea creature with an invented Latin name.", "build": "Build: easy. It's all lines and pictures."},
-  {"file": "03-nautilus", "name": "Nautilus", "idea": "Your Games sit in the chambers of a spiral shell that turns and grows as you move. In a Game's details, the living animal holds the cover in its arms.", "build": "Build: medium. Lots of curves, but few effects."},
-  {"file": "04-admiralty", "name": "Admiralty", "idea": "A sea chart you sail across. Every Game is an island, every Shelf a group of islands, and a small ship plots a course to the one you choose.", "build": "Build: medium. The chart has to be drawn from your own library."},
-  {"file": "05-woodblock", "name": "Woodblock", "idea": "A Japanese print where your Games are the sails of boats. The chosen one rides the top of the great wave, and the Systems are scenes on a long paper scroll.", "build": "Build: medium. Flat shapes, but many of them move."},
-  {"file": "06-reef", "name": "Reef", "idea": "A coral reef at noon, bright and full of life. A sea anemone opens its arms around the chosen Game while clownfish and a school of orange fish keep it company.", "build": "Build: medium to hard. Many drawn plants and animals."},
-  {"file": "07-medusa", "name": "Medusa", "idea": "Your Games hang from giant jellyfish that pulse in pale morning water. Every Shelf is a different kind of jellyfish.", "build": "Build: medium. The swinging threads need some physics."},
-  {"file": "08-bathyscaphe", "name": "Bathyscaphe", "idea": "You sit inside a yellow 1960s submarine. The chosen Game floats behind the big round window while deep-sea animals swim past, and real-looking knobs and lamps do the rest.", "build": "Build: medium to hard. The window's glass needs a graphics effect."},
-  {"file": "09-seafloor", "name": "Seafloor", "idea": "The bottom of the sea in glowing lines. Every Game is an underwater mountain, and each line is one hour you've played, so your favourites are the tallest.", "build": "Build: hard. It's a real 3D landscape."},
-  {"file": "10-strata", "name": "Strata", "idea": "A sunny cliff made of coloured layers of rock. Your Games are set into carved windows between fossils, and choosing one brushes the dust off its cover.", "build": "Build: hard. The stone needs special lighting."},
-  {"file": "11-superocean", "name": "Superocean", "idea": "White, black and one strong blue, with huge letters. Your Games stand on the edge of a giant globe, and the start shows today's continents drifting back into Pangaea.", "build": "Build: medium. The globe and its currents need graphics effects."},
-  {"file": "12-tideline", "name": "Tideline", "idea": "The calmest one: a single water line under a sky that follows your real clock. Your Games float half under water, and the chosen one is lifted out, dripping.", "build": "Build: medium. The water is one graphics effect, the rest is very simple."},
-  {"file": "13-leviathan", "name": "Leviathan", "idea": "A poster printed in two inks, blue and orange. You travel along one enormous whale from head to tail, and every System is its own species of whale or dolphin.", "build": "Build: medium to hard. The print look is one graphics effect, and there are many whales to draw."},
-  {"file": "14-chromatophore", "name": "Chromatophore", "idea": "The whole screen is living octopus skin that takes on the colours of the chosen Game. A golden eye watches where you go.", "build": "Build: hard. Everything depends on one big graphics effect."},
-  {"file": "15-kelp", "name": "Kelp", "idea": "A golden-green kelp forest full of sunlight. Each Shelf is one tall plant with your Games growing on it, and a sea otter sleeps at the surface.", "build": "Build: hard. The moving forest needs several graphics effects."},
-  {"file": "16-signals", "name": "Signals", "idea": "A sunny ship's rig in red, yellow, blue and white. Your Games hang like flags in the wind, and every title is spelled out in signal flags.", "build": "Build: easy to medium. Flat shapes and waving cloth."},
-  {"file": "17-lagoon", "name": "Lagoon", "idea": "The glossy, optimistic look of the 2000s. Your Games float in clear water bubbles on a tropical lagoon, and a dolphin leaps when you change the Shelf.", "build": "Build: hard. Realistic water and glass need big graphics effects."},
-  {"file": "18-sixteen-bit", "name": "Sixteen-Bit", "idea": "Your library as a level from a 1990s game. You steer a small ammonite through a pixel ocean, bump the stones to pop out the covers and travel a world map of Systems.", "build": "Build: medium. Simple technology, but a lot of pixel art."},
-  {"file": "19-pack-ice", "name": "Pack Ice", "idea": "The frozen sea from above. Your Games lie on ice floes that crack, drift and push each other aside as you move, and a small red ship breaks its way from System to System.", "build": "Build: hard. The ice needs physics and a graphics effect."},
-  {"file": "20-swell", "name": "Swell", "idea": "A sea made only of letters. The titles of your Games roll across the screen as waves, and the chosen one is carried on the crest with its cover.", "build": "Build: medium. One graphics effect bends the letters."}
-];
-const main = document.querySelector('main');
-const bar = document.querySelector('#picks');
-let picks = [];
-try { picks = JSON.parse(localStorage.getItem('px-picks')) || []; } catch {}
-const save = () => {
-  try { localStorage.setItem('px-picks', JSON.stringify(picks)); } catch {}
-  const names = D.filter((d) => picks.includes(d.file)).map((d) => d.name);
-  bar.classList.toggle('on', names.length > 0);
-  if (names.length) bar.firstElementChild.textContent = 'My picks: ' + names.join(', ');
+const D = {
+  '06-reef': ['Reef', 'The liveliest and most cheerful one. You always see which Game is chosen.', 'So much is going on that covers and text compete with the animals.', 'Medium to hard'],
+  '09-seafloor': ['Seafloor', 'Shows your own play history: the more you play, the taller the mountain. Easy on the eyes at night.', 'Covers away from the middle are small, and it looks flat until you have played a while.', 'Hard, a real 3D landscape'],
+  '10-strata': ['Strata', 'Shows two Shelves at once and feels like real stone.', 'Busy textures everywhere, and very brown.', 'Hard, the stone needs special lighting'],
+  '11-superocean': ['Superocean', 'The clearest to read, and the closest to the name: the ancient globe itself.', 'White screen, so bright in a dark room. Little sea life.', 'Medium'],
+  '13-leviathan': ['Leviathan', 'The strongest poster look. Each System is its own whale.', 'Loud orange and blue, and big letters run behind the covers.', 'Medium to hard'],
+  '15-kelp': ['Kelp', 'Calm and warm, with the best light of all.', 'Shows few Games at once, and Systems without a cover look alike.', 'Hard, the moving forest needs several effects'],
+  '16-signals': ['Signals', 'Very clear and original, and the simplest to build.', 'More about ships than sea life. The flags still need checking against the official chart.', 'Easy to medium'],
+  '17-lagoon': ['Lagoon', 'Pure 2000s joy: bubbles, dolphins, shiny buttons. All Systems on one screen.', 'Realistic water is the most work for the graphics card.', 'Hard, water and glass need big effects'],
+  '18-sixteen-bit': ['Sixteen-Bit', 'Fits a Game library best, and has a mascot.', 'Pixel letters are harder to read in long texts and Settings.', 'Medium, but a lot of pixel art'],
 };
-D.forEach((d, i) => {
-  const el = document.createElement('article');
-  const shot = (view, label) => `<a href="${d.file}.html${view === 'home' ? '' : '#' + view}" aria-label="${d.name}: ${label}"><img src="thumbs/${d.file}-${view}.webp" alt="" loading="lazy"></a>`;
-  el.innerHTML = `<div class="shots">${shot('home', 'Home')}${shot('systems', 'Systems')}${shot('details', 'Details')}</div>
-    <div class="row"><h2><a href="${d.file}.html"><span>${i + 1}</span>${d.name}</a></h2><button type="button" aria-pressed="${picks.includes(d.file)}">Shortlist</button></div>
-    <p>${d.idea}</p><p>${d.build}</p>`;
-  const btn = el.querySelector('button');
-  btn.onclick = () => {
-    picks = picks.includes(d.file) ? picks.filter((p) => p !== d.file) : [...picks, d.file];
-    btn.setAttribute('aria-pressed', picks.includes(d.file));
-    save();
-  };
-  // One live preview at a time, after a short rest of the pointer.
-  const big = el.querySelector('.shots a');
-  let timer, frame;
-  const stop = () => { clearTimeout(timer); frame && frame.remove(); frame = null; };
-  big.addEventListener('pointerenter', () => {
-    timer = setTimeout(() => {
-      frame = document.createElement('iframe');
-      frame.src = d.file + '.html?auto';
-      frame.tabIndex = -1;
-      frame.title = d.name + ' preview';
-      frame.style.transform = `scale(${big.clientWidth / 1280})`;
-      frame.style.height = Math.ceil((big.clientHeight / big.clientWidth) * 1280) + 'px';
-      big.append(frame);
-    }, 350);
+// Neighbours meet first; designs with a similar mood start as neighbours, so each mood sends its best one on.
+const SEED = ['15-kelp', '06-reef', '13-leviathan', '11-superocean', '09-seafloor', '10-strata', '16-signals', '18-sixteen-bit', '17-lagoon'];
+const $ = (id) => document.getElementById(id), num = (d) => +d.slice(0, 2);
+let log = [], scene = '', view = 'two', front = 0, pair = null;
+try { log = (JSON.parse(localStorage.getItem('px-round2')) || []).filter((r) => D[r.win] && D[r.lose]); } catch {}
+
+const beat = (a, b, seen = new Set()) => { // a won against b, directly or through others
+  if (seen.has(a)) return false;
+  seen.add(a);
+  return log.some((r) => r.win === a && (r.lose === b || beat(r.lose, b, seen)));
+};
+/** The best of `pool`, or the pair to ask about next. */
+function best(pool) {
+  while (pool.length > 1) {
+    const up = [];
+    for (let i = 0; i < pool.length; i += 2) {
+      const [a, b] = [pool[i], pool[i + 1]];
+      if (!b || beat(a, b)) up.push(a);
+      else if (beat(b, a)) up.push(b);
+      else return { ask: [a, b] };
+    }
+    pool = up;
+  }
+  return { top: pool[0] };
+}
+function standing() {
+  const top = [];
+  while (top.length < 3) {
+    const r = best(SEED.filter((d) => !top.includes(d)));
+    if (r.ask) return { top, ask: r.ask };
+    top.push(r.top);
+  }
+  return { top };
+}
+/** The most choices still to come: what a player who always sees the longest way would need. */
+function left() {
+  const keep = log;
+  let n = 0;
+  for (let s = standing(); s.ask && n < 40; s = standing()) { log = [...log, { win: s.ask[0], lose: s.ask[1] }]; n++; }
+  log = keep;
+  return n;
+}
+
+function side(d, i) {
+  const [name, good, watch, build] = D[d], el = document.createElement('div');
+  el.className = 'side';
+  el.innerHTML = `<div class="screen"></div><div class="head"><h2><i>${num(d)}</i><a href="${d}.html">${name}</a></h2><button class="pick">${name} <kbd>${i + 1}</kbd></button></div>
+    <dl><dt>Good</dt><dd>${good}</dd><dt>Watch out</dt><dd>${watch}</dd><dt>To build</dt><dd>${build}</dd></dl>`;
+  el.querySelector('.pick').onclick = () => choose(i);
+  return el;
+}
+function load() {
+  document.querySelectorAll('.side').forEach((el, i) => {
+    const f = document.createElement('iframe');
+    f.tabIndex = -1;
+    f.title = D[pair[i]][0];
+    f.src = pair[i] + '.html' + scene;
+    el.firstElementChild.replaceChildren(f);
   });
-  big.addEventListener('pointerleave', stop);
-  main.append(el);
-});
-bar.querySelector('button').onclick = async (e) => {
-  await navigator.clipboard.writeText(bar.firstElementChild.textContent);
-  e.target.textContent = 'Copied';
-  setTimeout(() => (e.target.textContent = 'Copy my picks'), 1500);
+  fit();
+}
+function fit() {
+  document.querySelectorAll('.screen').forEach((el) => {
+    const f = el.firstElementChild, w = el.clientWidth;
+    if (!f || !w) return;
+    const inner = Math.max(1280, w);
+    f.style.width = inner + 'px';
+    f.style.height = (inner * 9) / 16 + 'px';
+    f.style.transform = `scale(${w / inner})`;
+  });
+}
+function draw() {
+  const s = standing(), again = s.ask && pair && s.ask.join() === pair.join();
+  try { localStorage.setItem('px-round2', JSON.stringify(log)); } catch {}
+  $('play').hidden = $('scene').hidden = $('view').hidden = !s.ask;
+  $('done').hidden = !!s.ask;
+  $('undo').disabled = !log.length;
+  if (s.ask) {
+    const n = left();
+    $('count').textContent = s.top.length ? `${D[s.top[0]][0]} is your number one. Now for place ${s.top.length + 1}, about ${n} more.` : `Which one do you like more? Choice ${log.length + 1}, about ${n} to go.`;
+    if (!again) { pair = s.ask; front = 0; $('duel').replaceChildren(...pair.map(side)); load(); }
+  } else {
+    pair = null;
+    $('duel').replaceChildren();
+    $('count').textContent = `Your top three after ${log.length} choices.`;
+    $('podium').innerHTML = s.top.map((d, i) => `<article><a href="${d}.html"><img src="thumbs/${d}-home.webp" alt="${D[d][0]}: Home"></a><h2><i>${i + 1}.</i>${D[d][0]}</h2><p>${D[d][1]}</p></article>`).join('');
+  }
+  const lost = new Set(log.map((r) => r.lose));
+  $('all').innerHTML = Object.keys(D).map((d) => `<a href="${d}.html" class="${lost.has(d) && !s.top.includes(d) ? 'out' : ''}"><img src="thumbs/${d}-home.webp" alt="" loading="lazy"><span>${num(d)} ${D[d][0]}</span></a>`).join('');
+  modes();
+}
+function modes() {
+  $('scene').querySelectorAll('button').forEach((b) => b.setAttribute('aria-pressed', b.dataset.s === scene));
+  $('view').querySelectorAll('button').forEach((b) => b.setAttribute('aria-pressed', b.dataset.v === view));
+  $('duel').classList.toggle('one', view === 'one');
+  document.querySelectorAll('.side').forEach((el, i) => el.classList.toggle('front', i === front));
+  $('flip').hidden = view === 'two';
+  fit();
+}
+function choose(i, close) { if (!pair) return; log = [...log, { win: pair[i], lose: pair[1 - i], close }]; draw(); }
+const undo = () => { log = log.slice(0, -1); pair = null; draw(); };
+const flip = () => { if (view === 'one') { front = 1 - front; modes(); } };
+$('scene').onclick = (e) => { if (e.target.dataset.s === undefined) return; scene = e.target.dataset.s; load(); modes(); };
+$('view').onclick = (e) => { if (!e.target.dataset.v) return; view = e.target.dataset.v; modes(); };
+$('tie').onclick = () => choose(0, true);
+$('undo').onclick = $('undo2').onclick = undo;
+$('flip').onclick = flip;
+$('again').onclick = () => { log = []; pair = null; draw(); };
+$('copy').onclick = async (e) => {
+  const { top } = standing(), close = log.filter((r) => r.close).map((r) => `${D[r.win][0]} and ${D[r.lose][0]}`);
+  await navigator.clipboard.writeText(`Round two: ${top.map((d, i) => `${i + 1}. ${D[d][0]}`).join(', ')}` + (close.length ? `. Couldn't decide between ${close.join('; ')}` : ''));
+  e.target.textContent = 'Copied, now paste it in the chat';
 };
-save();
+const KEY = { ArrowLeft: 'left', ArrowRight: 'right', ArrowUp: 'up', ArrowDown: 'down', Enter: 'a', Escape: 'b', q: 'l1', e: 'r1', x: 'x', y: 'y' };
+addEventListener('keydown', (e) => {
+  if (e.ctrlKey || e.metaKey || e.altKey || !pair) return;
+  const k = e.key.length === 1 ? e.key.toLowerCase() : e.key;
+  if (k === '1' || k === '2') return e.repeat || choose(k - 1);
+  if (k === '0') return e.repeat || choose(0, true);
+  if (k === 'u') return undo();
+  if (k === 'f') return flip();
+  const a = KEY[k];
+  if (!a || (k === 'Enter' && e.target.closest('a,button'))) return;
+  e.preventDefault();
+  document.querySelectorAll('.screen iframe').forEach((f) => f.contentWindow.postMessage({ px: a }, location.origin));
+});
+addEventListener('resize', fit);
+draw();
 </script>
 </body>
 </html>

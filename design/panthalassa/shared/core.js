@@ -1,4 +1,4 @@
-/* Shared by the 20 Panthalassa design prototypes: sample library, original covers, input.
+/* Shared by the Panthalassa design prototypes: sample library, original covers, input.
    Nothing here draws interface, apart from the small prototype switcher at the very end.
    1rem = 10 design pixels at 1920x1080 and scales with the window. */
 (function () {
@@ -240,6 +240,8 @@
       requestAnimationFrame(poll);
     };
     requestAnimationFrame(poll);
+    // Round two steers both of its previews at once.
+    addEventListener('message', (e) => { if (e.source === parent && e.origin === location.origin && e.data && e.data.px) send(e.data.px); });
     if (PX.auto) {
       const tour = 'right right right down right right a . b r1 right right right right l1 up .'.split(' ');
       let i = 0;
@@ -248,7 +250,7 @@
   };
 
   // ---- prototype switcher: shows when the mouse moves, not part of any design ------------------
-  PX.designs = ['01-abyss', '02-kunstformen', '03-nautilus', '04-admiralty', '05-woodblock', '06-reef', '07-medusa', '08-bathyscaphe', '09-seafloor', '10-strata', '11-superocean', '12-tideline', '13-leviathan', '14-chromatophore', '15-kelp', '16-signals', '17-lagoon', '18-sixteen-bit', '19-pack-ice', '20-swell'];
+  PX.designs = ['06-reef', '09-seafloor', '10-strata', '11-superocean', '13-leviathan', '15-kelp', '16-signals', '17-lagoon', '18-sixteen-bit'];
   if (!PX.auto && window.top === window) {
     const here = PX.designs.findIndex((d) => location.pathname.includes(d));
     if (here >= 0) {
@@ -256,7 +258,7 @@
       const url = (i) => PX.designs[(i + n) % n] + '.html';
       const bar = document.createElement('div');
       bar.id = 'px-switch';
-      bar.innerHTML = `<a href="${url(here - 1)}" aria-label="Previous design">&larr;</a><a href="index.html">${here + 1} of ${n} &middot; All designs</a><a href="${url(here + 1)}" aria-label="Next design">&rarr;</a>`;
+      bar.innerHTML = `<a href="${url(here - 1)}" aria-label="Previous design">&larr;</a><a href="index.html">${here + 1} of ${n} &middot; Round two</a><a href="${url(here + 1)}" aria-label="Next design">&rarr;</a>`;
       const st = document.createElement('style');
       st.textContent = '#px-switch{position:fixed;z-index:99999;top:8px;left:50%;transform:translate(-50%,-120px);display:flex;gap:2px;background:#111;border-radius:99px;padding:4px;font:600 13px/1 system-ui,sans-serif;transition:transform .3s cubic-bezier(.2,.8,.2,1)}#px-switch.on{transform:translate(-50%,0)}#px-switch a{color:#fff;text-decoration:none;padding:9px 14px;border-radius:99px}#px-switch a:hover,#px-switch a:focus-visible{background:#333;outline:none}';
       document.head.append(st);
