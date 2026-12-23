@@ -5,7 +5,9 @@ is the plan for the name and the new look. It comes before step 4 of [plan.md](p
 checks), so that the owner checks the app that will become 1.0. All work happens on `rebrand-panthalassa`.
 
 **The look isn't decided yet.** Round one had 20 prototypes. Nine are left: Reef, Seafloor, Strata,
-Superocean, Leviathan, Kelp, Signals, Lagoon and Sixteen-Bit, in `design/panthalassa/`. The owner wants to
+Superocean, Leviathan, Kelp, Signals, Lagoon and Sixteen-Bit, in `design/panthalassa/`. Nine more followed on
+2026-12-23, three each in Helvetica Aqua Aero (Oceanarium, Barrel, Droplet), Technozen (Still Water, Sand Garden,
+Sea Room) and Alba Aero (Pearl, White Current, Station). The owner wants to
 combine several, so the start page shows them sorted by part (Home, Systems, Details, opening, starting a
 Game): `python3 -m http.server 4625 --directory design/panthalassa`. Stages R2 to R7 start when the owner
 has settled on a combination, and are adapted to it then. It gets its own ADR.
