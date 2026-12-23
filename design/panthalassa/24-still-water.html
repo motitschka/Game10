@@ -1,0 +1,1061 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Panthalassa: Still Water</title>
+<!--
+  Still Water: a wide white ceramic basin of perfectly still water on an oak table, photographed from straight above in
+  window light. Games are thin tiles that float; every move is a finger's touch whose ring wave (a real wave equation)
+  rocks the tiles, bends their shadows and the lettering fired into the glaze. One loop of coral thread marks the focus.
+  Palette: glaze #EDEDE8, water shade #C9D6D6, oak #DFC8A2, ink #2F3335, quiet ink #565B5D, thread #E4452C.
+  Font: Overpass (variable, 300-700).
+  SDL3: a height grid stepped on the CPU (360x170), one full-screen water shader that refracts an off-screen picture of
+  the basin floor, and small shaders for glaze, stone, tile, fish and thread. Oak is baked once. Text is flat textures.
+-->
+<script src="shared/core.js"></script>
+<style>
+@font-face{font-family:"Overpass";font-weight:100 900;font-display:block;src:url("fonts/overpass-latin.woff2") format("woff2")}
+*{box-sizing:border-box;margin:0}
+html,body{height:100%;overflow:hidden;background:#e2cfae}
+body{font:500 2.2rem/1 "Overpass",sans-serif;color:#2f3335;cursor:default;user-select:none}
+#gl{position:fixed;inset:0;width:100vw;height:100vh;display:block}
+#ui{transition:opacity .5s}
+#ui.off{opacity:0;pointer-events:none}
+#ui>*{position:fixed;display:flex;align-items:center;height:5.2rem;transition:opacity .4s}
+button{all:unset;cursor:pointer;display:flex;align-items:center}
+.logo{left:6.4rem;top:3.4rem;gap:1.3rem;font-weight:400;font-size:3.5rem;letter-spacing:-.012em}
+.logo svg{width:5.2rem;height:5.2rem}
+.logo span,.tabs span,.clock{padding-top:.5rem}
+.tabs{right:21rem;top:3.4rem;gap:2.6rem;font-size:2.5rem;color:#5a4d3a}
+.tabs button[aria-current=true]{color:#25282a;font-weight:700}
+.clock{right:6.4rem;top:3.4rem;font-size:2.5rem;font-weight:500;font-variant-numeric:tabular-nums}
+.hints{left:6.4rem;bottom:3.3rem;gap:3.2rem;color:#3b342a}
+.hints button{gap:1.1rem}
+.hints span,.next span{padding-top:.4rem}
+.next{right:6.4rem;bottom:3.3rem;gap:1.2rem;color:#3b342a}
+.next svg{width:2rem;height:2rem}
+/* small porcelain keys, lit from the upper left like everything else */
+kbd{font:700 1.8rem/1 "Overpass",sans-serif;color:#2f3335;min-width:3.5rem;height:3.5rem;padding:.45rem .8rem 0;border-radius:1.75rem;display:grid;place-items:center;
+  background:linear-gradient(145deg,#fffefb,#e9e8e2);box-shadow:.15rem .25rem .5rem #6b4d2a66,inset .1rem .1rem 0 #fff,inset -.1rem -.15rem .2rem #b9b6ac80}
+.gone{opacity:0;pointer-events:none}
+#say{position:fixed;left:-99rem}
+</style>
+</head>
+<body>
+<canvas id="gl"></canvas>
+<div id="ui" class="off">
+  <div class="logo"><svg viewBox="0 0 80 80" fill="none" stroke="#2f3335"><circle cx="40" cy="40" r="37" stroke-width="1.7"/><circle cx="40" cy="40" r="27.500" stroke-width="4.200"/><path id="land" fill="#2f3335" stroke="none" d="M37 26.500c7-3 15-.4 16.200 5.600.9 4.600-2.700 6.400-6.600 6.900-4.200.6-5.200 3.200-2.600 6.200 3 3.600 1.100 8.600-4 9.400-7.600 1.200-14.600-4-15.600-12-.9-7 5.600-13.400 12.600-16.100z"/></svg><span>Panthalassa</span></div>
+  <div class="tabs"><kbd>L1</kbd><button data-a="home"><span>Home</span></button><button data-a="systems"><span>Systems</span></button><kbd>R1</kbd></div>
+  <div class="clock" id="clock"></div>
+  <div class="hints"><button data-a="a"><kbd>A</kbd><span id="ha">Open</span></button><button data-a="b" id="hb"><kbd>B</kbd><span>Back</span></button></div>
+  <button class="next" id="next" data-a="down"><span></span><svg viewBox="0 0 20 20" fill="none" stroke="#3b342a" stroke-width="2.200" stroke-linecap="round" stroke-linejoin="round"><path d="M10 2.500v14M4.500 11.500 10 17l5.500-5.500"/></svg></button>
+</div>
+<div id="say" aria-live="polite"></div>
+<script>
+'use strict';
+const $ = (s) => document.querySelector(s);
+const { lerp, clamp, follow } = PX;
+const TAU = Math.PI * 2;
+const mod = (a, n) => ((a % n) + n) % n;
+const wrapA = (a) => mod(a + Math.PI, TAU) - Math.PI;
+const smooth = (a, b, x) => { x = clamp((x - a) / (b - a), 0, 1); return x * x * (3 - 2 * x); };
+const INK = '#2f3335', SOFT = '#565b5d';
+
+// ---- view: everything below is in design pixels (1080p), whatever the window -------------------------------------
+const cv = $('#gl');
+const gl = cv.getContext('webgl2', { antialias: false, alpha: false, powerPreference: 'high-performance' });
+gl.getExtension('EXT_color_buffer_float');
+const f32 = gl.getExtension('OES_texture_float_linear');
+const aniso = gl.getExtension('EXT_texture_filter_anisotropic');
+let U, DPR, VW, VH, BW, BH, HS, PITCH, ACROSS;
+const TOP = 104, RIM = 45;
+
+// ---- shaders ------------------------------------------------------------------------------------------------------
+const HEAD = `#version 300 es
+precision highp float; precision highp sampler2D;
+uniform vec2 uView; uniform float uE; uniform float uT; uniform sampler2D uNoise;
+const vec2 L=vec2(-.6,-.8);
+float rr(vec2 p,vec2 b,float r){vec2 q=abs(p)-b+r;return length(max(q,0.))+min(max(q.x,q.y),0.)-r;}
+vec2 rrN(vec2 p,vec2 b,float r){vec2 q=abs(p)-b+r;vec2 s=vec2(p.x<0.?-1.:1.,p.y<0.?-1.:1.);
+  if(q.x>0.&&q.y>0.)return s*normalize(q);return q.x>q.y?vec2(s.x,0.):vec2(0.,s.y);}
+float nz(vec2 p){return texture(uNoise,p/256.).r;}
+float fbm(vec2 p){return nz(p)*.5+nz(p*2.03+17.)*.25+nz(p*4.1+41.)*.13+nz(p*8.3+7.)*.07;}
+float band(float x,float a,float b,float s){return smoothstep(a-s,a+s,x)*(1.-smoothstep(b-s,b+s,x));}
+// Light from a window at the upper left: two panes thrown softly across the table.
+vec3 sun(vec2 s){s-=uView*.5;vec2 q=mat2(.95,.31,-.31,.95)*s;q.x+=q.y*.3;
+  float w=band(q.x,-760.,560.,90.)*band(q.y,-620.,400.,70.);
+  w*=1.-.8*band(q.x,-130.,-84.,26.);w*=1.-.7*band(q.y,-128.,-92.,24.);
+  return mix(vec3(.935,.948,.957),vec3(1.035,1.027,1.012),w*(.94+.06*sin(uT*.21)));}
+`;
+const VERT = `#version 300 es
+precision highp float;
+layout(location=0) in vec2 aP; uniform vec2 uView,uC,uH; out vec2 v; out vec2 vS;
+void main(){v=aP*uH;vS=uC+v;gl_Position=vec4(vS.x/uView.x*2.-1.,1.-vS.y/uView.y*2.,0.,1.);}`;
+const FS = HEAD + 'in vec2 v; in vec2 vS; out vec4 o;\n';
+
+const SRC = {
+  oak: [VERT, FS + `
+  void main(){vec2 p=(v+1.)*.5*vec2(1600.);               // grain along x; baked once, mirrored
+    float id=floor(p.y/400.);float y=fract(p.y/400.)*400.;vec2 q=vec2(p.x+id*713.,y+id*190.);
+    float bend=(nz(vec2(q.x*.0016,q.y*.006+id*30.))-.5)*80.+(nz(vec2(q.x*.005,q.y*.02))-.5)*12.;
+    float yy=q.y+bend;float cy=id*190.+200.+60.*sin(id*2.4);
+    float ring=sqrt(pow(yy-cy,2.)*1.15+pow((mod(q.x,1600.)-700.)*.055,2.))*.082;
+    ring+=nz(vec2(q.x*.003,yy*.05))*1.6;
+    float g=fract(ring);g=smoothstep(0.,.75,g)*(1.-smoothstep(.86,1.,g));
+    float fib=nz(vec2(q.x*.006,yy*.34))*.6+nz(vec2(q.x*.014,yy*.9))*.4;
+    float tone=nz(vec2(q.x*.0022,yy*.016));
+    vec3 c=mix(vec3(.905,.822,.690),vec3(.835,.725,.565),g*.55+fib*.32);
+    c*=.965+.07*tone;c*=1.+.035*(fract(id*.37)-.5);
+    float pore=smoothstep(.70,.86,nz(vec2(q.x*.040,yy*.62+9.)))*(.25+.75*g);
+    c=mix(c,vec3(.62,.485,.335),pore*.42);
+    float ray=smoothstep(.80,.95,nz(vec2(q.x*.055,yy*.26+90.)))*(1.-g);c=mix(c,vec3(.955,.89,.775),ray*.35);
+    float gap=min(y,400.-y);c*=1.-.42*exp(-gap/1.3)-.07*exp(-gap/7.);
+    o=vec4(c,1.);}`],
+  table: [VERT, FS + `uniform sampler2D uTex; uniform vec2 uCam; uniform vec4 uWet; uniform vec2 uWetH; uniform float uRot;
+  void main(){vec3 c=texture(uTex,(vS+uCam)/1600.).rgb;
+    if(uWet.z>0.){vec2 p=vS-uWet.xy;float cs=cos(uRot),sn=sin(uRot);p=mat2(cs,-sn,sn,cs)*p;
+      float n=nz((vS+uCam)*.013)*.8+nz((vS+uCam)*.05)*.2-.5;float d=rr(p-vec2(10.,14.),uWetH,34.)-n*44.-18.;float w=(1.-smoothstep(-3.,4.,d))*uWet.z;
+      c*=mix(vec3(1.),vec3(.80,.755,.69),w);c+=.05*w*exp(-d*d/20.);}
+    o=vec4(c*sun(vS),1.);}`],
+  basin: [VERT, FS + `uniform vec2 uB; uniform vec3 uTint; uniform float uSpeck; uniform vec2 uSeed;
+  void main(){vec2 p=v;float R=128.;float d=-rr(p,uB,R);vec2 n=rrN(p,uB,R);
+    if(d<-1.){float s=rr(p-vec2(17.,25.),uB,R);float a=.40*exp(-max(s,0.)/30.)+.38*exp(d/6.);
+      a*=smoothstep(110.,60.,-d);o=vec4(vec3(.24,.17,.10)*a,a);return;}
+    vec3 base=uTint*(1.012+.022*(fbm(p*.007+uSeed)-.5));
+    float lit=dot(n,L);
+    float t=clamp(d/30.,0.,1.);float s=cos(3.14159*t);
+    vec3 rim=base*(.955+.10*lit*s);
+    rim=mix(rim,vec3(.80,.705,.575)*(1.+.1*lit),.55*exp(-pow((d-9.)/2.6,2.)));             // glaze breaks at the crest
+    rim+=.30*exp(-pow((d-15.-3.*lit)/2.4,2.))*smoothstep(-.6,1.,lit*sign(.5-t)+.4);
+    float w=1.-smoothstep(28.,112.,d);
+    vec3 fl=base*(.985-.155*lit*w*w-.02*w);
+    float sh=1.-smoothstep(-6.,64.,-rr(p-vec2(24.,34.),uB-30.,R-30.));fl*=1.-vec3(.135,.115,.10)*sh;
+    fl*=mix(vec3(1.),vec3(.875,.955,.95),.5*exp(-max(d-45.,0.)/46.));                      // water pools blue where the wall drops
+    fl*=1.-.035*length(p/uB);
+    if(uSpeck>0.){vec2 c=floor(p/23.);vec2 h=textureLod(uNoise,(c+.5+uSeed)/256.,0.).ga;vec2 r=fract(p/23.)-.12-.76*textureLod(uNoise,(c+.5+uSeed)/256.,0.).rb;
+      fl*=1.-uSpeck*vec3(.36,.45,.55)*step(.80,h.x)*(1.-smoothstep(.02+.05*h.y,.07+.05*h.y,length(r)));}
+    vec3 c=mix(rim,fl,smoothstep(28.,33.,d));
+    c*=1.-.13*exp(-pow((d-44.)/1.5,2.));c+=.10*exp(-pow((d-48.)/2.2,2.))*(.6-lit*.4);      // the water's edge
+    float a=smoothstep(-1.*uE,uE,d);o=vec4(c*sun(vS)*a,a);}`],
+  tex: [VERT, FS + `uniform sampler2D uTex; uniform float uA,uR;
+  void main(){vec4 c=texture(uTex,v/(2.*UH)+.5)*uA;if(uR>=0.)c*=1.-smoothstep(uR-46.,uR,length(v));o=c;}`.replace('UH', 'uH2').replace('uniform float uA', 'uniform vec2 uH2; uniform float uA')],
+  water: [VERT, FS + `uniform sampler2D uUnder,uW; uniform vec2 uB,uPx; uniform float uFlood; uniform vec2 uFC;
+  float panes(vec2 s){vec2 q=s;q.x+=q.y*.22;q.y+=q.x*.10;float a=band(q.x,-150.,150.,7.)*band(q.y,-190.,190.,7.);
+    return a*(1.-band(q.x,-9.,9.,4.))*(1.-band(q.y,-34.,-20.,4.));}
+  void main(){vec2 p=v;float m,rim=0.;
+    vec2 uv=p/(2.*uB)+.5;vec4 w=texture(uW,uv);vec2 g=w.yz;
+    if(uFlood<0.){float d=-rr(p,uB,128.);m=smoothstep(43.,46.,d);if(m<=0.)discard;g*=smoothstep(44.,90.,d);}
+    else{float r=length(p-uFC)+w.x*3.+(sin(3.*atan(p.y,p.x)+1.)+.7*sin(5.*atan(p.y,p.x)-uT*2.))*13.*smoothstep(0.,300.,uFlood);m=1.-smoothstep(uFlood-3.,uFlood,r);if(m<=0.)discard;
+      rim=exp(-pow((r-uFlood+9.)/5.,2.));g+=normalize(p-uFC+.01)*.45*exp(-pow((r-uFlood+22.)/16.,2.));}
+    vec2 off=g*34.;vec2 f=gl_FragCoord.xy/uPx;
+    vec3 c=texture(uUnder,f+vec2(off.x,-off.y)/uView).rgb;
+    float q=texture(uW,uv-vec2(16.,22.)/(2.*uB)).w;                                          // light bent by the wave above
+    c*=1.+clamp(-q*13.,-.24,.34);
+    c+=dot(g,L)*.20;
+    vec2 p2=p+22.*sin(p.yx*.013+uT*.1);float a1=nz(p2*.011+vec2(uT*.10,uT*.05)),a2=nz(p2*.013-vec2(uT*.08,-uT*.06)+50.);              // the faintest breathing light
+    c*=1.+.018*(1.-smoothstep(0.,.16,abs(a1-a2)))-.004;
+    vec2 wp=uFlood<0.?vec2(uB.x-330.,-uB.y+270.):vec2(330.,-160.);
+    c=mix(c,vec3(1.),.15*panes(p-wp+g*620.));
+    vec3 n=normalize(vec3(-g*1.7,1.));c+=.55*pow(max(dot(n,normalize(vec3(L*.62,1.))),0.),90.);
+    if(uFlood>=0.){float k=smoothstep(200.,1500.,uFlood);c=mix(c,vec3(.905,.945,.94)*(1.-q*9.),k*.88);c+=rim*.35;c*=1.-.2*exp(-pow((length(p-uFC)-uFlood-4.)/5.,2.));}
+    o=vec4(c*m,m);}`],
+  shadow: [VERT, FS + `uniform vec2 uS; uniform float uSoft,uA,uRot,uRad;
+  void main(){float c=cos(uRot),s=sin(uRot);vec2 p=mat2(c,-s,s,c)*v;float d=rr(p,uS+uSoft*.1,uRad+uSoft*.6);
+    float a=uA*(1.-smoothstep(-uSoft,uSoft,d));o=vec4(vec3(.20,.25,.29)*a,a);}`],
+  stone: [VERT, FS + `uniform vec2 uS; uniform vec3 uTone,uDot; uniform float uRot,uSeed,uDry,uA,uShade,uUp;
+  float shape(vec2 p){float c=cos(uRot),s=sin(uRot);p=mat2(c,-s,s,c)*p/uS;float t=atan(p.y,p.x);
+    float r=1.+.062*sin(2.*t+uSeed*1.7)+.045*sin(3.*t+uSeed*3.1)+.018*sin(5.*t+uSeed*5.3);return length(p)/r;}
+  void main(){float k=shape(v);float m=min(uS.x,uS.y);
+    if(uShade>0.){float a=uA*(1.-smoothstep(1.-uShade/m,1.+uShade/m,k));o=vec4(vec3(.17,.20,.23)*a,a);return;}
+    if(k>1.05)discard;
+    float e=1.2;vec2 gr=vec2(shape(v+vec2(e,0.))-k,shape(v+vec2(0.,e))-k);vec2 dir=gr/max(length(gr),1e-4);
+    float st=pow(clamp(k,0.,1.),3.2);vec2 tex=v/uUp+uSeed*37.;
+    vec2 bump=vec2(fbm(tex*1.6+1.)-fbm(tex*1.6),fbm(tex*1.6+vec2(0.,1.))-fbm(tex*1.6));
+    vec3 n=normalize(vec3(dir*st*1.15+bump*.35,1.02-st*.75));
+    float dif=max(dot(n,normalize(vec3(L*.75,.95))),0.);
+    float dry=smoothstep(.62,.30,fbm(tex*.9+9.)+.5-uDry);
+    vec3 c=uTone*(.90+.22*fbm(tex*.5));
+    float sp=texture(uNoise,tex/90.).g;c*=1.-.20*smoothstep(.72,.95,sp);c+=.10*smoothstep(.80,.98,texture(uNoise,tex/70.+.3).g);
+    if(fract(uSeed*.317)>.60){float a=uSeed*2.;float x=dot(tex-uSeed*37.,vec2(cos(a),sin(a)))+18.*(fract(uSeed*.71)-.5)*2.+7.*(fbm(tex*.7)-.5);
+      c=mix(c,vec3(.93,.92,.89),.75*(1.-smoothstep(1.2,2.8,abs(x)))+.4*(1.-smoothstep(.4,1.4,abs(x-9.))));}
+    vec3 wet=pow(c,vec3(1.38))*vec3(.90,.95,.98)*1.02,dr=mix(c,vec3(.93,.90,.85),.20)*vec3(1.05,1.,.945);
+    c=mix(wet,dr,dry);c*=.40+.72*dif;
+    c+=vec3(.75,.68,.55)*.10*smoothstep(.72,1.,k)*max(-dot(dir,L),0.);                       // bounce from the white floor
+    vec2 hp=v/uUp-L*m/uUp*.44;c+=(1.-dry)*.30*exp(-dot(hp*vec2(.7,1.2),hp*vec2(.7,1.2))/60.);
+    vec2 dp=v/uUp-vec2(.04,.06)*m/uUp;float dd=length(dp);float da=1.-smoothstep(12.5-uE,12.5+uE,dd);
+    vec3 dc=uDot*(.92+.20*dot(dp,L)/12.)+.55*exp(-dot(dp-L*5.2,dp-L*5.2)/6.);
+    c*=1.-.28*exp(-max(dd-12.5,0.)/2.2)*step(12.5,dd);c=mix(c,dc,da);
+    float a=(1.-smoothstep(1.-1.6*uE/m,1.,k))*uA;o=vec4(c*mix(vec3(1.),sun(vS),.6)*a,a);}`],
+  tile: [`#version 300 es
+  precision highp float;layout(location=0) in vec2 aP;uniform vec2 uView,uC,uS,uTilt;uniform float uRot,uZoom;out vec2 v;out vec2 vS;
+  void main(){v=aP*(uS+18.);vec2 t=uTilt;float z=v.x*sin(t.x)+v.y*sin(t.y);vec2 q=vec2(v.x*cos(t.x),v.y*cos(t.y))*uZoom;
+    float c=cos(uRot),s=sin(uRot);q=mat2(c,s,-s,c)*q;float w=1.-z*uZoom/1500.;vec2 p=uC+q/w;vS=p;
+    gl_Position=vec4((p.x/uView.x*2.-1.)*w,(1.-p.y/uView.y*2.)*w,0.,w);}`,
+  FS + `uniform sampler2D uTex; uniform vec2 uS,uTilt; uniform float uA,uFloat,uZoom;
+  void main(){float R=8.;float d=rr(v,uS,R);float e=max(fwidth(d),.001);vec2 n=rrN(v,uS,R);
+    vec3 c=texture(uTex,v/(2.*uS)+.5).rgb;float l=dot(n,L);
+    float bw=4.5/uZoom;float b=smoothstep(-bw-e,-bw,d);
+    c=mix(c,vec3(.95,.945,.925)*(.93+.12*l),b);
+    c*=1.-.16*exp(-pow((d+bw)/1.2,2.))*(1.-.5*l);
+    vec2 r=v/uS.y+uTilt*7.;float x=r.x*.8+r.y*.55;                                           // the window slides over the glaze
+    c+=(1.-b)*(.10*band(x,-.62,-.12,.03)+.07*band(x,-.02,.14,.03));
+    c*=mix(vec3(1.),sun(vS),.55);
+    float a=1.-smoothstep(-e,0.,d);
+    float o1=step(-e,d)*uFloat;float dark=.30*exp(-max(d,0.)/1.7)*o1,lite=.55*exp(-pow((d-6.)/3.2,2.))*o1;
+    float oa=max(dark,lite)*(1.-a);vec3 oc=mix(vec3(.30,.36,.38),vec3(1.),lite/(lite+dark+.001));
+    o=vec4(c*a+oc*oa,a+oa)*uA;}`],
+  dish: [VERT, FS + `uniform float uR,uIcon,uA;
+  float seg(vec2 p,vec2 a,vec2 b){vec2 q=p-a,h=b-a;return length(q-h*clamp(dot(q,h)/dot(h,h),0.,1.));}
+  float tri(vec2 p){p.x+=2.5;vec2 a=vec2(-10.,-15.),b=vec2(-10.,15.),c=vec2(17.,0.);float d=min(seg(p,a,b),min(seg(p,b,c),seg(p,c,a)));
+    bool i=p.x>-10.&&abs(p.y)<15.*(17.-p.x)/27.;return (i?-d:d)-4.;}
+  void main(){float r=length(v);vec2 n=v/max(r,.01);float l=dot(n,L);float d=uR-r;
+    if(d<-2.*uE){float a=.28*exp(d/1.7)*uA;float g=.5*exp(-pow((d+6.)/3.,2.))*uA;float s=max(a,g);o=vec4(mix(vec3(.3,.36,.38),vec3(1.),g/(a+g+.001))*s,s);return;}
+    float t=clamp(d/9.,0.,1.);vec3 c=vec3(.962,.958,.94);
+    vec3 rim=c*(.96+.12*l*cos(3.14159*t));rim+=.12*exp(-pow((d-4.)/1.3,2.))*max(l,0.);
+    float w=1.-smoothstep(9.,24.,d);vec3 f=c*(1.-.16*l*w);
+    c=mix(rim,f,smoothstep(8.,10.,d));
+    float ic=uIcon<.5?tri(v):min(min(length(v-vec2(-15.,0.)),length(v)),length(v-vec2(15.,0.)))-4.8;
+    c=mix(c,vec3(.185,.20,.21),1.-smoothstep(-uE,uE,ic));
+    float a=smoothstep(-uE,uE,d)*uA;o=vec4(c*mix(vec3(1.),sun(vS),.5)*a,a);}`],
+  drop: [VERT, FS + `uniform sampler2D uUnder; uniform vec2 uPx; uniform float uR,uA,uSeed;
+  void main(){float t=atan(v.y,v.x);float R=uR*(1.+uSeed*(.10*sin(2.*t+uSeed*9.)+.07*sin(3.*t+uSeed*4.)));float k=length(v)/R;
+    vec2 sp=v-vec2(.30,.42)*uR;float s=.34*(1.-smoothstep(.55,1.25,length(sp)/R));
+    if(k>1.){float a=s*uA;o=vec4(vec3(.22,.20,.18)*a,a);return;}
+    vec2 f=gl_FragCoord.xy/uPx;vec2 off=v*k*k*.9;vec3 c=texture(uUnder,f+vec2(-off.x,off.y)/uView).rgb;
+    c*=1.-.42*pow(k,5.);c*=1.+dot(v/uR,-L)*.26-.10;                                            // a bead gathers light on its far side
+    c+=.95*(1.-smoothstep(.10,.17,length(v/uR-L*.46)));c+=.22*(1.-smoothstep(.10,.5,length(v/uR+L*.42)));
+    float a=(1.-smoothstep(1.-2.*uE/uR,1.,k))*uA;o=vec4(c*a,a);}`],
+  fish: [`#version 300 es
+  precision highp float;layout(location=0) in vec4 aQ;uniform vec2 uView,uC;out vec2 v;out vec2 vS;
+  void main(){v=aQ.zw;vS=aQ.xy+uC;gl_Position=vec4(vS.x/uView.x*2.-1.,1.-vS.y/uView.y*2.,0.,1.);}`,
+  FS + `uniform float uLen,uTone,uShade,uA,uFan;
+  const float P[13]=float[13](.030,.064,.079,.083,.080,.072,.061,.049,.038,.028,.0185,.0085,.004);
+  float prof(float s){float x=clamp(s,0.,.999)*12.;int i=int(x);float f=fract(x);f=f*f*(3.-2.*f);float w=mix(P[i],P[i+1],f);
+    float h=clamp(s/.075,0.,1.);return w*sqrt(h*(2.-h));}
+  void main(){float s=v.x,d=abs(v.y);float e=1.2*uE/uLen;float w=prof(s);
+    vec2 ey=vec2(s-.098,d-.0605);float eye=length(ey*vec2(.86,1.))-.0225;
+    float body=min(s<0.?1.:d-w,eye);
+    vec2 r=vec2(s-.235,d-.066);float an=atan(r.y,r.x);float rad=length(r);                    // pectoral fans, beating
+    float open=.62+.30*uFan;float fin=max(max(rad-.105,an-open-.28),open-.42-an);
+    float tail=max(d-(.0035+.012*smoothstep(.86,1.,s)),max(.84-s,s-.995));
+    float dors=max(d-.0055,abs(s-.735)-.055);
+    if(uShade>0.){float q=min(body,min(tail,fin+.012));float a=uA*(1.-smoothstep(-uShade,uShade,q));o=vec4(vec3(.24,.30,.33)*a,a);return;}
+    vec3 back=mix(vec3(.47,.455,.385),vec3(.80,.685,.50),uTone);
+    vec3 side=mix(vec3(.80,.835,.83),vec3(.95,.89,.78),uTone);
+    float x=clamp(d/max(w,.001),0.,1.);
+    vec3 c=mix(back,side,smoothstep(.45,.95,x));
+    float net=nz(vec2(s*260.,v.y*330.+uTone*50.));c*=.90+.22*net;
+    c=mix(c,back*.52,(1.-smoothstep(.003,.0105,d))*smoothstep(.13,.24,s)*.80);                // the dark line down the back
+    c=mix(c,back*.62,.45*(1.-smoothstep(.0,.05,length(vec2((s-.13)*.7,d)))));                 // braincase seen through the skin
+    c=mix(c,vec3(.36,.38,.37),.30*(1.-smoothstep(.02,.07,length(vec2((s-.31)*.45,d)))));
+    c+=.20*exp(-pow((x-.78)/.10,2.))*smoothstep(.2,.3,s)*(.6+.4*sin(s*40.+uT*2.));
+    c*=1.-.25*smoothstep(.86,1.,x);
+    float ea=1.-smoothstep(-e,e,eye);vec3 ec=mix(vec3(.82,.86,.86),vec3(.05,.06,.07),1.-smoothstep(.0135,.0165,length(ey*vec2(.86,1.))));
+    ec+=.9*(1.-smoothstep(.002,.0055,length(ey-vec2(-.004,-.004))));c=mix(c,ec,ea);
+    float a=(1.-smoothstep(-e,e,body))*.94;
+    float fa=(1.-smoothstep(-e,e,fin))*(.20+.22*smoothstep(.3,.9,sin(an*62.)))*smoothstep(0.,.03,rad);
+    fa=max(fa,(1.-smoothstep(-e,e,tail))*.62);
+    vec3 fc=mix(vec3(.42,.43,.39),vec3(.78,.66,.48),uTone);
+    c=mix(fc,c,a);a=max(a,fa);
+    float da=1.-smoothstep(-e,e,dors);c=mix(c,back*.45,da*.8);a=max(a,da*.8);
+    c=mix(c,vec3(.90,.93,.92),.08);a*=uA;o=vec4(c*a,a);}`],
+  thread: [`#version 300 es
+  precision highp float;layout(location=0) in vec4 aQ;uniform vec2 uView,uC;out vec2 v;out vec2 vS;
+  void main(){v=aQ.zw;vS=aQ.xy+uC;gl_Position=vec4(vS.x/uView.x*2.-1.,1.-vS.y/uView.y*2.,0.,1.);}`,
+  FS + `uniform float uA,uShade;
+  void main(){float d=abs(v.x);if(uShade>0.){float a=uA*(1.-smoothstep(.1,1.,d));o=vec4(vec3(.27,.24,.25)*a,a);return;}
+    float ply=.5+.5*sin(v.y*.52+v.x*1.5);vec3 c=mix(vec3(.80,.19,.105),vec3(.955,.33,.20),ply*(1.-d*.5));c+=.16*(1.-smoothstep(0.,.5,abs(v.x+.35)));
+    float a=(1.-smoothstep(.62,.95,d))*uA;o=vec4(c*a,a);}`],
+};
+const prog = {};
+for (const name in SRC) {
+  const p = gl.createProgram();
+  SRC[name].forEach((src, i) => {
+    const s = gl.createShader(i ? gl.FRAGMENT_SHADER : gl.VERTEX_SHADER);
+    gl.shaderSource(s, src); gl.compileShader(s);
+    if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(name + ': ' + gl.getShaderInfoLog(s));
+    gl.attachShader(p, s);
+  });
+  gl.linkProgram(p);
+  if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(name + ': ' + gl.getProgramInfoLog(p));
+  const u = {};
+  for (let i = 0; i < gl.getProgramParameter(p, gl.ACTIVE_UNIFORMS); i++) {
+    const a = gl.getActiveUniform(p, i);
+    u[a.name] = [gl.getUniformLocation(p, a.name), a.type];
+  }
+  prog[name] = { p, u };
+}
+const newTex = (wrap, min = gl.LINEAR) => {
+  const t = gl.createTexture();
+  gl.bindTexture(gl.TEXTURE_2D, t);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, wrap);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, wrap);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, min);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+  return t;
+};
+let T = 0;
+const quad = gl.createVertexArray(), strip = gl.createVertexArray(), stripBuf = gl.createBuffer();
+gl.bindVertexArray(quad);
+gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
+gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
+gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+gl.bindVertexArray(strip);
+gl.bindBuffer(gl.ARRAY_BUFFER, stripBuf);
+gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 4, gl.FLOAT, false, 0, 0);
+
+const noise = newTex(gl.REPEAT, gl.LINEAR_MIPMAP_LINEAR);
+{
+  const r = PX.rng(5), a = new Uint8Array(256 * 256 * 4).map(() => r() * 256);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, 256, 256, 0, gl.RGBA, gl.UNSIGNED_BYTE, a);
+  gl.generateMipmap(gl.TEXTURE_2D);
+}
+// draw('tile', {uC: [x, y], uTex: texture, ...}): textures get units in order, unit 0 is the noise.
+const use = (name, set) => {
+  const { p, u } = prog[name];
+  gl.useProgram(p);
+  let unit = 1;
+  const all = { uView: [VW, VH], uE: 1 / (U * DPR), uT: T, uNoise: noise, ...set };
+  for (const k in all) {
+    if (!u[k]) continue;
+    const [loc, type] = u[k], x = all[k];
+    if (type === gl.SAMPLER_2D) {
+      const n = k === 'uNoise' ? 0 : unit++;
+      gl.activeTexture(gl.TEXTURE0 + n); gl.bindTexture(gl.TEXTURE_2D, x); gl.uniform1i(loc, n);
+    } else if (type === gl.FLOAT) gl.uniform1f(loc, x);
+    else if (type === gl.FLOAT_VEC2) gl.uniform2fv(loc, x);
+    else if (type === gl.FLOAT_VEC3) gl.uniform3fv(loc, x);
+    else gl.uniform4fv(loc, x);
+  }
+};
+const draw = (name, set) => { use(name, set); gl.bindVertexArray(quad); gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4); };
+const drawStrip = (name, data, set) => {
+  use(name, set); gl.bindVertexArray(strip); gl.bindBuffer(gl.ARRAY_BUFFER, stripBuf);
+  gl.bufferData(gl.ARRAY_BUFFER, data, gl.STREAM_DRAW); gl.drawArrays(gl.TRIANGLE_STRIP, 0, data.length / 4);
+};
+const hex = (c) => [1, 3, 5].map((i) => parseInt(c.slice(i, i + 2), 16) / 255);
+
+// ---- water: the wave equation on a grid, one per basin; it sleeps when the water is still ----------------------------
+const GW = 360, SPEED = 520, HZ = 180;
+let GH;
+class Water {
+  constructor(w, h, R, open) {
+    this.w = w; this.H = h; this.cell = w / GW; this.gh = Math.round(h / this.cell);
+    const n = GW * this.gh;
+    this.h = new Float32Array(n); this.v = new Float32Array(n); this.k = new Float32Array(n);
+    this.out = new Float32Array(n * 4); this.src = []; this.acc = 0; this.awake = true;
+    this.tex = newTex(gl.CLAMP_TO_EDGE);
+    gl.texImage2D(gl.TEXTURE_2D, 0, f32 ? gl.RGBA32F : gl.RGBA16F, GW, this.gh, 0, gl.RGBA, gl.FLOAT, this.out);
+    for (let y = 0; y < this.gh; y++) for (let x = 0; x < GW; x++) {
+      const px = Math.abs((x + 0.5) * this.cell - w / 2) - w / 2 + R, py = Math.abs((y + 0.5) * this.cell - h / 2) - h / 2 + R;
+      const d = open ? 99 : R - Math.hypot(Math.max(px, 0), Math.max(py, 0)) - Math.min(Math.max(px, py), 0);
+      const edge = x < 1 || y < 1 || x >= GW - 1 || y >= this.gh - 1;
+      this.k[y * GW + x] = edge || d < RIM - 6 ? 0 : 0.9953 * (0.90 + 0.10 * smooth(RIM - 8, RIM + 34, d));
+    }
+  }
+  // A touch at x, y (from the middle): a short hum of the surface that sends out a train of rings.
+  touch(x, y, a = 2, f = 7, dur = 0.42, r = 3.4) { this.src.push({ x: x + this.w / 2, y: y + this.H / 2, a: a * 0.5, f, dur, r, t: 0 }); this.awake = true; }
+  wall(side, a) { this.src.push({ side, a: a * 0.05, f: 3.2, dur: 0.6, t: 0 }); this.awake = true; }
+  step(dt) {
+    if (!this.awake) return;
+    const { h, v, k, gh, cell } = this, c = (SPEED / HZ / cell) ** 2 / 6;
+    this.acc = Math.min(this.acc + dt, 5 / HZ);
+    while (this.acc > 0) {
+      this.acc -= 1 / HZ;
+      for (const s of this.src) {
+        const f = s.a * Math.sin(TAU * s.f * s.t) * Math.sin(Math.PI * Math.min(s.t / s.dur, 1));
+        if (s.side) {
+          const y = Math.round((s.side > 0 ? this.H - RIM - 14 : RIM + 14) / cell);
+          for (let x = 14; x < GW - 14; x++) v[y * GW + x] += f * 6;
+        } else {
+          const cx = Math.round(s.x / cell), cy = Math.round(s.y / cell), R = Math.ceil(s.r * 2.6);
+          for (let y = Math.max(1, cy - R); y <= Math.min(gh - 2, cy + R); y++) for (let x = Math.max(1, cx - R); x <= Math.min(GW - 2, cx + R); x++)
+            v[y * GW + x] += f * Math.exp(-((x - cx) ** 2 + (y - cy) ** 2) / (s.r * s.r)) * (k[y * GW + x] > 0);
+        }
+        s.t += 1 / HZ;
+      }
+      this.src = this.src.filter((s) => s.t < s.dur);
+      for (let y = 1; y < gh - 1; y++) for (let i = y * GW + 1, e = i + GW - 2; i < e; i++)
+        v[i] = (v[i] + c * (4 * (h[i - 1] + h[i + 1] + h[i - GW] + h[i + GW]) + h[i - GW - 1] + h[i - GW + 1] + h[i + GW - 1] + h[i + GW + 1] - 20 * h[i])) * k[i];
+      for (let i = 0; i < h.length; i++) h[i] += v[i];
+    }
+    const o = this.out, g = 0.5 / cell, l = 1 / (6 * cell * cell);
+    let top = 0;
+    for (let y = 1; y < gh - 1; y++) for (let i = y * GW + 1, e = i + GW - 2, j = i * 4; i < e; i++, j += 4) {
+      const a = h[i];
+      if (a > top) top = a;
+      o[j] = a; o[j + 1] = (h[i + 1] - h[i - 1]) * g; o[j + 2] = (h[i + GW] - h[i - GW]) * g;
+      o[j + 3] = (4 * (h[i - 1] + h[i + 1] + h[i - GW] + h[i + GW]) + h[i - GW - 1] + h[i - GW + 1] + h[i + GW - 1] + h[i + GW + 1] - 20 * a) * l;
+    }
+    if (top < 0.012 && !this.src.length) { this.awake = false; h.fill(0); v.fill(0); o.fill(0); }
+    gl.bindTexture(gl.TEXTURE_2D, this.tex);
+    gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, GW, gh, gl.RGBA, gl.FLOAT, o);
+  }
+  at(x, y) {
+    const i = clamp(Math.round((x + this.w / 2) / this.cell), 1, GW - 2), j = clamp(Math.round((y + this.H / 2) / this.cell), 1, this.gh - 2), n = (j * GW + i) * 4;
+    return [this.out[n], this.out[n + 1], this.out[n + 2]];
+  }
+}
+
+// ---- lettering in the glaze: text drawn once to a texture, laid on the basin floor under the water -------------------
+class Label {
+  constructor(w, h) {
+    this.w = w; this.h = h; this.c = document.createElement('canvas'); this.x = this.y = 0; this.a = 0; this.on = true;
+    this.tex = newTex(gl.CLAMP_TO_EDGE); this.key = this.next = null;
+  }
+  set(key, fn, now) { if (key === this.key && !this.next) return; this.next = { key, fn }; if (now || this.key === null) this.paint(); }
+  paint() {
+    this.key = this.next.key; this.fn = this.next.fn; this.next = null; this.redraw();
+  }
+  redraw() {
+    const s = U * DPR; this.c.width = Math.round(this.w * s); this.c.height = Math.round(this.h * s);
+    this.pw = this.c.width / s; this.ph = this.c.height / s;
+    const c = this.c.getContext('2d'); c.setTransform(s, 0, 0, s, 0, 0); c.textBaseline = 'alphabetic';
+    this.fn(c);
+    gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true);
+    gl.bindTexture(gl.TEXTURE_2D, this.tex); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, this.c);
+  }
+  step(dt) {
+    const to = this.next || !this.on ? 0 : 1;
+    this.a = to ? Math.min(1, this.a + dt * 4.5) : Math.max(0, this.a - dt * 9);
+    if (this.next && this.a === 0) this.paint();
+  }
+  // Top-left corner at x, y on the screen, snapped to whole pixels so that still water leaves the letters sharp.
+  draw(x, y, a = 1, R = -1) {
+    if (this.a * a <= 0.003 || this.key === null) return;
+    const s = U * DPR; x = Math.round(x * s) / s; y = Math.round(y * s) / s;
+    const h = [this.pw / 2, this.ph / 2];
+    draw('tex', { uC: [x + h[0], y + h[1]], uH: h, uH2: h, uTex: this.tex, uA: this.a * a, uR: R });
+  }
+}
+const text = (c, s, x, y, size, weight, col, track = 0) => {
+  c.font = `${weight} ${size}px Overpass`; c.letterSpacing = track * size + 'px'; c.fillStyle = col; c.fillText(s, x, y);
+  return c.measureText(s).width;
+};
+// Breaks a title into at most two lines that fit w.
+const lines = (c, s, w, size, weight) => {
+  c.font = `${weight} ${size}px Overpass`; c.letterSpacing = -0.02 * size + 'px';
+  if (c.measureText(s).width <= w) return [s];
+  const p = s.split(' '); let a = p.shift();
+  while (p.length > 1 && c.measureText(a + ' ' + p[0]).width <= w) a += ' ' + p.shift();
+  return [a, p.join(' ')];
+};
+
+// ---- medaka: small, slender, broad-headed; they dart and coast --------------------------------------------------------
+const SEG = 26;
+class Fish {
+  constructor(i, r) {
+    this.i = i; this.r = r; this.len = 132 + r() * 34; this.tone = [0.08, 0.92, 0.3, 0.62][i % 4];
+    this.x = (r() - 0.5) * 1200; this.y = (r() - 0.5) * 480; this.th = r() * TAU; this.v = 20; this.ph = r() * 9; this.bend = 0; this.turn = 0;
+    this.wait = r() * 2; this.gx = this.x; this.gy = this.y; this.scare = 0; this.fan = 0; this.slot = i * 2.1 + r(); this.a = 0;
+    this.data = new Float32Array((SEG + 1) * 8);
+  }
+  flick(x, y) {
+    const a = Math.atan2(this.y - y, this.x - x) + (this.r() - 0.5) * 0.9;
+    this.scare = 1.3 + this.r() * 0.7; this.away = a; this.v = 760 + this.r() * 240; this.gx = this.x + Math.cos(a) * 640; this.gy = this.y + Math.sin(a) * 420;
+  }
+  step(dt, b, f) {
+    if (PX.reduce) dt *= 0.35;
+    const lx = BW / 2 - 165, ly = BH / 2 - 160;
+    this.wait -= dt; this.scare -= dt;
+    if (this.wait < 0 && this.scare < 0) {
+      this.wait = 1.6 + this.r() * 3.6;
+      if (f && this.r() < (b.kind === 'systems' ? 0.2 : 0.72)) {                    // curious: come close to the focused thing
+        this.slot += (this.r() - 0.4) * 1.5;
+        if (b.kind !== 'systems' && mod(this.slot, TAU) < 1.35) this.slot += 1.5;      // not over the title
+        this.gx = f.x + Math.cos(this.slot) * (f.hw + 78 + this.r() * 46); this.gy = f.y + Math.sin(this.slot) * (f.hh + 62 + this.r() * 36); this.look = f;
+      } else if (b.kind === 'systems') { this.gx = lx * (0.7 + this.r() * 0.3); this.gy = ly * (0.72 + this.r() * 0.28); this.look = null; }   // the free corner, away from the names
+      else { this.gx = (this.r() * 2 - 1) * lx; this.gy = (this.r() * 2 - 1) * ly; this.look = null; }
+      if (this.r() < 0.16 && b.quiet) b.water.touch(this.x + Math.cos(this.th) * 4, this.y + Math.sin(this.th) * 4, 0.42, 9, 0.22, 2);  // kisses the surface
+    }
+    if (S.view === 'details' && b === active) this.gx = Math.max(this.gx, 1660 - VW / 2 + DETAIL + this.i * 40);      // leaves the facts alone
+    if (S.view === 'home' && b.kind !== 'systems') {                                  // the title keeps its water to itself
+      if (this.gx > 150 && this.gy > 0) this.gy = -this.r() * ly * 0.6;
+      if (this.x > 130 && this.y > 10) this.y = follow(this.y, 10, this.scare > 0 ? 7 : 3, dt);
+    }
+    this.gx = clamp(this.gx, -lx, lx); this.gy = clamp(this.gy, -ly, ly);
+    const dx = this.gx - this.x, dy = this.gy - this.y, far = Math.hypot(dx, dy);
+    let want = Math.atan2(dy, dx);
+    if (far < 60) want = this.look ? Math.atan2(this.look.y - this.y, this.look.x - this.x) + 0.5 * Math.sin(this.ph * 0.07 + this.i) : this.th;
+    if (this.scare > 0.9) want = this.away;
+    const err = wrapA(want - this.th), quick = this.scare > 0.9 ? 15 : 1.2 + Math.min(this.v, 260) / 70;
+    this.turn = follow(this.turn, clamp(err * 3.4, -1.6, 1.6) * quick * 0.7, 9, dt);
+    this.th += this.turn * dt;
+    if (far > 60 && this.v < 46 && Math.abs(err) < 0.9) this.v += 90 + Math.min(far, 420) * 0.42 * (0.7 + this.r() * 0.6);   // a burst, then a glide
+    this.v = follow(this.v, far < 60 ? 5 : 30, this.scare > 0 ? 1.9 : 1.45, dt);
+    this.x += Math.cos(this.th) * this.v * dt; this.y += Math.sin(this.th) * this.v * dt;
+    this.x = clamp(this.x, -lx - 15, lx + 15); this.y = clamp(this.y, -ly - 15, ly + 15);
+    this.ph += dt * (3.4 + this.v * 0.062); this.fan = Math.sin(this.ph * 1.7 + T * 5) * (1 - smooth(80, 260, this.v)) - smooth(80, 260, this.v) * 1.3;
+    this.bend = follow(this.bend, clamp(this.turn * 0.34, -1.7, 1.7), 12, dt);
+    if (this.v > 330) b.water.touch(this.x, this.y, 0.10, 9, 0.12, 2.2);
+    // spine from the snout back: the wave grows towards the tail
+    const amp = 0.10 + 0.52 * smooth(10, 420, this.v), l = this.len / SEG, D = 0.19 * this.len, o = this.data;
+    let x = this.x + Math.cos(this.th) * this.len * 0.3, y = this.y + Math.sin(this.th) * this.len * 0.3;
+    for (let i = 0; i <= SEG; i++) {
+      const s = i / SEG, a = this.th - this.bend * s * 1.15 + amp * (0.12 + s * s * 1.1) * Math.sin(this.ph - s * 5.4);
+      const nx = -Math.sin(a) * D, ny = Math.cos(a) * D, j = i * 8;
+      o[j] = x + nx; o[j + 1] = y + ny; o[j + 2] = s; o[j + 3] = 0.19; o[j + 4] = x - nx; o[j + 5] = y - ny; o[j + 6] = s; o[j + 7] = -0.19;
+      x -= Math.cos(a) * l; y -= Math.sin(a) * l;
+    }
+  }
+  draw(ox, oy, a, shadow) {
+    a *= this.a; if (a < 0.01) return;
+    drawStrip('fish', this.data, { uC: shadow ? [ox + 17, oy + 25] : [ox, oy], uLen: this.len, uTone: this.tone, uFan: this.fan, uA: shadow ? 0.24 * a : a, uShade: shadow ? 0.03 : 0 });
+  }
+}
+
+// ---- tiles --------------------------------------------------------------------------------------------------------------
+const covers = {};
+const spring = (o, k, to, stiff, damp, dt) => { const v = '_' + k; o[v] = (o[v] || 0) + ((to - o[k]) * stiff - (o[v] || 0) * damp) * dt; o[k] += o[v] * dt; };
+class Tile {
+  constructor(g) { this.g = g; this.x = this.y = 0; this.h = 234; this.tx = this.ty = 0; this.z = 0; this.a = 0; this.lift = 0; this.rot = 0; this.d = null; this.delay = 0; }
+  aim(x, y, h, show, lift = 0, rot = 0, delay = 0) { this.to = { x, y, h, show, lift, rot }; this.delay = delay; }
+  step(dt, w) {
+    const t = this.to; if (!t) return;
+    this.a = clamp(this.a + (t.show && !this.jump ? dt * 3.4 : -dt * 5.5), 0, 1);
+    if (this.jump && this.a === 0) { this.x = t.x; this.y = t.y; this.h = t.h; this._x = this._y = 0; this.jump = false; }
+    if ((this.delay -= dt) > 0) return;
+    const n = 2;
+    for (let i = 0; i < n; i++) {
+      const d = dt / n;
+      if (!this.jump) { spring(this, 'x', t.x, 46, 10.5, d); spring(this, 'y', t.y, 46, 10.5, d); }
+      spring(this, 'h', t.h, 60, 13, d); spring(this, 'lift', t.lift, 46, 12, d); spring(this, 'rot', t.rot, 50, 12, d);
+      // the surface under it: height left, right, above and below gives the tilt
+      const hw = this.h / 3, hh = this.h / 2, f = 1 - clamp(this.lift, 0, 1);
+      const l = w.at(this.x - hw * 0.7, this.y)[0], r = w.at(this.x + hw * 0.7, this.y)[0], u = w.at(this.x, this.y - hh * 0.7)[0], o = w.at(this.x, this.y + hh * 0.7)[0];
+      const c = w.at(this.x, this.y);
+      this._x -= c[1] * 420 * f * d * 6; this._y -= c[2] * 420 * f * d * 6;
+      spring(this, 'tx', clamp((r - l) / hw * 3.4 + this._x * 0.00034 * f, -0.3, 0.3) * (f || 0), 130, 7, d);
+      spring(this, 'ty', clamp((o - u) / hh * 3.4 + this._y * 0.00034 * f, -0.3, 0.3) * (f || 0), 130, 7, d);
+    }
+  }
+  box() { return { x: this.x, y: this.y, hw: this.h / 3, hh: this.h / 2, r: 8, rot: this.rot }; }
+  shadow(ox, oy) {
+    if (this.a < 0.01 || this.lift > 0.98) return;
+    const s = [this.h / 3, this.h / 2], k = 1 - clamp(this.lift, 0, 1), up = 1 + clamp(this.lift, 0, 1);
+    draw('shadow', { uC: [ox + this.x + 21 * up, oy + this.y + 30 * up], uH: [s[1] + 90, s[1] + 90], uS: s, uSoft: 19 * up, uRad: 8, uRot: this.rot, uA: 0.40 * this.a * k });
+  }
+  draw(ox, oy, k = 1) {
+    if (this.a * k < 0.01) return;
+    const s = [this.h / 3, this.h / 2], L = clamp(this.lift, 0, 1), x = ox + this.x, y = oy + this.y, air = 4 * L * (1 - L);
+    if (L > 0.02) {
+      const f = 10 + air * 60;
+      draw('shadow', { uC: [x + 5 + air * 40, y + 8 + air * 56], uH: [s[1] + 160, s[1] + 160], uS: s, uSoft: f, uRad: 8, uRot: this.rot, uA: 0.42 * L * this.a * k });
+      draw('shadow', { uC: [x + 13 + air * 40, y + 19 + air * 56], uH: [s[1] + 160, s[1] + 160], uS: s, uSoft: f * 2.6, uRad: 8, uRot: this.rot, uA: 0.26 * L * this.a * k });
+    }
+    const zoom = this.h / 450 * (1 + air * 0.07) * (0.9 + 0.1 * this.a);
+    draw('tile', { uC: [x, y], uS: [150, 225], uZoom: zoom, uTilt: [this.tx, this.ty], uRot: this.rot, uTex: covers[this.g.id], uA: this.a * k, uFloat: 1 - smooth(0, 0.15, L) });
+  }
+}
+
+// ---- pebbles --------------------------------------------------------------------------------------------------------------
+const TONES = ['#A9ABA8', '#7E8486', '#C7C4BC', '#96918A', '#5F6568', '#B4B8B8', '#8A9298', '#A89F93', '#6E6F6E', '#CFCDC7'];
+class Pebble {
+  constructor(s, i) {
+    const r = PX.rng(i * 31 + 7);
+    this.s = s; this.i = i; this.seed = 1.3 + i * 1.37; this.tone = hex(TONES[(i * 7 + (i / 10 | 0)) % 10]); this.dot = hex(s.color);
+    this.sx = 66 + r() * 11; this.sy = 49 + r() * 13; this.turn = (r() - 0.5) * 1.3; this.jx = (r() - 0.5) * 8; this.jy = (r() - 0.5) * 18;
+    this.x = this.y = 0; this.up = 0; this.dry = 0; this.name = new Label(210, 90);
+    const p = s.name.split(' '), two = s.name.length > 13 ? [p.slice(0, -1).join(' '), p.at(-1)] : [s.name];
+    this.name.set(s.id, (c) => two.forEach((l, k) => text(c, l, 2, (two.length > 1 ? 39 : 52) + k * 25, 21.5, 550, SOFT)), true);
+  }
+  step(dt, f, tx, ty) {
+    spring(this, 'x', tx, 60, 12, dt); spring(this, 'y', ty, 60, 12, dt); spring(this, 'up', f ? 1 : 0, 90, 13, dt);
+    this.dry = f ? Math.min(1, this.dry + dt * 1.1) : Math.max(0, this.dry - dt * 4);
+    this.name.on = !f; this.name.step(dt);
+  }
+  scale() { return 1 + 0.2 * this.up; }
+  box() { const k = this.scale(); return { x: this.x, y: this.y, hw: this.sx * k * 0.97, hh: this.sy * k * 1.05, r: 999, rot: this.turn * 0.55 }; }
+  draw(ox, oy, shade) {
+    const k = this.scale(), s = [this.sx * k, this.sy * k], u = Math.max(this.up, 0), H = [this.sx * k + 60, this.sx * k + 60];
+    const set = { uS: s, uRot: this.turn, uSeed: this.seed, uTone: this.tone, uDot: this.dot, uDry: this.dry, uUp: k };
+    if (shade) draw('stone', { ...set, uC: [ox + this.x + 8 + u * 17, oy + this.y + 12 + u * 24], uH: H, uShade: 13 + u * 9, uA: 0.55 - u * 0.17 });
+    else draw('stone', { ...set, uC: [ox + this.x, oy + this.y], uH: H, uShade: 0, uA: 1 });
+  }
+}
+
+// ---- basins ----------------------------------------------------------------------------------------------------------------
+const GLAZE = [[0.945, 0.942, 0.922], [0.918, 0.936, 0.930], [0.950, 0.930, 0.905], [0.925, 0.932, 0.945], [0.945, 0.945, 0.935], [0.932, 0.940, 0.918]];
+class Basin {
+  constructor(kind, name, games, glaze) {
+    this.kind = kind; this.glaze = glaze; this.x = this.y = 0; this.i = 0; this.water = new Water(BW, BH, 128);
+    const r = PX.rng(glaze * 91 + 3);
+    this.fish = Array.from({ length: kind === 'systems' ? 3 : 4 }, (_, i) => new Fish(i, r));
+    this.head = new Label(900, 150); this.title = new Label(700, 300); this.quiet = true;
+    this.fill(name, games);
+  }
+  fill(name, games, system) {
+    this.name = name; this.games = games; this.system = system; this.i = 0; this.tiles = games.map((g) => new Tile(g));
+    const n = system ? system.count : games.length, sub = system ? `${system.maker}, ${system.year}` : null;
+    this.head.set(name, (c) => {
+      const w = text(c, name, 2, 46, 44, 400, INK, -0.015);
+      text(c, `${n} ${n === 1 ? 'Game' : 'Games'}`, w + 26, 46, 24, 500, SOFT);
+      if (sub) text(c, sub, 2, 88, 24, 500, SOFT);
+    }, true);
+    this.layout(true);
+  }
+  get wraps() { return this.games.length >= 5; }
+  layout(first) {
+    const n = this.games.length;
+    this.tiles.forEach((t, k) => {
+      let d = k - this.i;
+      if (this.wraps) d = mod(d + Math.floor((n - 1) / 2), n) - Math.floor((n - 1) / 2);
+      const e = clamp(d, -3, 3), [x, y] = STONES[e + 3];
+      if (t.d !== null && Math.abs(d - t.d) > 2) t.jump = true;
+      t.d = d;
+      t.aim(x, y * HS, (d === 0 ? 450 : 234) * Math.min(HS, 1.12), Math.abs(d) < 3, 0, 0, first ? 0 : Math.abs(d) * 0.035);
+      if (first) { t.x = t.to.x; t.y = t.to.y; t.h = t.to.h; t.a = 0; }
+    });
+  }
+  focus() { return this.kind === 'systems' ? pebbles[this.i] : this.tiles[this.i]; }
+}
+const STONES = [[-900, 150], [-650, 34], [-376, 134], [0, -18], [376, -196], [646, -122], [900, -210]];
+
+// Systems lie in four rows of five; the row in focus moves aside to make room for the name.
+const COLS = 5;
+let pebbles, bigW = 150;                                // bigW: how wide the focused name is
+const stonePlaces = (f) => {
+  const fr = Math.floor(f / COLS), fc = f % COLS, x0 = -BW / 2 + 144, wide = 258 + Math.max(150, bigW), all = 5 * 322;
+  return pebbles.map((p, i) => {
+    const r = Math.floor(i / COLS), c = i % COLS, step = r === fr ? (all - wide) / 4 : 322;
+    const x = x0 + (r % 2) * 26 + c * step + (r === fr && c > fc ? wide - step : 0);
+    return [x + p.jx + (c === fc && r === fr ? 44 : 0), ((r - 1.5) * 190 + 2) * HS + p.jy];
+  });
+};
+
+// ---- state -------------------------------------------------------------------------------------------------------------------
+const S = { view: 'intro', from: 'home', row: 0, act: 0, t: 0, play: -1, haste: 0 };
+const cam = { x: 0, y: 0 };
+let home, sys, sg, flood, big, facts, logo, active;
+const drops = [];
+const basins = () => [...home, sys, sg];
+const shelfAt = () => home[mod(S.row, home.length)];
+
+const showTitle = (b) => {
+  const g = b.games[b.i];
+  if (!g) return b.title.set('none', (c) => { text(c, 'No covers yet', 2, 60, 46, 350, INK, -0.015); text(c, 'The Games are here, their covers follow.', 2, 104, 24, 500, SOFT); });
+  b.title.set(g.id, (c) => {
+    const l = lines(c, g.title, 580, 66, 350);
+    l.forEach((s, i) => text(c, s, 0, 62 + i * 68, 66, 350, INK, -0.02));
+    const y = 62 + (l.length - 1) * 68 + 50;
+    const w = text(c, g.system.name, 2, y, 27, 700, INK); text(c, g.playtime, w + 28, y, 27, 500, SOFT);
+  });
+};
+const showFacts = (g) => {
+  facts.set(g.id, (c) => {
+    let size = 92; while (lines(c, g.title, 1060, size, 330).length > 1) size -= 4;
+    text(c, g.title, 0, 100, size, 330, INK, -0.025);
+    const w = text(c, g.system.name, 4, 158, 30, 700, INK); text(c, `${g.system.maker}, ${g.year}`, w + 32, 158, 30, 500, SOFT);
+    text(c, 'Play', 160, 365, 44, 500, INK, -0.01); text(c, 'Options', 470, 365, 44, 500, INK, -0.01);
+    [['Playtime', g.playtime], ['Last played', g.last], ['Save states', g.states], ['Released', g.year], ['Size', g.size], ['Core', g.core]].forEach(([k, v], i) => {
+      const x = 4 + (i % 3) * 340, y = 500 + Math.floor(i / 3) * 128;
+      text(c, k, x, y, 23, 500, SOFT); text(c, String(v), x, y + 44, 36, 400, INK, -0.01);
+    });
+  });
+};
+const showSystem = () => {
+  const s = PX.systems[sys.i];
+  big.set(s.id, (c) => {
+    const p = s.name.split(' '), l = s.name.length > 13 ? [p.slice(0, -1).join(' '), p.at(-1)] : [s.name], y = 90 - (l.length - 1) * 22;
+    bigW = Math.max(...l.map((t, i) => text(c, t, 0, y + i * 44, 43, 500, INK, -0.025)));
+    text(c, `${s.maker}, ${s.year}`, 2, y + (l.length - 1) * 45 + 34, 23, 500, SOFT);
+    text(c, `${s.count} ${s.count === 1 ? 'Game' : 'Games'}`, 2, y + (l.length - 1) * 45 + 63, 23, 500, SOFT);
+  });
+};
+
+const DISH = [{ x: 0, y: 0 }, { x: 0, y: 0 }], DR = 62;
+const oakSpot = () => ({ x: 448 - VW / 2 + DETAIL, y: 14 });
+const DETAIL = -552;
+const target = () => {
+  if (S.view === 'systems') return pebbles[sys.i].box();
+  if (S.view === 'details') return { x: DISH[S.act].x, y: DISH[S.act].y, hw: DR, hh: DR, r: 999, rot: 0 };
+  const t = active.tiles[active.i];
+  return t ? t.box() : { x: 0, y: -20, hw: 70, hh: 70, r: 999, rot: 0 };
+};
+const camTo = () => {
+  const b = active;
+  return [b.x + (S.view === 'details' ? DETAIL : 0), b.y];
+};
+const say = () => {
+  $('#ha').textContent = S.view === 'details' ? (S.act ? 'Options' : 'Play') : 'Open';
+  const g = active.games && active.games[active.i];
+  $('#say').textContent = S.view === 'systems' ? PX.systems[sys.i].name : S.view === 'details' ? (S.act ? 'Options' : 'Play') : g ? `${g.title}, ${g.system.name}` : active.name;
+};
+const enter = (view) => {
+  const old = S.view; S.view = view;
+  if (view === 'home') { active = shelfAt(); active.y = S.row * PITCH; showTitle(active); }
+  if (view === 'systems') { active = sys; sys.x = ACROSS; sys.y = S.row * PITCH; showSystem(); }
+  if (view === 'sysgames') { active = sg; sg.x = 2 * ACROSS; sg.y = S.row * PITCH; showTitle(sg); }
+  if (view === 'details') {
+    S.from = active === sg ? 'sysgames' : 'home'; S.act = 0; showFacts(active.games[active.i]);
+    const o = oakSpot();
+    active.tiles.forEach((t, k) => (k === active.i ? t.aim(o.x, o.y, 600, true, 1, -0.036) : t.aim(t.x, t.y, t.h, false)));
+    active.water.touch(0, -18, 2.6);
+  } else if (old === 'details' && active.tiles.length) { active.layout(); const f = active.tiles[active.i]; f.delay = 0; setTimeout(() => active.water.touch(f.to.x, f.to.y, 2.6), 420); }
+  for (const b of basins()) if (b.title) b.title.on = b === active && view !== 'details';
+  $('#hb').classList.toggle('gone', view === 'home');
+  $('#next').classList.toggle('gone', view !== 'home');
+  $('#next span').textContent = home[mod(S.row + 1, home.length)].name;
+  const tab = view === 'systems' || active === sg ? 'systems' : 'home';
+  document.querySelectorAll('.tabs button').forEach((e) => e.setAttribute('aria-current', e.dataset.a === tab));
+  say();
+};
+const haste = (x, y) => {
+  S.haste += 1;
+  if (S.haste > 2.3) { S.haste = 0.6; active.fish.forEach((f) => f.flick(x, y)); }
+};
+const move = (dir) => {
+  const b = active, n = b.games.length;
+  if (!n) return b.water.touch(0, -20, 1);
+  const j = b.wraps ? mod(b.i + dir, n) : clamp(b.i + dir, 0, n - 1);
+  const t = b.tiles[j];
+  if (j === b.i) { b.water.touch(t.x + dir * (t.h / 3 + 40), t.y, 1.1); return; }
+  b.i = j;
+  b.water.touch(t.x + dir * (t.h / 3 + 34), t.y + 20, 2.3);         // the finger touches the water behind the next tile
+  haste(t.x, t.y); b.layout(); showTitle(b); say();
+};
+const focusTile = (k) => { const b = active; if (k === b.i) return; const t = b.tiles[k]; b.i = k; b.water.touch(t.x, t.y + t.h / 2 + 34, 2); b.layout(); showTitle(b); say(); };
+const shelf = (dir) => {
+  active.water.wall(-dir, 1); S.row += dir;
+  const b = shelfAt(); b.y = S.row * PITCH; b.water.wall(dir, 1.1);
+  enter('home');
+};
+const pick = (j) => {
+  if (j === sys.i || j < 0 || j >= pebbles.length) return;
+  const o = pebbles[sys.i], p = pebbles[j]; sys.i = j;
+  sys.water.touch(p.x, p.y, 1.4); sys.water.touch(o.x, o.y, 0.5, 6);
+  haste(p.x, p.y); showSystem(); say();
+};
+const openSystem = () => {
+  const s = PX.systems[sys.i];
+  sg.fill(s.name, PX.gamesOf(s.id), s); sg.pebble = sys.i; sg.water.wall(1, 0.6);
+  sys.water.touch(pebbles[sys.i].x, pebbles[sys.i].y, 2.6);
+  setTimeout(() => sg.tiles.forEach((t) => sg.water.touch(t.x, t.y, 1.2)), 420);
+  enter('sysgames');
+};
+const act = (a) => {
+  if (S.view === 'intro') return endIntro();
+  if (S.play >= 0) { if (a === 'b' && S.play < 1.3) S.play = 1.3; return; }
+  if (a === 'home' || a === 'systems') { if (S.view !== a) enter(a); return; }
+  if (a === 'l1' || a === 'r1') {
+    const inSys = S.view === 'systems' || active === sg;
+    if (S.view === 'details') { active.layout(); }
+    return enter(inSys ? 'home' : 'systems');
+  }
+  if (S.view === 'home' || S.view === 'sysgames') {
+    if (a === 'left') move(-1);
+    if (a === 'right') move(1);
+    if (S.view === 'home' && a === 'up') shelf(-1);
+    if (S.view === 'home' && a === 'down') shelf(1);
+    if (S.view === 'sysgames' && (a === 'up' || a === 'down')) active.water.wall(a === 'up' ? -1 : 1, 0.5);
+    if (a === 'a' && active.games.length) enter('details');
+    if (a === 'b' && S.view === 'sysgames') enter('systems');
+  } else if (S.view === 'systems') {
+    if (a === 'left') pick(sys.i - 1);
+    if (a === 'right') pick(sys.i + 1);
+    if (a === 'up') pick(sys.i - COLS);
+    if (a === 'down') pick(Math.min(sys.i + COLS, Math.floor(sys.i / COLS) < 3 ? 18 : sys.i));
+    if (a === 'a') openSystem();
+    if (a === 'b') enter('home');
+  } else if (S.view === 'details') {
+    if (a === 'left' || a === 'right') { const n = a === 'right' ? 1 : 0; if (n !== S.act) { S.act = n; active.water.touch(DISH[n].x, DISH[n].y + DR + 26, 1.3); say(); } }
+    if (a === 'b') enter(S.from);
+    if (a === 'a') {
+      active.water.touch(DISH[S.act].x, DISH[S.act].y, 2.2);
+      if (S.act === 0) { S.play = 0; $('#ui').classList.add('off'); flood.h.fill(0); flood.v.fill(0); }
+    }
+  }
+};
+
+// ---- the opening: one drop into an empty basin, and its ring uncovers the name --------------------------------------------
+const HIT = 0.62;
+const endIntro = () => {
+  if (S.view !== 'intro') return;
+  $('#ui').classList.remove('off'); logo.on = false;
+  enter('home');
+  active.tiles.forEach((t) => { if (Math.abs(t.d) < 3) setTimeout(() => active.water.touch(t.x, t.y, t.d ? 0.8 : 1.8), Math.abs(t.d) * 110); });
+};
+
+// ---- the loop of thread that marks the focus --------------------------------------------------------------------------------
+const TN = 120, th = Array.from({ length: TN }, () => ({ x: 0, y: 0, vx: 0, vy: 0 })), tails = [0, 1].map(() => Array.from({ length: 9 }, () => ({ x: 0, y: 0 })));
+let thA = 0, thInit = false;
+const outline = (b, u, gap) => {                      // the point at u (0..1) on a rounded box around b, and its outward normal
+  const hw = b.hw + gap, hh = b.hh + gap, r = Math.min(b.r + gap * 1.5, hw, hh), a = hw - r, c = hh - r;
+  if (b.r > 900) { const t = u * TAU, n = Math.hypot(Math.cos(t) / hw, Math.sin(t) / hh); return [Math.cos(t) * hw, Math.sin(t) * hh, Math.cos(t) / hw / n, Math.sin(t) / hh / n]; }
+  const q = (Math.PI / 2) * r, len = 4 * (a + c + q); let s = u * len;
+  const segs = [[c, hw, 0, 0, 1, 1, 0], [q, a, c, 0], [2 * a, a, hh, -1, 0, 0, 1], [q, -a, c, 1], [2 * c, -hw, c, 0, -1, -1, 0], [q, -a, -c, 2], [2 * a, -a, -hh, 1, 0, 0, -1], [q, a, -c, 3], [c, hw, -c, 0, 1, 1, 0]];
+  for (const g of segs) {
+    if (s <= g[0] || g === segs[8]) {
+      if (g.length === 4) { const t = (g[3] + s / q) * Math.PI / 2; return [g[1] + Math.cos(t) * r, g[2] + Math.sin(t) * r, Math.cos(t), Math.sin(t)]; }
+      return [g[1] + g[3] * s, g[2] + g[4] * s, g[5], g[6]];
+    }
+    s -= g[0];
+  }
+};
+const KNOT = 41;
+const stepThread = (dt, ox, oy) => {
+  const b = target(), c = Math.cos(b.rot), s = Math.sin(b.rot), gap = S.view === 'details' ? 17 : S.view === 'systems' ? 19 : 25;
+  thA = follow(thA, S.view === 'intro' || S.play >= 0 ? 0 : 1, 6, dt);
+  const quiet = PX.reduce ? 0.2 : 1;
+  for (let i = 0; i < TN; i++) {
+    const p = th[i], u = i / TN, [x, y, nx, ny] = outline(b, u, gap), a = u * TAU;
+    const wob = (3.2 * Math.sin(3 * a + T * 0.7 * quiet) + 2.4 * Math.sin(5 * a - T * 0.45 * quiet + 1)) * (b.r > 900 ? 0.8 : 1);
+    const qx = x + nx * wob, qy = y + ny * wob, tx = ox + b.x + qx * c - qy * s, ty = oy + b.y + qx * s + qy * c;
+    if (!thInit) { p.x = tx; p.y = ty; }
+    const k = 92 + 46 * Math.sin(a * 2 + 0.6) + 22 * Math.sin(a * 5), g = active.water.at(p.x - ox, p.y - oy);
+    p.vx += ((tx - p.x) * k - p.vx * 14 - g[1] * 5200) * dt; p.vy += ((ty - p.y) * k - p.vy * 14 - g[2] * 5200) * dt;
+  }
+  for (let i = 0; i < TN; i++) {
+    const p = th[i], a = th[(i + 1) % TN], d = th[(i + TN - 1) % TN];
+    p.vx += ((a.x + d.x) / 2 - p.x) * 60 * dt + ((a.vx + d.vx) / 2 - p.vx) * Math.min(12 * dt, 0.5); p.vy += ((a.y + d.y) / 2 - p.y) * 60 * dt + ((a.vy + d.vy) / 2 - p.vy) * Math.min(12 * dt, 0.5);
+    p.x += p.vx * dt; p.y += p.vy * dt;
+  }
+  const k = th[KNOT], m = th[KNOT + 1], l = Math.hypot(m.x - k.x, m.y - k.y) || 1, nx = (m.y - k.y) / l, ny = -(m.x - k.x) / l;
+  tails.forEach((t, j) => {
+    t[0].x = k.x; t[0].y = k.y;
+    const side = j ? 1 : -1, a0 = Math.atan2(ny, nx) + side * 0.62 + 0.12 * Math.sin(T * 0.8 * quiet + j);
+    for (let i = 1; i < t.length; i++) {
+      const a = a0 - side * i * (j ? 0.09 : 0.15), r = j ? 4.6 : 5.6, x = t[i - 1].x + Math.cos(a) * r, y = t[i - 1].y + Math.sin(a) * r;
+      t[i].x = thInit ? follow(t[i].x, x, 30 - i * 2, dt) : x; t[i].y = thInit ? follow(t[i].y, y, 30 - i * 2, dt) : y;
+    }
+  });
+  thInit = true;
+};
+const ribbon = (pts, closed, w, taper) => {
+  const n = pts.length, m = closed ? n + 1 : n, o = new Float32Array(m * 8); let len = 0;
+  for (let i = 0; i < m; i++) {
+    const p = pts[i % n], a = pts[closed ? (i + n - 1) % n : Math.max(i - 1, 0)], b = pts[closed ? (i + 1) % n : Math.min(i + 1, n - 1)];
+    const dx = b.x - a.x, dy = b.y - a.y, l = Math.hypot(dx, dy) || 1, k = w * (taper ? 1 - 0.45 * i / m : 1), nx = -dy / l * k, ny = dx / l * k;
+    if (i) len += Math.hypot(p.x - a.x, p.y - a.y);
+    o.set([p.x + nx, p.y + ny, 1, len, p.x - nx, p.y - ny, -1, len], i * 8);
+  }
+  return o;
+};
+const drawThread = (shadow) => {
+  if (thA < 0.01) return;
+  const set = { uC: shadow ? [15, 22] : [0, 0], uA: thA * (shadow ? 0.32 : 1), uShade: shadow ? 1 : 0 }, w = shadow ? 8 : S.view === 'details' ? 4.1 : 4.7;
+  tails.forEach((t) => drawStrip('thread', ribbon(t, false, w * 0.85, true), set));
+  drawStrip('thread', ribbon(th, true, w), set);
+  if (!shadow) {                                      // the knot: two short turns across the loop
+    const a = th[KNOT - 1], b = th[KNOT + 1], k = th[KNOT], l = Math.hypot(b.x - a.x, b.y - a.y) || 1, dx = (b.x - a.x) / l, dy = (b.y - a.y) / l;
+    for (const o of [-3, 3]) drawStrip('thread', ribbon([-1, 0, 1].map((s) => ({ x: k.x + dx * (o + s * 1.5) - dy * s * 6, y: k.y + dy * (o + s * 1.5) + dx * s * 6 })), false, w * 0.9), set);
+  }
+};
+
+// ---- set up, and again whenever the window changes ----------------------------------------------------------------------------
+let under, copyTex, fbo, oak;
+const size = () => {
+  U = Math.min(innerWidth / 1920, innerHeight / 1080);
+  DPR = Math.min(devicePixelRatio || 1, 2, Math.sqrt(3.7e6 / (innerWidth * innerHeight)));
+  cv.width = Math.round(innerWidth * DPR); cv.height = Math.round(innerHeight * DPR);
+  VW = innerWidth / U; VH = innerHeight / U; BW = VW - 128; BH = VH - 216; HS = BH / 864; PITCH = BH + 90; ACROSS = VW + 60;
+  for (const t of [under, copyTex]) if (t) gl.deleteTexture(t);
+  under = newTex(gl.CLAMP_TO_EDGE); gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA8, cv.width, cv.height);
+  copyTex = newTex(gl.CLAMP_TO_EDGE); gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGB8, cv.width, cv.height);
+  fbo = fbo || gl.createFramebuffer(); gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
+  gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, under, 0);
+};
+const bakeOak = () => {
+  oak = newTex(gl.MIRRORED_REPEAT, gl.LINEAR_MIPMAP_LINEAR); gl.texStorage2D(gl.TEXTURE_2D, 12, gl.RGBA8, 2048, 2048);
+  const f = gl.createFramebuffer(); gl.bindFramebuffer(gl.FRAMEBUFFER, f);
+  gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, oak, 0);
+  gl.viewport(0, 0, 2048, 2048); draw('oak', { uView: [2, 2], uC: [1, 1], uH: [1, 1] });
+  gl.deleteFramebuffer(f); gl.bindTexture(gl.TEXTURE_2D, oak); gl.generateMipmap(gl.TEXTURE_2D);
+  if (aniso) gl.texParameterf(gl.TEXTURE_2D, aniso.TEXTURE_MAX_ANISOTROPY_EXT, 4);
+};
+const loadCover = (g) => new Promise((ok) => {
+  const im = new Image();
+  im.onload = () => {
+    const c = document.createElement('canvas'); c.width = 600; c.height = 900; c.getContext('2d').drawImage(im, 0, 0, 600, 900);
+    const t = (covers[g.id] = newTex(gl.CLAMP_TO_EDGE, gl.LINEAR_MIPMAP_LINEAR));
+    gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, c); gl.generateMipmap(gl.TEXTURE_2D);
+    if (aniso) gl.texParameterf(gl.TEXTURE_2D, aniso.TEXTURE_MAX_ANISOTROPY_EXT, 8);
+    ok();
+  };
+  im.src = g.cover;
+});
+const build = () => {
+  home = PX.shelves.map((s, i) => new Basin('home', s.name, s.games, i));
+  sys = new Basin('systems', 'Systems', [], 4); sg = new Basin('sysgames', '', [], 5);
+  pebbles = PX.systems.map((s, i) => new Pebble(s, i));
+  stonePlaces(0).forEach(([x, y], i) => { pebbles[i].x = x; pebbles[i].y = y; });
+  flood = new Water(VW, VH, 0, true);
+  big = new Label(330, 180); facts = new Label(1090, 720); logo = new Label(1040, 260);
+  const land = new Path2D($('#land').getAttribute('d'));
+  logo.set('logo', (c) => {
+    c.save(); c.translate(24, 24); c.scale(2.65, 2.65); c.strokeStyle = c.fillStyle = INK;
+    c.lineWidth = 1.7; c.beginPath(); c.arc(40, 40, 37, 0, 7); c.stroke(); c.lineWidth = 4.2; c.beginPath(); c.arc(40, 40, 27.5, 0, 7); c.stroke(); c.fill(land); c.restore();
+    text(c, 'Panthalassa', 292, 171, 124, 330, INK, -0.025);
+  }, true);
+  logo.a = 1;
+};
+
+// ---- one frame ------------------------------------------------------------------------------------------------------------------
+let beadT = 0, fell = false, wet = 0;
+const BEADS = [[-268, 118, 9], [-251, 176, 5], [-170, 344, 11], [-118, 336, 5.5], [40, 352, 7], [-262, -210, 6], [96, -344, 8], [150, 338, 4.5]];
+const frame = (dt) => {
+  T += dt; S.t += dt; S.haste = Math.max(0, S.haste - dt * 1.7);
+  // table
+  const [cx, cy] = camTo(), sp = S.view === 'details' || Math.abs(cx - cam.x) > 400 ? 30 : 38;
+  for (let i = 0; i < 2; i++) { spring(cam, 'x', cx, sp, 11.4, dt / 2); spring(cam, 'y', cy, 44, 12.4, dt / 2); }
+  if (Math.abs(cam.x - cx) < 0.05) cam.x = cx;
+  if (Math.abs(cam.y - cy) < 0.05) cam.y = cy;
+  const s = U * DPR, ex = Math.round((VW / 2 - cam.x) * s) / s, ey = Math.round((VH / 2 - 4 - cam.y) * s) / s;
+  const at = (b) => [ex + b.x, ey + b.y];
+  const seen = basins().filter((b) => { const [x, y] = at(b); return Math.abs(x - VW / 2) < (VW + BW) / 2 + 60 && Math.abs(y - VH / 2) < (VH + BH) / 2 + 60 && (b.kind !== 'sysgames' || b.name); });
+  const [ax, ay] = at(active);
+
+  // intro and play
+  if (S.view === 'intro') {
+    const b = active, was = S.t - dt;
+    if (was < HIT && S.t >= HIT) b.water.touch(0, 0, 3.6, 6.2, 0.62, 3.6);
+    if (S.t > 2.5) endIntro();
+  }
+  let floodR = -1, sink = 0;
+  const detail = S.view === 'details', f = active.focus();
+  if (S.play >= 0) {
+    const p = S.play, q = (S.play += dt), o = oakSpot(), mx = VW / 2 - ax, my = VH / 2 - ay;
+    if (q < 1.5) f.aim(mx, my, 470, true, q < 0.34 ? 1 : 0, 0); else f.aim(o.x, o.y, 600, true, 1, -0.036);
+    if (p < 0.42 && q >= 0.42) { flood.touch(0, 0, 3.8, 5.6, 0.6, 5); flood.awake = true; active.water.touch(mx, my, 3.4); }
+    if (q > 0.42) floodR = 60 + Math.pow(clamp((q - 0.42) / 0.62, 0, 1), 1.5) * 1350;
+    sink = smooth(0.5, 1.25, q) * (1 - smooth(1.5, 1.7, q));
+    if (q > 2.05) { S.play = -1; $('#ui').classList.remove('off'); beadT = 0; }
+  }
+
+  // simulate
+  const box = target();
+  DISH[0].x = 838 - VW / 2 + DETAIL; DISH[1].x = 1148 - VW / 2 + DETAIL; DISH[0].y = DISH[1].y = 350 - 370 * HS;
+  for (const b of seen) {
+    b.quiet = !b.water.awake && b === active && S.view !== 'intro';
+    b.water.step(dt);
+    for (const t of b.tiles) if (S.view !== 'intro') t.step(dt, b.water);
+    b.head.on = S.view !== 'intro' && !(detail && b === active); b.head.step(dt); b.title.step(dt);
+    for (const h of b.fish) { h.a = follow(h.a, S.view === 'intro' ? 0 : 1, 2.5, dt); h.step(dt, b, b === active && S.view !== 'intro' ? box : null); }
+    if (b === sys) {
+      stonePlaces(sys.i).forEach(([x, y], i) => pebbles[i].step(dt, i === sys.i, x, y));
+      big.x = pebbles[sys.i].x + 118; big.y = pebbles[sys.i].y - 82; big.on = S.view === 'systems'; big.step(dt);
+    }
+  }
+  facts.on = detail; facts.step(dt); logo.step(dt);
+  for (let i = 0; i < 2; i++) stepThread(dt / 2, ax, ay);
+  wet = follow(wet, detail && S.play < 0 && f && f.lift > 0.9 ? 1 : 0, detail ? 5 : 3, dt);
+
+  // ---- floor of the basins, off screen
+  gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+  gl.bindFramebuffer(gl.FRAMEBUFFER, fbo); gl.viewport(0, 0, cv.width, cv.height);
+  const full = { uC: [VW / 2, VH / 2], uH: [VW / 2, VH / 2] }, spot = oakSpot();
+  draw('table', { ...full, uTex: oak, uCam: [VW / 2 - ex, VH / 2 - ey], uWet: [ax + spot.x, ay + spot.y, wet, 0], uWetH: [200, 300], uRot: -0.036 });
+  for (const b of seen) {
+    const [x, y] = at(b);
+    draw('basin', { uC: [x, y], uH: [BW / 2 + 120, BH / 2 + 120], uB: [BW / 2, BH / 2], uTint: GLAZE[b.glaze], uSpeck: b.glaze === 2 ? 0.8 : b.glaze === 5 ? 0.5 : 0, uSeed: [b.glaze * 37, b.glaze * 11] });
+    if (b === shelfAt() && S.view === 'intro') logo.draw(x - 520, y - 130, 1, Math.max(0, (S.t - HIT - 0.06) * SPEED * 0.98));
+    else if (b === shelfAt() && logo.a > 0) logo.draw(x - 520, y - 130);
+    if (b.kind !== 'systems') { b.head.draw(x - BW / 2 + (b === sg ? 230 : 104), y - BH / 2 + 88); b.title.draw(x + 250, y + 96 * HS); }
+    if (b === active || b === f) facts.draw(x + 774 - VW / 2 + DETAIL, y - 370 * HS);
+    if (b === sys) { for (const p of pebbles) p.name.draw(x + p.x + p.sx + 9, y + p.y - 45); big.draw(x + big.x, y + big.y); }
+    for (const t of b.tiles) t.shadow(x, y);
+    if (b === active && facts.a > 0) for (const d of DISH) draw('shadow', { uC: [x + d.x + 15, y + d.y + 22], uH: [130, 130], uS: [DR - 2, DR - 2], uSoft: 15, uRad: DR, uRot: 0, uA: 0.36 * facts.a });
+    for (const h of b.fish) h.draw(x, y, 1, true);
+    if (b === sys) for (const p of pebbles) { p.draw(x, y, true); if (p.up < 0.02) p.draw(x, y); }
+    if (b === sg && b.system) { const p = pebbles[b.pebble], q = { ...p, up: 0, dry: 0, x: -BW / 2 + 150, y: -BH / 2 + 134, scale: () => 0.78 }; Pebble.prototype.draw.call(q, x, y, true); Pebble.prototype.draw.call(q, x, y); }
+    if (b === active) drawThread(true);
+    for (const h of b.fish) h.draw(x, y, 1);
+  }
+
+  // ---- the water over it, then what floats or lies dry
+  gl.bindFramebuffer(gl.READ_FRAMEBUFFER, fbo); gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, null);
+  gl.blitFramebuffer(0, 0, cv.width, cv.height, 0, 0, cv.width, cv.height, gl.COLOR_BUFFER_BIT, gl.NEAREST);
+  gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+  const px = [cv.width, cv.height];
+  for (const b of seen) {
+    const [x, y] = at(b);
+    draw('water', { uC: [x, y], uH: [BW / 2, BH / 2], uB: [BW / 2, BH / 2], uUnder: under, uW: b.water.tex, uPx: px, uFlood: -1, uFC: [0, 0] });
+  }
+  const a0 = f && f.lift !== undefined ? smooth(0, 0.3, 1) : 1;
+  if (wet > 0.02) for (const [x, y, r] of BEADS) draw('drop', { uC: [ax + spot.x + x, ay + spot.y + y], uH: [r * 1.8, r * 1.8], uR: r, uA: wet, uSeed: Math.abs(x) % 1.7 + 0.4, uUnder: under, uPx: px });
+  for (const b of seen) {
+    const [x, y] = at(b);
+    if (b === active && facts.a > 0) DISH.forEach((d, i) => { const w = b.water.at(d.x, d.y); draw('dish', { uC: [x + d.x - w[1] * 26, y + d.y - w[2] * 26 - w[0] * 0.4], uH: [DR + 18, DR + 18], uR: DR + w[0] * 0.25, uIcon: i, uA: facts.a }); });
+    if (b === sys) for (const p of pebbles) if (p.up >= 0.02) p.draw(x, y);
+    if (b === active) drawThread(false);
+    for (const t of b.tiles) if (t !== b.focus()) t.draw(x, y);
+    const t = b.kind !== 'systems' && b.focus();
+    if (t) t.draw(x, y, a0 * (1 - 0.35 * sink));
+  }
+  // the falling drop, seen from above: near the lens it is large
+  const drop = (x, y, z, r, from = [0, 0]) => {
+    const X = x + from[0] * z, Y = y + from[1] * z, R = r * (1 + z * 2.4);
+    draw('shadow', { uC: [X + 20 + z * 130, Y + 28 + z * 180], uH: [R * 3 + 40, R * 3 + 40], uS: [R * 0.7, R * 0.7], uSoft: R * 0.6 + z * 16, uRad: R, uRot: 0, uA: 0.36 * (1 - z * 0.7) });
+    draw('drop', { uC: [X, Y], uH: [R * 1.05, R * 1.05], uR: R, uA: smooth(1.02, 0.9, z), uSeed: 0, uUnder: under, uPx: px });
+  };
+  if (S.view === 'intro' && S.t < HIT) drop(ax, ay, 1 - Math.pow(S.t / HIT, 1.9), 15);
+  if (detail && S.play < 0 && f && f.lift > 0.97) {          // one drop still gathers at the corner and falls back into the basin
+    beadT += dt * (PX.reduce ? 0.4 : 1);
+    const c = Math.cos(-0.036), n = Math.sin(-0.036), kx = 199, ky = 288, X = ax + spot.x + kx * c - ky * n + 3, Y = ay + spot.y + kx * n + ky * c;
+    const grow = smooth(0.2, 2.1, beadT), slip = clamp((beadT - 2.2) / 0.30, 0, 1);
+    if (slip === 0) draw('drop', { uC: [X + grow * 3, Y + grow * 2], uH: [22, 22], uR: 2 + grow * 9.5, uA: 1, uSeed: 0.35, uUnder: under, uPx: px });
+    else if (slip < 1) drop(X + 6 + slip * 34, Y + 4 - slip * 10, (1 - slip) * 0.12, 9.5 - slip * 2);
+    if (slip === 1 && !fell) { active.water.touch(X + 40 - ax, Y - 6 - ay, 1.7, 8, 0.34, 2.8); fell = true; }
+    if (beadT > 4.4) { beadT = 0; fell = false; }
+  } else if (!detail) { beadT = 0; fell = false; }
+
+  if (floodR >= 0) {                                          // Play: the water closes over the whole picture
+    flood.step(dt);
+    gl.bindTexture(gl.TEXTURE_2D, copyTex); gl.copyTexSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 0, 0, cv.width, cv.height);
+    gl.blendColor(0, 0, 0, 1 - smooth(1.55, 2.05, S.play)); gl.blendFunc(gl.CONSTANT_ALPHA, gl.ONE_MINUS_CONSTANT_ALPHA);
+    if (S.play < 1.5) gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+    draw('water', { ...full, uB: [VW / 2, VH / 2], uUnder: copyTex, uW: flood.tex, uPx: px, uFlood: floodR, uFC: [0, 0] });
+  }
+};
+
+// ---- mouse -----------------------------------------------------------------------------------------------------------------------
+const hit = (e) => {
+  const s = U * DPR, x = e.clientX / U - Math.round((VW / 2 - cam.x) * s) / s - active.x, y = e.clientY / U - (VH / 2 - 4 - cam.y) - active.y;
+  if (S.view === 'details') { const i = DISH.findIndex((d) => x > d.x - 80 && x < d.x + 230 && Math.abs(y - d.y) < 80); return { x, y, i }; }
+  if (S.view === 'systems') return { x, y, i: pebbles.findIndex((p) => x > p.x - 90 && x < p.x + 190 && Math.abs(y - p.y) < 74) };
+  return { x, y, i: (active.tiles || []).findIndex((t) => t.a > 0.5 && Math.abs(x - t.x) < t.h / 3 && Math.abs(y - t.y) < t.h / 2) };
+};
+const point = (i) => { if (S.view === 'systems') pick(i); else if (S.view === 'details') { if (S.act !== i) act(i ? 'right' : 'left'); } else focusTile(i); };
+let hoverAt = 0, lx = 0, ly = 0;
+cv.addEventListener('mousemove', (e) => {
+  if (S.view === 'intro' || S.play >= 0) return;
+  const h = hit(e);
+  if (Math.hypot(e.clientX - lx, e.clientY - ly) > 70 * U) { lx = e.clientX; ly = e.clientY; active.water.touch(h.x, h.y, 0.35, 8, 0.2, 2.4); }
+  if (h.i >= 0 && performance.now() > hoverAt) { const was = S.view === 'systems' ? sys.i : S.view === 'details' ? S.act : active.i; if (was !== h.i) { point(h.i); hoverAt = performance.now() + (S.view === 'systems' ? 260 : 700); } }
+});
+cv.addEventListener('click', (e) => {
+  if (S.view === 'intro') return endIntro();
+  if (S.play >= 0) return;
+  const h = hit(e); active.water.touch(h.x, h.y, 1.2);
+  if (h.i >= 0) { point(h.i); act('a'); }
+});
+let wheelAt = 0;
+addEventListener('wheel', (e) => { if (performance.now() < wheelAt || Math.abs(e.deltaY) < 8) return; wheelAt = performance.now() + 420; act(e.deltaY > 0 ? 'down' : 'up'); });
+document.querySelectorAll('[data-a]').forEach((b) => b.addEventListener('click', (e) => { e.stopPropagation(); act(b.dataset.a); b.blur(); }));
+
+(async () => {
+  size(); bakeOak();
+  await Promise.all([document.fonts.load('400 40px Overpass'), document.fonts.load('700 40px Overpass'), ...PX.games.map(loadCover)]);
+  build(); PX.clock($('#clock'));
+  active = home[0];
+  basins().forEach((b, i) => { b.x = i < 4 ? 0 : (i - 3) * ACROSS; b.y = i < 4 ? (i === 3 ? -1 : i) * PITCH : 0; });
+  if (PX.skipIntro) {
+    logo.on = false; logo.a = 0; $('#ui').classList.remove('off'); enter(PX.view === 'details' ? 'home' : PX.view);
+    if (PX.view === 'details') { active.tiles.forEach((t) => (t.a = 1)); enter('details'); }
+    [cam.x, cam.y] = camTo();
+  }
+  let again;
+  addEventListener('resize', () => { clearTimeout(again); again = setTimeout(() => {     // new window, new basins; the place is kept
+    const v = S.view, i = active.i, j = sys.i, sysOf = sg.system, from = S.from; size(); build(); logo.on = false; logo.a = 0; sys.i = j; home.forEach((b, k) => (b.y = (k === 3 ? -1 : k) * PITCH));
+    if (sysOf) { sg.fill(sysOf.name, PX.gamesOf(sysOf.id), sysOf); sg.pebble = j; }
+    S.play = -1; $('#ui').classList.remove('off');
+    const base = v === 'details' ? from : v === 'intro' ? 'home' : v; enter(base); if (base !== 'systems') { active.i = i; active.layout(true); showTitle(active); }
+    if (v === 'details') enter('details'); [cam.x, cam.y] = camTo(); thInit = false;
+  }, 120); });
+  PX.input(act);
+  PX.loop(frame);
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,923 @@
+<!DOCTYPE html>
+<html lang="en">
+<!--
+  Pearl (Alba Aero). You are inside a giant white oyster. One great pearl lies in the fold; the focused Game floats
+  before it and is mirrored in it, and the same pearl hangs on the necklace of Systems. Up and down turn the nacre page.
+  Palette: nacre #F7F9FB, fold #DCE6ED, crease #A3B5C4, ink #1D3140, second ink #3D5463. Only the covers have strong colour.
+  Fonts: Overpass (variable; 300 for large names, 600-700 for facts).
+  SDL3: two full-screen fragment shaders (the scene below the covers, the closing shell and the turning page above them) and a
+  texture array with the covers. Covers, text and springs are plain quads. The Verlet chain of 21 points costs next to nothing.
+-->
+<head>
+<meta charset="utf-8">
+<title>Panthalassa: Pearl</title>
+<script src="shared/core.js"></script>
+<style>
+@font-face{font-family:"Overpass";font-weight:100 900;font-display:block;src:url("fonts/overpass-latin.woff2") format("woff2")}
+*{box-sizing:border-box;margin:0}
+html,body{height:100%;overflow:hidden;background:#e9eff4}
+body{font:600 2.2rem/1.3 "Overpass",sans-serif;color:#1d3140;cursor:default;user-select:none;--soft:#3d5463}
+canvas{position:fixed;inset:0;width:100vw;height:100vh;display:block;pointer-events:none}
+#over{z-index:20;visibility:hidden}
+.view{position:fixed;inset:0;opacity:0;visibility:hidden;transition:opacity .28s,visibility 0s .28s}
+.view.on{opacity:1;visibility:visible;transition:opacity .4s}
+#row{position:fixed;inset:0;z-index:5}
+
+header{position:fixed;z-index:30;left:6.4rem;right:6.4rem;top:3.6rem;height:6rem;display:flex;align-items:center;justify-content:space-between;transition:opacity .5s}
+.logo{display:flex;align-items:center;gap:1.5rem;font-weight:400;font-size:3.1rem;letter-spacing:.01em}
+.logo svg{width:5.6rem;height:5.6rem;display:block}
+.logo span,.tabs span,#clock{padding-top:.5rem}
+.right{display:flex;align-items:center;gap:5rem}
+.tabs{display:flex;gap:3.6rem;position:relative}
+.tabs span{font-size:2.4rem;font-weight:600;color:var(--soft);cursor:pointer;transition:color .3s}
+.tabs span.on{color:#1d3140;font-weight:800}
+#bead{position:absolute;left:0;top:-1.1rem;width:1.4rem;height:1.4rem;margin-left:-.7rem;border-radius:50%;
+  background:radial-gradient(circle at 36% 32%,#fff 0 12%,#eef3f7 34%,#c4d2de 72%,#dfe5ec 100%);box-shadow:0 .5rem .6rem -.1rem rgba(52,78,100,.55),0 0 0 .1rem rgba(70,98,120,.45);transition:transform .5s cubic-bezier(.3,1.35,.5,1)}
+#clock{font-size:2.4rem;font-weight:700;font-variant-numeric:tabular-nums}
+
+footer{position:fixed;z-index:30;left:0;right:0;bottom:2.8rem;display:flex;justify-content:center;gap:4.2rem;font-size:2rem;color:var(--soft);transition:opacity .5s}
+footer div{display:flex;align-items:center;gap:1.1rem}
+footer b{min-width:3.6rem;height:3.6rem;padding:.35rem .9rem 0;border-radius:1.8rem;display:grid;place-items:center;font-size:1.8rem;font-weight:800;color:#1d3140;
+  background:radial-gradient(120% 120% at 34% 24%,#fff 20%,#e6edf2 60%,#c3d1dc);box-shadow:0 .4rem .7rem -.1rem rgba(52,78,100,.45),0 0 0 .1rem rgba(70,98,120,.4)}
+footer i{font-style:normal;padding-top:.35rem}
+
+.cv{position:absolute;left:0;top:0;width:25.6rem;height:38.4rem;transform-origin:50% 100%;will-change:transform,opacity;visibility:hidden;border-radius:.5rem;cursor:pointer;
+  box-shadow:0 2.4rem 3.4rem -1.2rem rgba(46,72,94,.55),0 .3rem .9rem rgba(46,72,94,.35)}
+.cv img,#dcover img{width:100%;height:100%;display:block;border-radius:inherit}
+.cv::after,#dcover::after{content:"";position:absolute;inset:0;border-radius:inherit;box-shadow:inset 0 .2rem .1rem rgba(255,255,255,.65),inset .1rem 0 .1rem rgba(255,255,255,.4),inset 0 -.2rem .2rem rgba(30,50,68,.3)}
+
+#shelves{position:absolute;left:6.4rem;top:15rem}
+#shelves p{position:absolute;left:0;top:0;white-space:nowrap;transform-origin:0 50%;font-size:4rem;line-height:5rem;font-weight:400;transition:transform .7s cubic-bezier(.25,1.1,.4,1),color .4s;color:var(--soft)}
+#shelves p.on{color:#1d3140}
+#sysHead{position:absolute;left:6.4rem;top:15rem}
+#sysHead h2{font-size:4rem;line-height:5rem;font-weight:400}
+#sysHead p{font-size:2.4rem;color:var(--soft)}
+#title{position:absolute;left:0;right:0;text-align:center}
+#title h1{font-size:6.2rem;line-height:1.1;font-weight:300;letter-spacing:-.015em;white-space:nowrap}
+#title p{display:flex;justify-content:center;gap:3.2rem;font-size:2.5rem;color:var(--soft)}
+#title p b,#facts b{font-weight:800;color:#1d3140}
+
+#sysText{position:absolute;left:0;top:0;white-space:nowrap}
+#sysText h1{font-size:8.2rem;line-height:1.05;font-weight:300;letter-spacing:-.02em}
+#sysText p{font-size:2.8rem;color:var(--soft);margin-top:.6rem}
+#sysText p b{font-weight:800;color:#1d3140;margin-left:2.6rem}
+
+#dcover{position:absolute;left:16rem;top:50%;width:46.4rem;height:69.6rem;margin-top:-35.6rem;border-radius:.7rem;
+  box-shadow:0 5rem 7rem -2.4rem rgba(46,72,94,.6),0 .6rem 1.8rem rgba(46,72,94,.3)}
+#dbody{position:absolute;left:73rem;right:6.4rem;top:50%;height:69.6rem;margin-top:-35.6rem}
+#dbody h1{font-size:8.6rem;line-height:1;font-weight:300;letter-spacing:-.025em;margin-left:-.4rem;text-wrap:balance}
+#dsub{font-size:2.8rem;margin-top:1.4rem;color:var(--soft)}
+#dsub b{color:#1d3140;font-weight:800;margin-right:2.6rem}
+#btns{position:absolute;left:0;top:27rem;display:flex;gap:3.4rem}
+.btn{height:9rem;display:grid;place-items:center;font-size:3.2rem;font-weight:700;padding-top:.6rem;cursor:pointer;color:#1d3140}
+.btn:nth-child(1){width:30rem}.btn:nth-child(2){width:24rem}
+#facts,#opts{position:absolute;left:0;right:0;top:43rem;transition:opacity .25s}
+#facts{display:grid;grid-template-columns:repeat(3,auto);justify-content:start;gap:3.4rem 7.5rem}
+#facts span{display:block;font-size:2.1rem;color:var(--soft)}
+#facts b{display:flex;align-items:center;gap:1.5rem;font-size:3.2rem;line-height:1.25;white-space:nowrap;height:4.4rem}
+#facts em{display:block;width:3.2rem;height:3.2rem;margin-top:-.7rem}
+#opts{width:78rem;opacity:0;pointer-events:none}
+.opting #opts{opacity:1;pointer-events:auto}.opting #facts{opacity:0}
+#opts div{height:7.6rem;margin-bottom:.8rem;padding:.6rem 4rem 0;display:flex;align-items:center;justify-content:space-between;font-size:2.8rem;cursor:pointer}
+#opts b{font-weight:800}
+
+#intro{position:fixed;z-index:25;left:0;right:0;bottom:11vh;display:flex;justify-content:center;opacity:0;pointer-events:none}
+#intro .logo{font-size:8.4rem;font-weight:300;gap:3rem;letter-spacing:-.01em}
+#intro svg{width:12rem;height:12rem}
+#starting{position:fixed;z-index:26;left:50%;bottom:13vh;transform:translateX(-50%);padding:2rem 4.6rem 1.5rem;border-radius:6rem;background:#fbfcfd;font-size:3.2rem;font-weight:600;white-space:nowrap;opacity:0;transition:opacity .25s;pointer-events:none;box-shadow:0 2.4rem 4rem -1.4rem rgba(20,40,58,.6)}
+#starting.on{opacity:1}
+body.play header,body.play footer,body.wait header,body.wait footer,body.wait #home{opacity:0}
+</style>
+</head>
+<body class="wait">
+<canvas id="gl"></canvas>
+<div id="row"></div>
+<section class="view" id="home">
+  <div id="shelves"></div>
+  <div id="sysHead"><h2></h2><p></p></div>
+  <div id="title"><h1></h1><p></p></div>
+</section>
+<section class="view" id="systems"><div id="sysText"><h1></h1><p></p></div></section>
+<section class="view" id="details">
+  <div id="dcover"><img alt=""></div>
+  <div id="dbody">
+    <h1></h1><p id="dsub"></p>
+    <div id="btns"><div class="btn" data-b="0">Play</div><div class="btn" data-b="1">Options</div></div>
+    <div id="facts"></div>
+    <div id="opts"></div>
+  </div>
+</section>
+<canvas id="over"></canvas>
+<header><div class="logo" id="logo"></div><div class="right"><div class="tabs"><i id="bead"></i><span data-s="home">Home</span><span data-s="systems">Systems</span></div><div id="clock"></div></div></header>
+<footer><div><b>A</b><i id="hintA">Open</i></div><div><b>B</b><i>Back</i></div><div><b>L1</b><b>R1</b><i>Home, Systems</i></div></footer>
+<div id="intro"><div class="logo"></div></div>
+<div id="starting"></div>
+
+<script id="common" type="x-shader">#version 300 es
+precision highp float;
+precision highp sampler2DArray;
+out vec4 O;
+uniform vec2 uRes;
+uniform float uT, uFilm, uLit;
+uniform sampler2DArray uArt;
+const vec3 L = vec3(-.5267,.6238,.5774);
+const vec3 H = vec3(-.2965,.3512,.8881);
+const vec3 SHADE = vec3(.50,.59,.68);
+float gPx, gN;
+
+float hash(vec2 p){ p=fract(p*vec2(123.34,456.21)); p+=dot(p,p+45.32); return fract(p.x*p.y); }
+float noise(vec2 p){ vec2 i=floor(p), f=fract(p); f=f*f*f*(f*(f*6.-15.)+10.);
+  return mix(mix(hash(i),hash(i+vec2(1,0)),f.x),mix(hash(i+vec2(0,1)),hash(i+vec2(1,1)),f.x),f.y); }
+
+// Thin film, kept to three tints: mostly pale blue, a breath of rose and of green.
+vec3 film(float ph){
+  float b=.6+.4*sin(ph*6.283), k=sin(ph*9.7+1.);
+  float r=max(k,0.), g=max(-k,0.);
+  return vec3(-.050,-.004,.030)*b + vec3(.050,-.022,.010)*r*r + vec3(-.030,.026,-.004)*g*g;
+}
+vec3 nacre(vec3 n, float ph){
+  float lit=smoothstep(-.30,.98,dot(n,L));
+  vec3 c=mix(vec3(.60,.68,.765),vec3(.955,.970,.982),lit);
+  float s=max(dot(n,H),0.);
+  c+=.075*pow(s,16.);
+  return c+film(ph)*(.32+.75*(1.-n.z));
+}
+// The rim of a fold: height and slope at x. a = height, curve, wave height, wave count, wave phase.
+vec2 rim(float x, float y, float curve, float amp, float k, float ph){
+  float a=x*k+ph, b=x*k*2.3+ph*1.7;
+  return vec2(y+curve*x*x+amp*(sin(a)+.38*sin(b)), 2.*curve*x+amp*k*(cos(a)+.874*cos(b)));
+}
+// One fold of the shell. side 1: lies below its rim, -1: hangs above it. sh = its shadow on what is behind.
+vec4 sheet(vec2 p, vec2 e, float side, float seed, float amp, float base, out float sh){
+  float k=inversesqrt(1.+e.y*e.y), d=(e.x-p.y)*side*k;
+  sh=d>0.?0.:.30*exp(d/.050)+.22*exp(d/.012);
+  float a=smoothstep(-.7*gPx,.7*gPx,d);
+  if(a<=0.) return vec4(0);
+  d=max(d,0.);
+  float f=d*(8.5+2.5*sin(p.x*1.1+seed*2.))+p.x*1.7*sin(seed*1.7)+seed+gN*1.7;
+  float w=.74*sin(f)+.26*sin(2.*f+.7);
+  float roll=exp(-d/.017);
+  vec2 dir=vec2(-e.y,1.)*k*side;
+  vec2 t=dir*mix(base+amp*w,.90,roll)+vec2(.20*cos(f*.7+seed),0.)*amp*2.;
+  vec3 n=normalize(vec3(t,sqrt(max(.06,1.-dot(t,t)))));
+  float ph=d*1.3+p.x*.30+gN*.8+seed*.37+uFilm;
+  vec3 c=nacre(n,ph);
+  c-=.012*smoothstep(.2,1.,sin(d*150.+gN*16.+p.x*3.))*exp(-d*3.);
+  c+=.10*exp(-d/.0028);
+  return vec4(c,a);
+}
+void lay(inout vec4 acc, vec4 s, float sh){
+  acc=vec4(SHADE*sh+acc.rgb*(1.-sh), sh+acc.a*(1.-sh));
+  acc=vec4(s.rgb*s.a+acc.rgb*(1.-s.a), s.a+acc.a*(1.-s.a));
+}
+// The two valves; c = 1 is shut.
+void valves(inout vec4 acc, vec2 p, float c, float dark){
+  vec2 seam=rim(p.x,.150,.055,.026,2.6,.7);
+  float o=1.-c, sh;
+  for(int i=0;i<2;i++){
+    vec2 e=seam;
+    if(i==0) e.x+=1.15*o+.05*o*sin(p.x*2.); else e.x-=.42*o;
+    float side=i==0?-1.:1.;
+    vec4 s=sheet(p,e,side,i==0?2.3:4.1,.17,i==0?-.13:.10,sh);
+    if(dark>0.){
+      float d=max((e.x-p.y)*side,0.);
+      s.rgb=mix(s.rgb,s.rgb*vec3(.13,.17,.22)+vec3(.62,.75,.86)*(.75*exp(-d/.03)+.22*exp(-d/.20)),dark);
+    }
+    lay(acc,s,sh*(1.-dark));
+  }
+}
+vec3 env(vec3 r){
+  float y=r.y+.10*sin(r.x*2.6+.5);
+  vec3 c=mix(vec3(.58,.66,.74),vec3(.90,.93,.96),smoothstep(-.55,.30,y));
+  c=mix(c,vec3(1.),smoothstep(.02,.22,y)*(1.-smoothstep(.40,.85,y)));
+  float f=sin((r.y+.22*r.x*r.x)*17.+r.x*.8);
+  return c-.13*smoothstep(.35,1.,f)*(1.-smoothstep(-.15,.15,y))-.05*smoothstep(.5,1.,f)*smoothstep(.4,.7,y);
+}
+// Pearl: soft body, orient towards the edge, the shell mirrored in it, one wide highlight. o = n turned with the pearl.
+vec3 pearl(vec3 n, vec3 o, vec3 tint, float k, vec4 mir, float lit){
+  float rim=1.-n.z, d=dot(n,L);
+  float nn=noise(o.xy*2.1+o.z*1.3+7.), n2=noise(o.yz*3.7+o.x*2.+19.);
+  vec3 c=mix(vec3(.47,.525,.590),vec3(.925,.926,.924),smoothstep(-.62,.86,d));
+  c*=mix(vec3(1.),tint,k*(.55+.45*rim));
+  c-=.030*(nn-.5)+.016*sin(o.y*15.+nn*5.)*(1.-.5*rim);
+  vec3 r=vec3(2.*n.z*n.xy,2.*n.z*n.z-1.);
+  c=mix(c,env(r)*mix(vec3(1.),tint,k*.5),.10+.26*pow(rim,2.2));
+  c=mix(c,mir.rgb,mir.a);
+  float ring=smoothstep(.10,.62,rim)*(1.-.35*smoothstep(.8,1.,rim));
+  c+=film(rim*1.15+n2*.45+uFilm*1.6)*(.25+.80*ring);
+  c+=mix(vec3(0),tint-.72,k)*ring*.30;
+  float s=max(dot(n,H),0.);
+  c+=lit*(.13*pow(s,6.)+.22*pow(s,30.)+.30*pow(s,220.));
+  c+=vec3(.10,.12,.13)*pow(rim,4.)*(1.-smoothstep(-.6,.5,d));
+  return c*mix(.66,1.,lit);
+}
+vec3 grain(vec3 c){ return c+(hash(gl_FragCoord.xy+fract(uT)*61.)-.5)/160.; }
+</script>
+
+<script id="scene" type="x-shader">
+uniform float uMix, uDet, uSide, uSpread, uRowA;
+uniform int uN, uC, uS, uHero;
+uniform vec4 uP[20];      // x, y, radius, how much of the tint
+uniform vec3 uTint[20];
+uniform mat3 uRot;
+uniform vec4 uEnd;
+uniform vec4 uCov[10];    // x, base, half width, picture
+uniform vec4 uSlot[6];    // x, y, half width, half height
+uniform vec4 uPill;
+uniform float uRing;
+
+float caps(vec2 q, vec2 b){ return length(vec2(max(abs(q.x)-(b.x-b.y),0.),q.y))-b.y; }
+
+void main(){
+  vec2 p=vec2(gl_FragCoord.x-.5*uRes.x,gl_FragCoord.y)/uRes.y;
+  gPx=1./uRes.y;
+  gN=noise(p*vec2(1.5,2.4)+vec2(uSide*.35+uT*.012,uT*.008));
+  vec4 acc=vec4(1); float sh;
+
+  if(uDet>.5){
+    valves(acc,p,1.,0.);
+    vec3 c=acc.rgb;
+    for(int i=0;i<uS;i++){
+      vec4 s=uSlot[i]; float d=caps(p-s.xy,s.zw);
+      if(d<.02){
+        float in_=smoothstep(gPx,-gPx,d), side=dot(normalize(vec2(sign(p.x-s.x)*max(abs(p.x-s.x)-(s.z-s.w),0.),p.y-s.y)+1e-5),normalize(L.xy));
+        c=mix(c,c*vec3(.905,.925,.945)-.20*exp(d/.0045)*max(side,0.)+.05*exp(d/.004)*max(-side,0.),in_);
+        c+=(1.-in_)*.10*exp(-d/.0022)*max(-side,0.);
+      }
+    }
+    if(uPill.z>0.){
+      vec2 q=p-uPill.xy; float hh=uPill.w, d=caps(q,uPill.zw);
+      float ds=caps(q+vec2(-.004,.014),uPill.zw);
+      c=mix(c,SHADE*.80,.50*smoothstep(.030,-.022,ds));
+      float ring=smoothstep(.0021+gPx,.0021,abs(d-.0082))*uRing;
+      c=mix(c,vec3(.114,.192,.251),ring);
+      float a=smoothstep(gPx,-gPx,d);
+      if(a>0.){
+        vec2 nn=vec2(sign(q.x)*max(abs(q.x)-(uPill.z-hh),0.),q.y)/hh; float r=min(length(nn),.995);
+        vec3 n=vec3(nn*(.35+.65*r*r),0.); n.z=sqrt(1.-dot(n.xy,n.xy));
+        vec3 k=pearl(n,normalize(n+vec3(q.x*2.,0,0)),vec3(1),0.,vec4(0),.35);
+        k=mix(k,vec3(.985,.990,.995),.45+.45*smoothstep(1.,.45,r));
+        c=mix(c,k,a);
+      }
+    }
+    for(int i=0;i<uN;i++){
+      vec4 s=uP[i]; vec2 q=(p-s.xy)/s.z; float r2=dot(q,q);
+      c=mix(c,SHADE*.8,.55*exp(-dot(q-vec2(.25,-.55),q-vec2(.25,-.55))*1.6)*step(1.,r2));
+      if(r2<1.){ vec3 n=vec3(q,sqrt(1.-r2)); c=mix(c,pearl(n,n.yzx,vec3(1),0.,vec4(0),1.),smoothstep(1.,1.-3.*gPx/s.z,r2)); }
+    }
+    O=vec4(grain(c),1); return;
+  }
+
+  // Light falls in where the valves stand open.
+  float g=length((p-vec2(-.16,.70-.12*uMix))*vec2(.72,1.7-.7*uMix));
+  acc.rgb=mix(vec3(1.),vec3(.845,.905,.945),smoothstep(.10,1.05,g))+film(p.x*.5+gN+uFilm)*.5;
+  float x=p.x+uSide*.03, U=uMix*.10+uSpread, W=uMix+uSpread*2.;
+  vec4 s;
+  s=sheet(p,rim(x,.765+U*1.2,-.10,.016,3.1,1.2),-1.,1.3,.20,-.02,sh); lay(acc,s,sh);
+  s=sheet(p,rim(x*1.02,.850+U,-.12,.015,2.7,3.4),-1.,2.9,.20,-.02,sh); lay(acc,s,sh);
+  s=sheet(p,rim(x*1.05,.945+U*.6,-.13,.012,2.3,5.2),-1.,4.4,.18,-.02,sh); lay(acc,s,sh);
+  s=sheet(p,rim(x,.585-W*.36,.10,.016,3.0,.4),1.,.6,.24,.16,sh); lay(acc,s,sh);
+  s=sheet(p,rim(x*1.02,.500-W*.33,.12,.014,2.6,2.2),1.,2.1,.24,.16,sh); lay(acc,s,sh);
+  s=sheet(p,rim(x*1.04,.415-W*.29,.13,.011,2.4,4.0),1.,3.7,.24,.16,sh); lay(acc,s,sh);
+  vec4 f4=vec4(0); float sh4=0.;
+  vec2 front=rim(x*1.06,.338-W*.255,.115,.007,2.2,5.6);
+  f4=sheet(p,front,1.,5.2,.16,.13,sh4);
+  if(uMix>.6){ lay(acc,f4,sh4); f4=vec4(0); sh4=0.; }
+  vec3 c=acc.rgb;
+
+  int hit=-1; float line=1e3, dim=0.;
+  vec2 prev=uEnd.xy;
+  for(int i=0;i<uN;i++){
+    vec4 s=uP[i]; vec2 q=p-s.xy; float r=length(q);
+    if(r<s.z) hit=i;
+    vec2 v=(q-s.z*vec2(.34,-.50))/s.z;
+    dim+=.40*exp(-dot(v,v)*1.15);
+    if(uMix>.01){ vec2 a=p-prev,b=s.xy-prev; line=min(line,length(a-b*clamp(dot(a,b)/dot(b,b),0.,1.))); prev=s.xy; }
+  }
+  if(uMix>.01){ vec2 a=p-prev,b=uEnd.zw-prev; line=min(line,length(a-b*clamp(dot(a,b)/dot(b,b),0.,1.))); }
+  c=mix(c,SHADE,min(dim,.62));
+  c=mix(c,vec3(.40,.49,.57),.85*smoothstep(1.6*gPx,.4*gPx,line)*step(.01,uMix));
+
+  if(hit>=0){
+    vec4 s=uP[hit]; vec2 q=(p-s.xy)/s.z; float r2=dot(q,q);
+    vec3 n=vec3(q,sqrt(max(0.,1.-r2)));
+    vec3 o=hit==uHero?n*uRot:n.zxy+float(hit)*.7;
+    vec4 mir=vec4(0);
+    if(hit==uHero&&uRowA>.01){
+      // Pictures standing before the pearl, found by following the mirrored ray to their plane.
+      float rz=2.*n.z*n.z-1.;
+      if(rz>.03){
+        float t=(1.55-n.z)/rz; vec2 w=n.xy+t*2.*n.z*n.xy;
+        for(int i=0;i<uC;i++){
+          vec4 cv=uCov[i]; float rel=(cv.x-s.x)/s.z;
+          float big=1.-min(abs(rel),1.); vec2 hs=vec2(.667,1.)*mix(.92,1.18,big);
+          vec2 u=(w-vec2(rel*1.30,1.22+.16*big))/hs;
+          float soft=.05+.05/rz;
+          float a=smoothstep(1.+soft,1.-soft,abs(u.x))*smoothstep(1.+soft,1.-soft,abs(u.y));
+          if(a>0.){
+            float lod=clamp(log2(192./hs.y*3.1/(rz*rz)/(s.z*uRes.y))+1.1,1.,6.);
+            vec3 art=textureLod(uArt,vec3(.5-.5*u.x,.5-.5*u.y,cv.w),lod).rgb;
+            float m=a*(.70-.16*abs(rel)*.4)*smoothstep(.03,.22,rz);
+            mir=vec4(mix(mir.rgb,art*.86+.12,m/max(m+mir.a*(1.-m),1e-3)),m+mir.a*(1.-m));
+          }
+        }
+      }
+      mir.a*=uRowA;
+    }
+    vec3 k=pearl(n,o,uTint[hit],s.w,mir,uLit);
+    c=mix(c,k,smoothstep(1.,1.-3.*gPx/s.z,r2));
+  }
+  if(sh4>0.||f4.a>0.){ acc=vec4(c,1); lay(acc,f4,sh4); c=acc.rgb; }
+
+  // Covers on the polished fold: contact shadow and a short, soft reflection.
+  if(uRowA>.01) for(int i=0;i<uC;i++){
+    vec4 cv=uCov[i]; float ax=abs(p.x-cv.x)/cv.z, dy=cv.y-p.y;
+    if(ax<1.5&&dy>-.03&&dy<.16){
+      float edge=smoothstep(1.22,.80,ax);
+      c=mix(c,SHADE*.85,uRowA*.50*edge*exp(-dy*dy/.00016));
+      if(dy>0.){
+        vec3 art=textureLod(uArt,vec3((p.x-cv.x)/cv.z*.5+.5,1.-dy/(cv.z*3.),cv.w),3.4).rgb;
+        c=mix(c,art*.7+.28,uRowA*.34*smoothstep(1.06,.90,ax)*exp(-dy/.030));
+      }
+    }
+  }
+  O=vec4(grain(c),1);
+}
+</script>
+
+<script id="top" type="x-shader">
+uniform float uC, uDark, uPK;
+uniform vec3 uBand;       // centre, half height, on
+uniform vec4 uPlay;       // x, y, radius, picture
+void main(){
+  vec2 p=vec2(gl_FragCoord.x-.5*uRes.x,gl_FragCoord.y)/uRes.y;
+  gPx=1./uRes.y;
+  gN=noise(p*vec2(1.5,2.4)+vec2(uT*.012,uT*.008));
+  vec4 acc=vec4(0);
+  if(uC>0.) valves(acc,p,uC,uDark);
+  if(uBand.z>.5){
+    float sh;
+    vec2 a=rim(p.x,uBand.x+uBand.y,.10,.020,2.7,1.+uBand.x), b=rim(p.x,uBand.x-uBand.y,.14,.018,2.3,3.+uBand.x);
+    vec4 s=sheet(p,a,1.,3.1,.26,.10,sh);
+    float d=p.y-b.x;
+    s.a*=smoothstep(-gPx,gPx,d);
+    s.rgb=mix(s.rgb,vec3(.63,.71,.79),.55*exp(-max(d,0.)/.035));
+    if(d<0.) sh=.34*exp(d/.06)+.2*exp(d/.014);
+    lay(acc,s,sh);
+  }
+  if(uPlay.z>0.){
+    vec2 q=(p-uPlay.xy)/uPlay.z; float r2=dot(q,q);
+    float sh=r2>1.?.4*exp(-(sqrt(r2)-1.)*uPlay.z/.05):0.;
+    vec4 s=vec4(0);
+    if(r2<1.){
+      vec3 n=vec3(q,sqrt(1.-r2)); float w=p.x*2.+gN*3.+uT*.5;
+      vec2 uv=vec2(.5)+vec2(p.x*.46,.5-p.y)*.9+.07*vec2(sin(p.y*5.+w),cos(p.x*4.+w));
+      vec3 art=vec3(0);
+      for(int i=0;i<14;i++){ float a=float(i)*2.4, r=.15*sqrt((float(i)+.5)/14.); art+=textureLod(uArt,vec3(uv+r*vec2(cos(a),sin(a)*.67),uPlay.w),3.6).rgb; }
+      art/=14.;
+      float fold=.5+.5*sin(p.y*9.+p.x*3.+gN*5.-uT*1.4);
+      art=art*(.86+.22*fold)+.05+film(p.y+gN+uFilm)*1.4;
+      vec3 k=pearl(n,n.yzx,vec3(1),0.,vec4(art,uPK*.93),1.);
+      s=vec4(k,smoothstep(1.,1.-3.*gPx/uPlay.z,r2));
+    }
+    lay(acc,s,sh);
+  }
+  O=vec4(grain(acc.rgb)*step(.001,acc.a),acc.a);
+}
+</script>
+
+<script>
+'use strict';
+const $ = (s) => document.querySelector(s);
+const { clamp, lerp } = PX;
+const smooth = (x) => x * x * (3 - 2 * x);
+const mod = (a, n) => ((a % n) + n) % n;
+const reduce = PX.reduce;
+
+const MARK = `<svg viewBox="0 0 64 64" aria-hidden="true"><defs><radialGradient id="mp" cx=".36" cy=".32" r=".8"><stop offset="0" stop-color="#fff"/><stop offset=".45" stop-color="#e9f0f5"/><stop offset="1" stop-color="#93aabb"/></radialGradient></defs>
+<path fill="#1d3140" d="M3 40C5 21 22 5 43 5c8 0 14 2.500 18 6.500-6-1.200-12-.9-18 1.100C27 18 14 28 3 40Z"/>
+<path fill="#1d3140" d="M3 43c5 11 17 17 31 17 13 0 23-5.500 27-14-7 3.800-15 5.600-24 5.200C24 50.600 12 48 3 43Z"/>
+<circle cx="42" cy="31.500" r="12" fill="url(#mp)" stroke="#1d3140" stroke-width="1.800"/></svg>`;
+for (const l of document.querySelectorAll('.logo')) l.innerHTML = MARK + '<span>Panthalassa</span>';
+PX.clock($('#clock'));
+
+// ---- layout, in design pixels (1080 or more of them from top to bottom) ------------------------
+const L = {};
+const layout = () => {
+  L.w = innerWidth / PX.u; L.h = innerHeight / PX.u;
+  L.x = L.w / 2; L.y = L.h * 0.402; L.R = L.h * 0.297; L.base = L.h * 0.735;
+  $('#title').style.top = (L.base + 28) / 10 + 'rem';
+};
+const sx = (x) => (x - L.w / 2) / L.h, sy = (y) => 1 - y / L.h, sr = (r) => r / L.h;
+const spring = (o, to, k, c, dt) => { o.v += ((to - o.x) * k - o.v * c) * dt; o.x += o.v * dt; };
+
+// ---- WebGL -------------------------------------------------------------------------------------
+function program(canvas, body, alpha) {
+  const gl = canvas.getContext('webgl2', { alpha, antialias: false, premultipliedAlpha: true, powerPreference: 'high-performance' });
+  const pr = gl.createProgram();
+  const add = (type, src) => {
+    const s = gl.createShader(type);
+    gl.shaderSource(s, src); gl.compileShader(s);
+    if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) console.error(gl.getShaderInfoLog(s));
+    gl.attachShader(pr, s);
+  };
+  add(gl.VERTEX_SHADER, '#version 300 es\nvoid main(){vec2 p=vec2(gl_VertexID==1?3.:-1.,gl_VertexID==2?3.:-1.);gl_Position=vec4(p,0,1);}');
+  add(gl.FRAGMENT_SHADER, $('#common').textContent + body);
+  gl.linkProgram(pr); gl.useProgram(pr);
+  const loc = {};
+  const u = (n) => (n in loc ? loc[n] : (loc[n] = gl.getUniformLocation(pr, n)));
+  const g = {
+    gl, f: (n, ...v) => gl['uniform' + v.length + 'f'](u(n), ...v), i: (n, v) => gl.uniform1i(u(n), v),
+    v4: (n, a) => gl.uniform4fv(u(n), a), v3: (n, a) => gl.uniform3fv(u(n), a), m3: (n, a) => gl.uniformMatrix3fv(u(n), false, a),
+    draw: () => gl.drawArrays(gl.TRIANGLES, 0, 3),
+    size() {
+      const r = Math.min(devicePixelRatio || 1, 1.25);
+      canvas.width = Math.round(innerWidth * r); canvas.height = Math.round(innerHeight * r);
+      gl.viewport(0, 0, canvas.width, canvas.height);
+      g.f('uRes', canvas.width, canvas.height);
+    },
+  };
+  gl.bindTexture(gl.TEXTURE_2D_ARRAY, gl.createTexture());
+  gl.texStorage3D(gl.TEXTURE_2D_ARRAY, 8, gl.RGBA8, 256, 384, PX.games.length);
+  gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  return g;
+}
+const A = program($('#gl'), $('#scene').textContent, false);
+const B = program($('#over'), $('#top').textContent, true);
+
+// ---- covers --------------------------------------------------------------------------------------
+PX.games.forEach((g, i) => {
+  g.n = i;
+  g.el = document.createElement('div');
+  g.el.className = 'cv';
+  g.img = new Image(); g.img.alt = g.title; g.img.src = g.cover; g.img.draggable = false;
+  g.el.append(g.img);
+  g.el.onclick = () => { const k = row.games.indexOf(g); if (k >= 0 && rowView()) { focusRow(k); act('a'); } };
+  $('#row').append(g.el);
+});
+const artReady = Promise.all(PX.games.map(async (g) => {
+  await g.img.decode();
+  const c = document.createElement('canvas'); c.width = 256; c.height = 384;
+  c.getContext('2d').drawImage(g.img, 0, 0, 256, 384);
+  for (const { gl } of [A, B]) gl.texSubImage3D(gl.TEXTURE_2D_ARRAY, 0, 0, 0, g.n, 256, 384, 1, gl.RGBA, gl.UNSIGNED_BYTE, c);
+})).then(() => { for (const { gl } of [A, B]) gl.generateMipmap(gl.TEXTURE_2D_ARRAY); });
+
+// ---- state -----------------------------------------------------------------------------------------
+const S = { view: PX.view === 'details' ? 'home' : PX.view, shelf: 0, sys: PX.systems.indexOf(PX.shelves[0].games[0].system), from: 'home', btn: 0, opt: -1, busy: false, queued: null };
+let row = null, game = null;
+const rowView = () => S.view === 'home' || S.view === 'system';
+const makeRow = (games) => ({ games, f: 0, x: 0, v: 0, wrap: games.length >= 5 });
+const homeRows = PX.shelves.map((s) => makeRow(s.games));
+const favs = new Set(PX.shelves[1].games);
+row = homeRows[0];
+
+const M = { x: S.view === 'systems' ? 1 : 0, v: 0 };          // 0 the great pearl, 1 the necklace
+const show = { x: 1, v: 0 };                                  // the row of covers
+const lean = { x: 0, v: 0 }, lift = { x: 0, v: 0 };           // the great pearl rocks
+const pill = [0, 0, 0, 0].map(() => ({ x: 0, v: 0 }));
+let rot = [1, 0, 0, 0, 1, 0, 0, 0, 1], filmX = 0, lit = 1, spread = 0, det = 0, press = 0;
+const over = { c: 0, dark: 0, band: null, play: null };
+
+function turnPearl(ax, ay, az, a) {
+  const c = Math.cos(a), s = Math.sin(a), t = 1 - c;
+  const r = [t * ax * ax + c, t * ax * ay + s * az, t * ax * az - s * ay, t * ax * ay - s * az, t * ay * ay + c, t * ay * az + s * ax, t * ax * az + s * ay, t * ay * az - s * ax, t * az * az + c];
+  const m = rot, o = [];
+  for (let i = 0; i < 3; i++) for (let j = 0; j < 3; j++) o[i * 3 + j] = r[j] * m[i * 3] + r[3 + j] * m[i * 3 + 1] + r[6 + j] * m[i * 3 + 2];
+  // Rounding slowly skews the matrix; straighten it.
+  const n = (k) => { const q = Math.hypot(o[k], o[k + 1], o[k + 2]); o[k] /= q; o[k + 1] /= q; o[k + 2] /= q; };
+  n(0); const d = o[0] * o[3] + o[1] * o[4] + o[2] * o[5];
+  for (let j = 0; j < 3; j++) o[3 + j] -= d * o[j];
+  n(3); o[6] = o[1] * o[5] - o[2] * o[4]; o[7] = o[2] * o[3] - o[0] * o[5]; o[8] = o[0] * o[4] - o[1] * o[3];
+  rot = o;
+}
+
+// ---- tweens ------------------------------------------------------------------------------------------
+const tweens = new Set();
+const tween = (d, fn, done) => { const t = { t: 0, d: reduce ? d * 0.5 : d, fn, done }; tweens.add(t); return t; };
+const inOut = (x) => (x < 0.5 ? 4 * x * x * x : 1 - (2 - 2 * x) ** 3 / 2);
+
+// ---- the necklace: Verlet chain, 19 pearls between two ends beyond the screen -------------------------
+const N = PX.systems.length;
+const rgb = (h) => { const c = [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16) / 255), m = Math.max(...c); return c.map((v) => v / m); };
+const chain = {
+  x: new Float64Array(N + 2), y: new Float64Array(N + 2), px: new Float64Array(N + 2), py: new Float64Array(N + 2),
+  r: PX.systems.map((s) => ({ x: 26 + Math.sqrt(s.count) * 6, v: 0, base: 26 + Math.sqrt(s.count) * 6 })), rest: 0,
+};
+const tints = PX.systems.map((s) => rgb(s.color));
+const BIG = 116;
+function hang() {
+  const x0 = -70, x1 = L.w + 70, y0 = 170, span = x1 - x0, sag = L.h - 170 - 285;
+  for (let i = 0; i < N + 2; i++) {
+    const t = i / (N + 1), q = t * 2 - 1;
+    chain.x[i] = chain.px[i] = lerp(x0, x1, t); chain.y[i] = chain.py[i] = y0 + sag * (1 - q * q);
+  }
+  chain.len = span * (1 + (8 / 3) * (sag / span) ** 2 - 6.4 * (sag / span) ** 4);
+  for (let i = 0; i < 2400; i++) chainStep(1 / 240, 0.97);
+}
+function chainStep(h, damp) {
+  const { x, y, px, py, r } = chain;
+  let used = 0;
+  for (let i = 0; i < N; i++) {
+    spring(r[i], S.view === 'systems' && i === S.sys ? BIG : r[i].base, 150, 15, h);
+    used += 2 * r[i].x;
+  }
+  const endA = 190 + r[0].x * 1.1, endB = 190 + r[N - 1].x * 1.1, gap = (chain.len - endA - endB - used + r[0].x + r[N - 1].x) / (N - 1);
+  for (let i = 1; i <= N; i++) {
+    const vx = (x[i] - px[i]) * damp, vy = (y[i] - py[i]) * damp;
+    px[i] = x[i]; py[i] = y[i];
+    x[i] += vx + (reduce ? 0 : Math.sin(time * 0.7 + i * 0.35) * 16) * h * h; y[i] += vy + 2200 * h * h;
+  }
+  for (let k = 0; k < 14; k++) for (let j = 0; j <= N; j++) {
+    const i = k & 1 ? N - j : j;
+    const len = i === 0 ? endA : i === N ? endB : r[i - 1].x + r[i].x + gap;
+    const dx = x[i + 1] - x[i], dy = y[i + 1] - y[i], d = Math.hypot(dx, dy) || 1;
+    const wa = i === 0 ? 0 : i - 1 === S.sys ? 0.45 : 1, wb = i === N ? 0 : i === S.sys ? 0.45 : 1;
+    const e = ((d - len) / d / (wa + wb));
+    x[i] += dx * e * wa; y[i] += dy * e * wa; x[i + 1] -= dx * e * wb; y[i + 1] -= dy * e * wb;
+  }
+}
+const push = (vx, vy = 0) => { for (let i = 1; i <= N; i++) { const f = Math.exp(-(((i - 1 - S.sys) / 4) ** 2)) * 0.8 + 0.2; chain.px[i] -= (vx * f) / 240; chain.py[i] -= (vy * f) / 240; } };
+
+// ---- text ----------------------------------------------------------------------------------------------
+const swap = (el, dir, html) => {
+  el.innerHTML = html;
+  el.getAnimations().forEach((a) => a.cancel());
+  el.animate([{ opacity: 0, translate: `${dir * 3}rem 0` }, { opacity: 1, translate: '0 0' }], { duration: reduce ? 120 : 340, easing: 'cubic-bezier(.2,.8,.2,1)' });
+};
+const focused = () => row.games.length && row.games[mod(row.f, row.games.length)];
+function rowText(dir) {
+  const g = focused(), s = PX.systems[S.sys];
+  swap($('#title'), dir, g
+    ? `<h1>${g.title}</h1><p><b>${g.system.name}</b><span>${g.playtime} played</span><span>${/\d/.test(g.last) ? 'Last played ' + g.last : 'Played ' + g.last.toLowerCase()}</span></p>`
+    : `<h1>No covers here yet</h1><p><span>${s.count === 1 ? 'The one Game' : `The ${s.count} Games`} for ${s.name} will stand here once ${s.count === 1 ? 'it has its picture' : 'they have their pictures'}.</span></p>`);
+}
+$('#shelves').innerHTML = PX.shelves.map((s) => `<p>${s.name}</p>`).join('');
+$('#shelves').childNodes.forEach((p, i) => (p.onclick = () => { if (S.view === 'home' && !S.busy && i !== S.shelf) turnTo(i); }));
+function shelfText() {
+  const sys = S.view === 'system', s = PX.systems[S.sys];
+  $('#shelves').style.display = sys ? 'none' : '';
+  $('#sysHead').style.display = sys ? '' : 'none';
+  $('#sysHead h2').textContent = s.name;
+  $('#sysHead p').innerHTML = `${s.count} ${s.count === 1 ? 'Game' : 'Games'}`;
+  $('#shelves').childNodes.forEach((p, i) => {
+    p.className = i === S.shelf ? 'on' : '';
+    p.style.transform = `translateY(${i * 4.6 + (i > S.shelf ? 0.8 : 0)}rem) scale(${i === S.shelf ? 1 : 0.58})`;
+  });
+}
+const sysPos = { x: 0, y: 0, w: 0, h: 0, set: false };
+function sysText(dir) {
+  const s = PX.systems[S.sys], el = $('#sysText');
+  swap(el, dir, `<h1>${s.name}</h1><p>${s.maker}, ${s.year}<b>${s.count} ${s.count === 1 ? 'Game' : 'Games'}</b></p>`);
+  sysPos.side = S.sys < 5 ? -1 : S.sys > N - 6 ? 1 : 0;
+  el.style.textAlign = ['left', 'center', 'right'][sysPos.side + 1];
+  sysPos.w = el.offsetWidth / PX.u; sysPos.h = el.offsetHeight / PX.u; sysPos.set = false;
+}
+function placeSysText(dt) {
+  const i = S.sys + 1, x = chain.x[i], y = chain.y[i], p = sysPos;
+  let tx, ty;
+  if (p.side === 0) { tx = clamp(x, L.x - 210, L.x + 210) - p.w / 2; ty = y - BIG - 46 - p.h; }
+  else { tx = p.side < 0 ? x + BIG + 60 : x - BIG - 60 - p.w; ty = y - p.h / 2 - 34; }
+  if (!p.set) { p.x = tx; p.y = ty; p.set = true; }
+  p.x = PX.follow(p.x, tx, 7, dt); p.y = PX.follow(p.y, ty, 7, dt);
+  $('#sysText').style.transform = `translate3d(${p.x * PX.u}px,${p.y * PX.u}px,0)`;
+}
+
+const options = [
+  ['Favorite', () => (favs.has(game) ? 'Yes' : 'No'), () => favs.has(game) ? favs.delete(game) : favs.add(game)],
+  ['Start from', () => (game.fresh ? 'The beginning' : 'Where you left off'), () => (game.fresh = !game.fresh)],
+  ['Picture', () => (game.soft ? 'Soft' : 'Sharp'), () => (game.soft = !game.soft)],
+];
+let slots = [], beads = [];
+function detailsText() {
+  const n = parseInt(game.states) || 0;
+  $('#dcover img').src = game.cover;
+  $('#dbody h1').textContent = game.title;
+  $('#dsub').innerHTML = `<b>${game.system.name}</b>${game.system.maker}, ${game.year}`;
+  $('#facts').innerHTML = [
+    ['Playtime', game.playtime], ['Last played', game.last], ['Save states', `<em></em><em></em><em></em>`],
+    ['Size', game.size], ['Core', game.core], ['Released', game.year],
+  ].map(([a, b]) => `<div><span>${a}</span><b>${b}</b></div>`).join('');
+  $('#facts').filled = n;
+  optText();
+  measure(); aim(true);
+}
+const optText = () => {
+  $('#opts').innerHTML = options.map(([a, b]) => `<div><span>${a}</span><b>${b()}</b></div>`).join('');
+  [...$('#opts').children].forEach((d, i) => (d.onclick = () => { S.opt = i; act('a'); }));
+};
+const rect = (el) => { const r = el.getBoundingClientRect(), u = PX.u; return [sx((r.left + r.width / 2) / u), sy((r.top + r.height / 2) / u), sr(r.width / 2 / u), sr(r.height / 2 / u)]; };
+function measure() {
+  const btns = [...document.querySelectorAll('.btn')].map(rect), st = [...document.querySelectorAll('#facts em')].map(rect);
+  const n = $('#facts').filled;
+  slots = [...btns, ...st.slice(n)]; beads = st.slice(0, n);
+}
+function aim(now) {
+  const r = rect(S.opt >= 0 ? $('#opts').children[S.opt] : document.querySelectorAll('.btn')[S.btn]);
+  pill.forEach((p, i) => { p.to = r[i]; if (now) (p.x = r[i]), (p.v = 0); });
+}
+
+// ---- moves between places ----------------------------------------------------------------------------------
+function setView(v) {
+  S.view = v;
+  const box = v === 'system' ? 'home' : v;
+  for (const id of ['home', 'systems', 'details']) $('#' + id).classList.toggle('on', id === box);
+  if (v !== 'details') {
+    const tab = v === 'home' ? 0 : 1, tabs = document.querySelectorAll('.tabs span');
+    tabs.forEach((t, i) => t.classList.toggle('on', i === tab));
+    $('#bead').style.transform = `translateX(${tabs[tab].offsetLeft + tabs[tab].offsetWidth / 2}px)`;
+  }
+  $('#hintA').textContent = v === 'details' ? 'Select' : 'Open';
+}
+const free = () => { S.busy = false; const q = S.queued; S.queued = null; if (q) act(q); };
+
+function focusRow(k) {
+  const n = row.games.length, now = mod(row.f, n);
+  let d = k - now;
+  if (row.wrap) { if (d > n / 2) d -= n; if (d < -n / 2) d += n; }
+  if (d) moveRow(d);
+}
+function moveRow(d) {
+  const n = row.games.length;
+  if (!n || (!row.wrap && (row.f + d < 0 || row.f + d >= n))) { lean.v += d * 260; return; }
+  row.f += d; row.v += d * 1.6; lean.v += d * 210;
+  rowText(d);
+}
+// The page of nacre rolls over the screen; what lies below it changes while it is covered.
+function turnPage(dir, change) {
+  if (over.band) { over.band.finish(); }
+  const b = { x: -9, done: false };
+  b.finish = () => { if (!b.done) { b.done = true; change(); show.x = 0.55; show.v = 0; } };
+  over.band = b;
+  b.tw = tween(0.82, (t) => {
+    const e = lerp(t, smooth(t), 0.75);
+    b.x = dir > 0 ? lerp(-0.75, 1.72, e) : lerp(1.72, -0.75, e);
+    turnPearl(1, 0, 0, -dir * 0.05);
+    if (t > 0.49) b.finish();
+  }, () => { if (over.band === b) over.band = null; });
+}
+function turnTo(i) {
+  const dir = Math.sign(i - S.shelf);
+  S.shelf = i;
+  shelfText();
+  turnPage(dir, () => { if (S.view === 'home') { row = homeRows[S.shelf]; rowText(0); } });
+}
+function moveShelf(d) {
+  if (S.view !== 'home' || !PX.shelves[S.shelf + d]) { lift.v += d * 240; return; }
+  turnTo(S.shelf + d);
+}
+function moveSys(d) {
+  const to = clamp(S.sys + d, 0, N - 1);
+  if (to === S.sys) { push(d * 420); return; }
+  S.sys = to;
+  push(-d * 300, 60);
+  if (reduce) for (let i = 0; i < 700; i++) chainStep(1 / 240, 0.96);
+  sysText(d);
+}
+function toSystems() {
+  if (S.view === 'home' && focused()) S.sys = PX.systems.indexOf(focused().system);
+  setView('systems');
+  push(240, 500);
+  sysText(0);
+}
+function openSystem() {
+  row = makeRow(PX.gamesOf(PX.systems[S.sys].id));
+  show.x = 0; show.v = 0;
+  setView('system'); shelfText(); rowText(0);
+}
+function toHome() {
+  const put = () => { setView('home'); row = homeRows[S.shelf]; shelfText(); rowText(0); };
+  if (S.view === 'system') turnPage(-1, put); else { put(); show.x = 0; show.v = 0; }
+}
+function openDetails(g) {
+  if (!g) { lean.v += 200; return; }
+  game = g; S.from = S.view; S.btn = 0; S.opt = -1; S.busy = true;
+  if (over.band) { over.band.finish(); tweens.delete(over.band.tw); over.band = null; }
+  document.body.classList.remove('opting');
+  tween(0.62, (t) => { over.c = inOut(t); }, () => {
+    $('#row').style.display = 'none';
+    detailsText(); setView('details');
+    det = 1; over.c = 0;
+    $('#dcover').animate([{ opacity: 0, translate: '-5rem 0' }, { opacity: 1, translate: '0 0' }], { duration: reduce ? 150 : 620, easing: 'cubic-bezier(.15,.9,.25,1)' });
+    free();
+  });
+}
+function closeDetails(then) {
+  S.busy = true;
+  over.c = 1; det = 0;
+  setView(S.from); shelfText();
+  $('#row').style.display = '';
+  if (then) then();
+  tween(0.72, (t) => { over.c = 1 - inOut(t); }, () => { over.c = 0; free(); });
+}
+function play() {
+  S.busy = true; press = 1; document.body.classList.add('play');
+  const p = (over.play = { x: pill[0].x, y: pill[1].x, r: 0, k: 0 }), x0 = p.x, y0 = p.y;
+  $('#starting').textContent = `Starting ${game.title}`;
+  const far = Math.hypot(L.w / L.h, 1) * 1.02;
+  tween(0.85, (t) => { const e = t * t * (1.7 - 0.7 * t); p.r = lerp(pill[3].x * 0.6, far, e); p.k = smooth(clamp(t * 1.5, 0, 1)); p.x = lerp(x0, 0, e); p.y = lerp(y0, 0.5, e); if (t > 0.55) $('#starting').classList.add('on'); }, () =>
+    tween(0.95, () => {}, () => {
+      $('#starting').classList.remove('on'); document.body.classList.remove('play');
+      tween(0.6, (t) => { const e = 1 - (1 - t) ** 3; p.r = lerp(far, 0.001, e); p.k = 1 - e * 0.6; p.x = lerp(0, x0, e); p.y = lerp(0.5, y0, e); }, () => { over.play = null; free(); });
+    }));
+}
+
+// ---- input ------------------------------------------------------------------------------------------------------
+let introOn = false, endIntro = () => {};
+function act(a) {
+  if (introOn) { endIntro(); return; }
+  if (S.busy) { S.queued = a; return; }
+  const v = S.view;
+  if (a === 'l1' || a === 'r1') {
+    const go = v === 'home' || (v === 'details' && S.from === 'home') ? toSystems : toHome;
+    if (v === 'details') closeDetails(go); else go();
+    return;
+  }
+  const h = a === 'left' ? -1 : a === 'right' ? 1 : 0, y = a === 'up' ? -1 : a === 'down' ? 1 : 0;
+  if (v === 'home' || v === 'system') {
+    if (h) moveRow(h);
+    if (y) moveShelf(y);
+    if (a === 'a') openDetails(focused());
+    if (a === 'b') { if (v === 'system') { setView('systems'); sysText(0); push(0, 400); } else if (S.shelf) turnTo(0); else lean.v -= 160; }
+  } else if (v === 'systems') {
+    if (h) moveSys(h);
+    if (y) moveSys(S.sys < N / 2 ? y : -y);
+    if (a === 'a') openSystem();
+    if (a === 'b') toHome();
+  } else {
+    if (S.opt >= 0) {
+      if (y) S.opt = clamp(S.opt + y, -1, options.length - 1);
+      if (a === 'a' || h) { options[S.opt][2](); optText(); press = 1; }
+      if (a === 'b') S.opt = -1;
+      if (S.opt < 0) document.body.classList.remove('opting');
+    } else {
+      if (h) S.btn = clamp(S.btn + h, 0, 1);
+      if (a === 'b') return closeDetails();
+      if (a === 'a' && S.btn === 0) return play();
+      if (a === 'a' || (y > 0 && S.btn === 1)) { S.opt = 0; press = 1; document.body.classList.add('opting'); }
+    }
+    aim();
+  }
+}
+PX.input(act);
+document.querySelectorAll('.btn').forEach((b, i) => {
+  b.onclick = () => { if (S.busy) return; S.opt = -1; document.body.classList.remove('opting'); S.btn = i; aim(); act('a'); };
+});
+document.querySelectorAll('.tabs span').forEach((t) => (t.onclick = () => { if ((t.dataset.s === 'home') !== (S.view === 'home') || S.view === 'details') act('r1'); }));
+
+// Hover focuses only when the mouse itself moves, so that a sliding row cannot run away under a resting pointer.
+let hoverAt = 0, mx = -1, my = -1;
+const pearlAt = (e) => { const x = e.clientX / PX.u, y = e.clientY / PX.u; for (let i = 0; i < N; i++) if (Math.hypot(x - chain.x[i + 1], y - chain.y[i + 1]) < chain.r[i].x + 8) return i; return -1; };
+addEventListener('mousemove', (e) => {
+  if (Math.hypot(e.clientX - mx, e.clientY - my) < 6 || introOn || S.busy) return;
+  mx = e.clientX; my = e.clientY;
+  if (S.view === 'systems') { const i = pearlAt(e); if (i >= 0 && i !== S.sys) moveSys(i - S.sys); return; }
+  if (S.view === 'details') {
+    const b = e.target.closest('.btn'), o = e.target.closest('#opts div');
+    if (b && S.opt < 0 && S.btn !== +b.dataset.b) { S.btn = +b.dataset.b; aim(); }
+    if (o && S.opt >= 0) { const i = [...$('#opts').children].indexOf(o); if (i !== S.opt) { S.opt = i; aim(); } }
+    return;
+  }
+  if (performance.now() - hoverAt < 480) return;
+  const c = e.target.closest('.cv'), k = c ? row.games.findIndex((g) => g.el === c) : -1;
+  if (k >= 0 && k !== mod(row.f, row.games.length)) { hoverAt = performance.now(); focusRow(k); }
+});
+addEventListener('click', (e) => { if (introOn) return endIntro(); if (S.view === 'systems' && !S.busy) { const i = pearlAt(e); if (i >= 0) { if (i !== S.sys) moveSys(i - S.sys); act('a'); } } });
+
+// ---- the frame ------------------------------------------------------------------------------------------------------
+let time = 0, acc = 0, lastX = null, lastRow = null;
+const uP = new Float32Array(80), uTint = new Float32Array(60), uCov = new Float32Array(40), uSlot = new Float32Array(24);
+
+function placeRow(dt) {
+  const n = row.games.length;
+  if (lastRow !== row) { row.x = row.f; row.v = 0; lastRow = row; lastX = null; for (const g of PX.games) g.el.style.visibility = 'hidden'; }
+  spring(row, row.f, 95, 15.5, dt);
+  if (lastX !== null) {
+    const step = (row.x - lastX) * (L.R + 125);
+    turnPearl(0, 0, 1, -step / L.R); filmX += step * 0.0004;
+  }
+  lastX = row.x;
+  const a = clamp(show.x, 0, 1);
+  let c = 0;
+  row.games.forEach((g, i) => {
+    let o = i - row.x;
+    if (row.wrap) o = mod(o + n / 2, n) - n / 2;
+    const s = Math.sign(o), q = Math.abs(o);
+    const near = 1 - smooth(Math.min(q, 1));
+    const dx = s * (212 * q + (L.R - 87) * (1 - Math.exp(-2.4 * q)) / 0.9093) * (1 + (1 - show.x) * 0.5);
+    const seen = Math.abs(dx) < L.w / 2 + 130 && a > 0.01;
+    g.el.style.visibility = seen ? 'visible' : 'hidden';
+    if (!seen) return;
+    const size = 0.735 + 0.265 * near, x = L.x + dx + lean.x * 0.3 * near;
+    const base = L.base - (1 - near) * 44 - 66 * (dx / 900) ** 2 + (1 - show.x) * 90;
+    const bob = near * (reduce ? 0 : Math.sin(time * 1.1) * 4) - near * 6;
+    const fade = row.wrap ? clamp((n / 2 - q) * 3, 0, 1) : 1, turn = -s * 17 * (1 - near);
+    g.el.style.opacity = a * fade;
+    g.el.style.zIndex = 100 - Math.round(q * 10);
+    g.el.style.transform = `translate3d(${(x - 128) * PX.u}px,${(base + bob - 384) * PX.u}px,0) perspective(130rem) rotateY(${turn}deg) scale(${size})`;
+    if (c < 10 && fade > 0.5) uCov.set([sx(x), sy(base), sr(128 * size * (1 - 0.05 * (1 - near))), g.n], 4 * c++);
+  });
+  return c;
+}
+
+function frame(dt, now) {
+  time = reduce ? 3 : now;
+  for (const t of [...tweens]) { t.t += dt; const e = Math.min(t.t / t.d, 1); t.fn(e); if (e >= 1) { tweens.delete(t); if (t.done) t.done(); } }
+
+  const inSys = S.view === 'systems' || (S.view === 'details' && S.from === 'systems');
+  spring(M, inSys ? 1 : 0, reduce ? 160 : 62, reduce ? 26 : 13.5, dt);
+  if (!inSys && Math.abs(M.x) < 0.002 && Math.abs(M.v) < 0.01) M.x = M.v = 0;
+  spring(show, inSys || introOn ? 0 : 1, 70, inSys ? 22 : 14.5, dt);
+  spring(lean, 0, 70, 7.5, dt); spring(lift, 0, 80, 8, dt);
+  if (M.x > 0 || inSys) for (acc = Math.min(acc + dt, 0.05); acc > 1 / 240; acc -= 1 / 240) chainStep(1 / 240, reduce ? 0.96 : 0.9915);
+  const covers = det ? 0 : placeRow(dt);
+  if (S.view === 'systems') placeSysText(dt);
+
+  A.f('uT', time); A.f('uDet', det); A.f('uLit', lit); A.f('uSpread', spread);
+  A.f('uFilm', time * 0.012 + filmX); A.f('uSide', filmX * 1.6);
+  if (det) {
+    for (const p of pill) spring(p, p.to, 230, 23, dt);
+    press = PX.follow(press, 0, 7, dt);
+    const k = 1 - 0.07 * Math.sin(Math.min(press, 1) * Math.PI);
+    A.f('uPill', pill[0].x, pill[1].x, pill[2].x * (1 - 0.02 * press), pill[3].x * k); A.f('uRing', 1);
+    slots.forEach((s, i) => uSlot.set(s, i * 4));
+    A.i('uS', S.opt >= 0 ? 2 : slots.length); A.v4('uSlot', uSlot);
+    beads.forEach((s, i) => uP.set([s[0], s[1], s[3], 0], i * 4));
+    A.i('uN', S.opt >= 0 ? 0 : beads.length); A.v4('uP', uP);
+  } else {
+    const m = M.x, k = S.sys, all = m > 0;
+    const tintHome = S.view === 'system' ? 0.10 : 0;
+    const hx = L.x + lean.x, hy = L.y + lift.x + (reduce ? 0 : Math.sin(time * 0.6) * 1.5);
+    let n = 0;
+    for (let i = 0; i < N; i++) {
+      if (!all && i !== k) continue;
+      const hero = i === k, cx = chain.x[i + 1], cy = chain.y[i + 1], cr = chain.r[i].x;
+      const drop = (1 - Math.min(m, 1.05)) * L.h * 1.25;
+      const x = hero ? lerp(hx, cx, m) : cx, y = hero ? lerp(hy, cy, m) : cy - drop, r = hero ? Math.max(8, lerp(L.R, cr, m)) : cr;
+      uP.set([sx(x), sy(y), sr(r), hero ? lerp(tintHome, 0.22, clamp(m, 0, 1)) : 0.20], n * 4);
+      uTint.set(tints[i], n * 3);
+      if (hero) A.i('uHero', n);
+      n++;
+    }
+    const drop = (1 - Math.min(m, 1.05)) * L.h * 1.25;
+    A.f('uEnd', sx(chain.x[0]), sy(chain.y[0] - drop), sx(chain.x[N + 1]), sy(chain.y[N + 1] - drop));
+    A.i('uN', n); A.v4('uP', uP); A.v3('uTint', uTint); A.m3('uRot', new Float32Array(rot));
+    A.f('uMix', clamp(m, 0, 1)); A.i('uC', covers); A.v4('uCov', uCov); A.f('uRowA', clamp(show.x, 0, 1));
+  }
+  A.draw();
+
+  const on = over.c > 0 || over.band || over.play;
+  $('#over').style.visibility = on ? 'visible' : 'hidden';
+  if (on) {
+    B.f('uT', time); B.f('uFilm', time * 0.012 + filmX); B.f('uLit', 1); B.f('uC', over.c); B.f('uDark', over.dark);
+    if (over.band) B.f('uBand', over.band.x, 0.47, 1); else B.f('uBand', 0, 0, 0);
+    if (over.play) { B.f('uPlay', over.play.x, over.play.y, over.play.r, game.n); B.f('uPK', over.play.k); } else B.f('uPlay', 0, 0, 0, 0);
+    B.draw();
+  }
+}
+
+// ---- start --------------------------------------------------------------------------------------------------------------
+function resize() {
+  layout(); A.size(); B.size(); hang();
+  setView(S.view); shelfText();
+  if (S.view === 'details') { measure(); aim(true); }
+  if (S.view === 'systems') sysText(0);
+}
+function intro() {
+  introOn = true; lit = 0; show.x = 0; over.c = 0.985; over.dark = 1;
+  const word = $('#intro'), all = [];
+  const step = (d, fn, done) => all.push(tween(d, fn, done));
+  let wordA = null;
+  endIntro = () => {
+    if (!introOn) return;
+    introOn = false; all.forEach((t) => tweens.delete(t));
+    over.c = over.dark = 0; lit = 1; show.x = 0; show.v = 0;
+    if (wordA) wordA.cancel();
+    word.animate([{ opacity: word.style.opacity || 0 }, { opacity: 0 }], 200); word.style.opacity = 0;
+    document.body.classList.remove('wait'); rowText(0);
+  };
+  // A slit of light, then the shell opens.
+  step(2.0, (t) => {
+    const s = clamp((t - 0.16) / 0.72, 0, 1);
+    over.c = 1 - (0.012 * smooth(clamp(t / 0.16, 0, 1)) + 0.988 * inOut(s)); over.dark = 1 - smooth(clamp((t - 0.30) / 0.5, 0, 1));
+    lit = smooth(clamp((t - 0.55) / 0.45, 0, 1));
+    turnPearl(0.3, 0.95, 0, 0.006);
+  }, () => { over.c = 0; });
+  step(1.35, () => {}, () => {
+    word.style.opacity = 1;
+    wordA = word.animate([{ opacity: 0, translate: '0 2.4rem' }, { opacity: 1, translate: '0 0' }], { duration: 650, easing: 'cubic-bezier(.2,.8,.2,1)' });
+  });
+  step(2.9, () => {}, () => endIntro());
+}
+Promise.all([document.fonts.load('300 40px Overpass'), artReady]).then(() => {
+  resize(); addEventListener('resize', resize);
+  rowText(0);
+  if (S.view === 'systems') show.x = 0;
+  if (PX.view === 'details') { game = focused(); detailsText(); setView('details'); det = 1; $('#row').style.display = 'none'; }
+  if (PX.skipIntro) document.body.classList.remove('wait'); else intro();
+  PX.loop(frame);
+});
+</script>
+</body>
+</html>

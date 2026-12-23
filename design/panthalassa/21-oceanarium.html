@@ -1,0 +1,837 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Panthalassa: Oceanarium</title>
+<!--
+  Oceanarium: you stand in the dark hall of a great public aquarium in front of one curved window. Games are slabs of
+  clear acrylic hanging on cables in the tank, one window panel per Game; a manta, a school and a whale shark pass behind.
+  Systems are a colonnade of 19 lit column tanks, each with its own species. Details is your nose against the glass.
+  Palette: tank #021F4D / #034C9E / #4DC7F7, hall #04101F, satin acrylic #EAF7FF, ink #052B52, lit edge #BFF1FF.
+  Font: Schibsted Grotesk (variable 400-900) only.
+  SDL3: needs SDL_GPU with four small shaders (water, animals, acrylic with one refraction ray, final glass and hall
+  pass), 4x MSAA and one mip-mapped copy of the frame for the frosted panel and the floor. Animals are plain meshes
+  bent in the vertex shader. Text and visitors are flat textures. The most work of the three aqua designs, none exotic.
+-->
+<script src="shared/core.js"></script>
+<style>
+@font-face{font-family:"Schibsted Grotesk";font-weight:400 900;font-display:block;src:url("fonts/schibsted-grotesk-latin.woff2") format("woff2")}
+*{box-sizing:border-box;margin:0}
+html,body{height:100%;overflow:hidden;background:#04101f}
+body{font:500 2.4rem/1.25 "Schibsted Grotesk",sans-serif;color:#fff;cursor:default;user-select:none;--ink:#052b52}
+#gl{position:fixed;inset:0;width:100vw;height:100vh;display:block}
+.f{position:fixed;transition:opacity .3s}
+.off{opacity:0!important;pointer-events:none}
+
+.logo{left:4.6rem;top:3.6rem;display:flex;align-items:center;gap:1.5rem;transform-origin:0 0;transition:transform 1.1s cubic-bezier(.6,0,.15,1),opacity .4s}
+.logo svg{width:6rem;height:5.4rem;display:block}
+.logo b{font-weight:700;font-size:3.7rem;line-height:1;letter-spacing:-.045em}
+.logo.big{transform:translate(calc(50vw - 46rem),calc(46vh - 12rem)) scale(2.75)}
+
+.nav{right:4.6rem;top:4.2rem;display:flex;align-items:center;gap:1.4rem;font-size:2.6rem;font-weight:600;letter-spacing:-.02em;line-height:1}
+.nav span{padding:.6rem .4rem;border-bottom:.35rem solid transparent;color:#d5ecfb;transition:color .3s,border-color .3s}
+.nav span.on{color:#fff;border-color:#fff;font-weight:750}
+.nav time{margin-left:3rem;font-weight:700;font-variant-numeric:tabular-nums}
+.k{display:inline-grid;place-items:center;height:3.2rem;min-width:3.2rem;border-radius:1.6rem;background:#fff;color:#04203f;font-size:1.9rem;font-weight:800;letter-spacing:0;line-height:1;flex:none}
+.k.s{border-radius:.7rem;padding:0 .7rem}
+.k svg{width:1.9rem;height:1.9rem;display:block}
+.hints{left:4.6rem;bottom:1.5rem;display:flex;gap:3.2rem;font-size:2.1rem;font-weight:600;line-height:1}
+.hints i{font-style:normal;display:flex;align-items:center;gap:1rem}
+
+/* the exhibit label, vinyl lettering on the window */
+.lab{left:4.6rem;bottom:calc(4.2vh + 17.6rem);width:46vw}
+.lab h1{font-weight:750;font-size:10.4rem;line-height:.93;letter-spacing:-.052em;margin-left:-.05em;text-wrap:balance}
+.lab p{margin-top:2.2rem;font-size:3.2rem;font-weight:500;letter-spacing:-.02em;line-height:1.3;display:flex;gap:3rem}
+.lab p b{font-weight:750}
+.lab p+p{margin-top:0;font-size:2.5rem;letter-spacing:-.01em}
+.swap{animation:swap .5s cubic-bezier(.2,.8,.2,1)}
+@keyframes swap{from{opacity:0;transform:translateX(var(--from,3rem))}}
+
+.levels{right:4.6rem;top:13.4rem;text-align:right;font-size:2.4rem;font-weight:550;letter-spacing:-.015em;line-height:1.05}
+.levels div{padding:.55rem 0;color:#d5ecfb;transform-origin:100% 50%;transition:transform .5s cubic-bezier(.2,.9,.2,1),color .3s}
+.levels .on{color:#fff;font-weight:800;transform:scale(1.32)}
+.levels.tank div:first-child{font-size:3.6rem;font-weight:750;color:#fff}
+
+.sysl{left:43.2vw;top:73.5vh}
+.sysl h1{font-weight:750;font-size:10rem;line-height:.95;letter-spacing:-.052em;margin-left:-.05em;white-space:nowrap}
+.sysl p{margin-top:1.4rem;font-size:3.2rem;letter-spacing:-.02em;display:flex;gap:3rem;white-space:nowrap}
+.sysl b{font-weight:750}
+
+/* facts printed on the satin sheet; the sheet itself is drawn by the glass shader */
+.panel{left:44vw;top:14vh;width:51.6vw;height:80vh;color:var(--ink);padding:4.6rem 5.4rem 3.6rem;display:flex;flex-direction:column}
+.panel h1{font-weight:780;font-size:8.8rem;line-height:.93;letter-spacing:-.052em;margin-left:-.05em;text-wrap:balance}
+.panel .by{font-size:3rem;letter-spacing:-.02em;margin-top:1.6rem;display:flex;gap:2.6rem}
+.panel .by b{font-weight:750}
+.act{display:flex;gap:1.8rem;margin-top:3.6rem}
+.act div{height:8.4rem;display:flex;align-items:center;justify-content:center;gap:1.8rem;border-radius:.8rem;font-size:3.4rem;font-weight:700;letter-spacing:-.025em;padding:0 3.4rem;
+  box-shadow:inset 0 0 0 .25rem #052b5280;transition:transform .35s cubic-bezier(.2,1.5,.4,1),background .15s,color .15s}
+.act div:first-child{min-width:27rem}
+.act svg{width:2.9rem;height:2.9rem}
+.act .on{color:#fff;transform:scale(1.07);background:linear-gradient(#0b6fcb,#064a97);box-shadow:inset 0 .2rem 0 #7fd3ff,inset 0 -.3rem 0 #04366f,0 1.4rem 2.4rem -.8rem #052b5299}
+.facts{margin-top:auto;padding-top:2rem}
+.facts div{display:flex;justify-content:space-between;align-items:center;height:5.3rem;border-top:.15rem solid #052b524d;font-size:2.5rem;letter-spacing:-.01em;padding:0 .2rem;transition:padding .25s,background .15s}
+.facts b{font-weight:750}
+.facts .on{background:#0757ab;color:#fff;padding:0 2rem;border-color:#0757ab}
+
+.crowd{position:fixed;left:0;bottom:4.2vh;width:0;height:0;will-change:transform}
+.crowd svg{position:absolute;left:0;bottom:-3.4rem;width:23.4rem;height:13.65rem;overflow:visible}
+/* the window's light wraps round each figure */
+.rim{stroke:#4fb4ea;stroke-width:1.3;stroke-linejoin:round;opacity:.55}
+#people{position:fixed;inset:0;pointer-events:none;transition:transform .9s cubic-bezier(.5,0,.2,1),opacity .5s}
+.diving{left:0;right:0;top:42vh;text-align:center;font-size:11rem;font-weight:750;letter-spacing:-.052em;line-height:1}
+</style>
+</head>
+<body>
+<canvas id="gl"></canvas>
+<div id="people"></div>
+<div class="f logo" id="logo"><svg viewBox="0 0 60 54"><path id="mark" fill="#fff" fill-rule="evenodd"/></svg><b>Panthalassa</b></div>
+<div class="f nav ui off"><i class="k s" style="font-style:normal">L1</i><span id="nH">Home</span><span id="nS">Systems</span><i class="k s" style="font-style:normal">R1</i><time id="clock"></time></div>
+<div class="f levels ui off" id="levels"></div>
+<div class="f lab ui off" id="lab"></div>
+<div class="f sysl ui off" id="sysl"></div>
+<div class="f panel ui off" id="panel"></div>
+<div class="f hints ui off" id="hints"></div>
+<div class="f diving off" id="diving"></div>
+
+<script>
+'use strict';
+const $ = (id) => document.getElementById(id), { clamp, lerp, rng } = PX, TAU = Math.PI * 2;
+const hex = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16) / 255);
+const mix3 = (a, b, t) => a.map((v, i) => lerp(v, b[i], t));
+const smooth = (a, b, x) => { x = clamp((x - a) / (b - a), 0, 1); return x * x * (3 - 2 * x); };
+// smooth curve through [x, y] pairs
+const spl = (...p) => (x) => {
+  const n = p.length; if (x <= p[0][0]) return p[0][1]; if (x >= p[n - 1][0]) return p[n - 1][1];
+  let i = 0; while (x > p[i + 1][0]) i++;
+  const m = (j) => (j <= 0 || j >= n - 1 ? (j <= 0 ? (p[1][1] - p[0][1]) / (p[1][0] - p[0][0]) : (p[n - 1][1] - p[n - 2][1]) / (p[n - 1][0] - p[n - 2][0])) : (p[j + 1][1] - p[j - 1][1]) / (p[j + 1][0] - p[j - 1][0]));
+  const h = p[i + 1][0] - p[i][0], t = (x - p[i][0]) / h, t2 = t * t, t3 = t2 * t;
+  return (2 * t3 - 3 * t2 + 1) * p[i][1] + (t3 - 2 * t2 + t) * h * m(i) + (3 * t2 - 2 * t3) * p[i + 1][1] + (t3 - t2) * h * m(i + 1);
+};
+
+// ================================================================== WebGL
+const cv = $('gl');
+const gl = cv.getContext('webgl2', { antialias: false, alpha: false, depth: false, powerPreference: 'high-performance' });
+const HEAD = `#version 300 es
+precision highp float;
+uniform float uT; uniform vec3 uCam; uniform vec3 uC0,uC1,uC2; uniform vec4 uPr; uniform vec2 uBeam;
+float h1(float n){return fract(sin(n*127.1)*43758.5453);}
+float n1(float x){float i=floor(x),f=fract(x);f=f*f*(3.-2.*f);return mix(h1(i),h1(i+1.),f);}
+float caus(vec2 p,float t){vec3 k=vec3(p,t);mat3 m=mat3(-2,-1,2,3,-2,1,1,2,2);
+  k=k*m*.5;float d=length(.5-fract(k));k=k*m*.4;d=min(d,length(.5-fract(k)));k=k*m*.3;d=min(d,length(.5-fract(k)));return pow(d,7.)*25.;}
+vec3 water(vec3 rd){
+  vec2 p=rd.xy/max(-rd.z,.05);
+  float h=p.y*1.55+uCam.y*.016;
+  vec3 c=mix(uC0,uC1,smoothstep(-.8,.1,h));c=mix(c,uC2,smoothstep(.02,1.25,h)*.75);
+  vec2 q=p-vec2(.1,.66);float a=q.x/(.3-q.y),l=length(q);
+  float s=n1(a*8.+uCam.x*.05+uT*.05)*n1(a*21.-uT*.09+uCam.x*.08+9.)+.35*n1(a*47.+uT*.1)*n1(a*6.-uT*.03);
+  c+=uC2*(smoothstep(.16,.95,s)*exp(-l*2.1)*.85+.30*exp(-l*l*7.));
+  float b=(p.x-uBeam.x)/(.075+(.4-p.y)*.09);
+  c+=uC2*uBeam.y*exp(-b*b)*(.18+.35*smoothstep(-.35,.4,p.y));
+  float m=max(c.g,c.b);if(m>.9)c=c*.9/m+(m-.9)*vec3(.34,.26,.2);
+  return c;}
+`;
+const VPROJ = `vec4 proj(vec3 w){vec3 p=w-uCam;const float n=.25,f=160.;return vec4(p.x*uPr.x-p.z*uPr.z,p.y*uPr.y-p.z*uPr.w,-(f+n)/(f-n)*p.z-2.*f*n/(f-n),-p.z);}`;
+const prog = (vs, fs) => {
+  const p = gl.createProgram();
+  for (const [t, s] of [[gl.VERTEX_SHADER, vs], [gl.FRAGMENT_SHADER, fs]]) {
+    const o = gl.createShader(t); gl.shaderSource(o, HEAD + s); gl.compileShader(o);
+    if (!gl.getShaderParameter(o, gl.COMPILE_STATUS)) console.error(gl.getShaderInfoLog(o));
+    gl.attachShader(p, o);
+  }
+  ['aP', 'aN', 'aC', 'aA', 'iA', 'iB'].forEach((n, i) => gl.bindAttribLocation(p, i, n));
+  gl.linkProgram(p);
+  if (!gl.getProgramParameter(p, gl.LINK_STATUS)) console.error(gl.getProgramInfoLog(p));
+  const u = {}; for (let i = 0; i < gl.getProgramParameter(p, gl.ACTIVE_UNIFORMS); i++) { const n = gl.getActiveUniform(p, i).name.replace('[0]', ''); u[n] = gl.getUniformLocation(p, n); }
+  return { p, u };
+};
+const FULL = `out vec2 vU;void main(){vU=vec2(gl_VertexID&1,gl_VertexID>>1)*2.;gl_Position=vec4(vU*2.-1.,0,1);}`;
+const RAY = `vec3 ray(){return normalize(vec3((vU*2.-1.-uPr.zw)/uPr.xy,-1.));}`;
+
+// open water: surface above, sand and rock far below
+const pWater = prog(FULL, `in vec2 vU;out vec4 o;${RAY}
+float rock(float x,float s){float i=x*.09+s;return n1(i)*3.4+n1(i*2.7+3.)*1.7+n1(i*7.+s)*.6+n1(i*19.)*.22;}
+void main(){vec3 rd=ray();vec3 c=water(rd);vec3 c0=c;
+  if(rd.y>.01){float t=(17.-uCam.y)/rd.y;vec2 q=uCam.xz+rd.xz*t;float k=exp(-t*.036);
+    float w=caus(q*vec2(.10,.05)+uT*.02,uT*.22);c+=uC2*k*(.18+w*.9);}
+  for(int i=2;i>=0;i--){float z=34.+float(i)*20.;vec2 q=uCam.xy+rd.xy/-rd.z*z;float r=-15.+rock(q.x,float(i)*17.)*(1.+float(i)*.75);
+    float a=smoothstep(-.08,.08,r-q.y);float top=exp(-(r-q.y)*.9);
+    vec3 k=uC0*.55+uC1*(.10+.45*top)+uC2*.06*n1(q.x*2.+q.y*3.);
+    c=mix(c,mix(c0,k,exp(-z*.021)),a);}
+  if(rd.y<-.01){float t=(-14.-uCam.y)/rd.y;vec2 q=uCam.xz+rd.xz*t;float k=exp(-t*.026)*smoothstep(75.,40.,t);
+    float rip=n1(q.y*1.7+n1(q.x*.35)*3.)*.5+.5*n1(q.y*.4+q.x*.12);
+    vec3 s=(uC1*.9+vec3(.16,.18,.14))*(.62+.35*rip)+uC2*caus(q*.13,uT*.22)*.55;
+    c=mix(c,s,k);}
+  o=vec4(c,1);}`);
+
+// animals: one mesh format, bent by kind (0 fish, 1 ray, 2 jelly, 3 sway, 4 still)
+const CRIT_V = (inst) => `in vec3 aP,aN;in vec4 aC;in vec2 aA;${inst ? 'in vec4 iA,iB;' : 'uniform mat4 uM;'}
+uniform int uKind;uniform float uPh,uAmp;centroid out vec3 vW,vN;centroid out vec4 vC;${VPROJ}
+void main(){vec3 p=aP,n=aN;float ph=uPh${inst ? '+iB.w' : ''};
+  if(uKind==0){float s=aA.x,e=.06+.94*s*s;float g=ph-s*4.6;p.z+=uAmp*e*sin(g);n.x+=n.z*uAmp*(4.6*e*cos(g)-1.9*s*sin(g))*-1.;}
+  else if(uKind==1){float s=aA.x,c=min(aA.y,1.),g=ph-s*1.35-c*.7;float k=sin(g+.32*sin(g)),d=cos(g+.32*sin(g));
+    float sl=uAmp*(1.45*pow(s+.001,.45)*k-1.35*pow(s+.001,1.45)*d);
+    p.y+=uAmp*(pow(s+.001,1.45)*k-.10*sin(ph-.4));p.z*=1.-.16*min(sl*sl,1.6);n.z-=sign(aP.z+1e-5)*sl*n.y;
+    float tl=max(aA.y-1.,0.);p.y+=.07*tl*sin(ph-tl*2.4);p.z+=.05*tl*tl*sin(ph*.5-tl*2.);}
+  else if(uKind==2){float m=min(aA.x,1.),L=max(aA.x-1.,0.);float g=ph-L*1.5-(1.-m)*.7;float k=pow(.5+.5*sin(g),2.2);
+    float r=1.-uAmp*k*smoothstep(.1,1.,m)*exp(-L*.8);p.xz*=r;p.y-=uAmp*.32*k*m;n.y+=uAmp*k*.6*m;
+    float w=L/(.6+L)*L;p.x+=w*(.13*sin(ph*.37+L*2.6+aA.y*.8)+.05*sin(ph*.7-L*5.+aA.y*2.));p.z+=w*.13*cos(ph*.31+L*2.2+aA.y*1.3);}
+  else if(uKind==3){float w=aA.x;p.x+=uAmp*w*w*sin(ph+aA.y-w*1.7);p.z+=uAmp*.5*w*w*sin(ph*.7+aA.y*2.);}
+  ${inst ? `float a=cos(iB.x),b=sin(iB.x),c=cos(iB.y),d=sin(iB.y),e=cos(iB.z),f=sin(iB.z);
+  mat3 R=mat3(a,0,-b,0,1,0,b,0,a)*mat3(c,d,0,-d,c,0,0,0,1)*mat3(1,0,0,0,e,f,0,-f,e);vW=R*p*iA.w+iA.xyz;vN=R*n;`
+  : 'vW=(uM*vec4(p,1)).xyz;vN=mat3(uM)*n;'}
+  vC=aC;gl_Position=proj(vW);}`;
+// just past an outline the normal is mirrored, not flipped: a flip lit the belly's edge from above
+const CRIT_F = `centroid in vec3 vW,vN;centroid in vec4 vC;out vec4 o;uniform float uFog,uKey,uGloss,uSoft,uFade,uFill,uLobe;
+void main(){vec3 D=vW-uCam;float dist=length(D);vec3 V=-D/dist,n=normalize(vN);float d=dot(n,V);if(d<0.)n=uSoft<.5&&d>-.15?n-2.*d*V:-n;
+  float up=n.y*.5+.5,f=1.-max(dot(n,V),0.);vec3 c;float a=vC.a;
+  if(uSoft>.5){if(a>1.){a-=1.;c=vC.rgb*(.75+.4*up);}else{a*=.32+1.1*f*f;c=vC.rgb*(.78+.5*up)+vec3(.5)*pow(f,4.);}a=min(a,1.);c*=uKey;}
+  else{float ca=caus(vW.xz*.42+vW.y*.1,uT*.3)*smoothstep(.1,.9,n.y);
+    c=vC.rgb*(mix(uC0,uC1,up)*.85+.10*uKey+vec3(.86,.97,1.)*uKey*(pow(up,1.7)+.7*ca)+vec3(1.,.96,.86)*uFill*(.6+.4*up));
+    vec3 h=normalize(V+vec3(-.2,.9,.3));c+=uGloss*vec3(.85,.97,1.)*pow(max(dot(n,h),0.),uLobe)*uKey;c+=uC2*pow(f,3.)*up*.38;}
+  c=mix(c,water(-V),1.-exp(-dist*uFog));a*=uFade;o=vec4(c*a,a);}`;
+const pCrit = prog(CRIT_V(0), CRIT_F), pSchool = prog(CRIT_V(1), CRIT_F);
+
+// acrylic: the ray is bent once at the face, then finds the cover, a side wall or the back
+const pSlab = prog(`in vec3 aP,aN;uniform mat4 uM;uniform vec3 uH;out vec3 vL,vN,vW;${VPROJ}
+void main(){vL=aP*uH;vN=aN;vW=(uM*vec4(vL,1)).xyz;gl_Position=proj(vW);}`, `
+in vec3 vL,vN,vW;out vec4 o;uniform vec3 uH,uCL;uniform vec2 uCov,uRes;uniform float uLit,uFogA,uCable,uCa;uniform sampler2D uTex,uScn;
+void main(){vec3 rw=normalize(vW-uCam);vec3 wat=water(rw);
+  if(uCable>.5){o=vec4(mix(uC2*.75+.12,wat,uFogA*.9)*.8,.8)*uLit;return;}
+  vec3 rd=normalize(vL-uCL),n=vN,r=refract(rd,n,.76);
+  vec3 tt=(sign(r)*uH-vL)/r;float te=min(tt.x,min(tt.y,tt.z));vec3 e=vL+r*te;
+  float tc=-vL.z/r.z;vec2 h=(vL+r*tc).xy;vec2 uv=gl_FragCoord.xy/uRes;
+  vec3 edge=mix(uC2,vec3(1),.55);vec3 c;
+  // wall of the slab seen from inside: light piped down from the surface
+  float side=step(te+1e-4,tt.z);
+  vec3 bk=texture(uScn,uv+(r.xy-rd.xy)*vec2(.10,.16)).rgb;
+  vec3 r2=r;if(tt.x<tt.y)r2.x=-r2.x;else r2.y=-r2.y;
+  vec3 wall=texture(uScn,uv+(r2.xy-rd.xy)*.22).rgb*.55+edge*(.20+.45*smoothstep(-uH.y,uH.y,e.y)+.35*caus(e.yz*vec2(.8,2.)+uT*.05,uT*.25));
+  wall*=.72+.5*smoothstep(-uH.z,uH.z,e.z);
+  c=mix(bk*1.06+uC2*.05,wall,side);
+  // cover sheet in the middle of the block
+  vec2 q=abs(h)-uCov;float aa=max(fwidth(h.x),fwidth(h.y))+1e-4;
+  float in1=(1.-smoothstep(-aa,aa,max(q.x,q.y)))*step(0.,tc)*step(tc,te+1e-4);
+  float ca=caus(h*.5+vec2(uT*.02,0),uT*.26);
+  vec3 cov=texture(uTex,clamp(h/uCov*.5+.5,.001,.999)).rgb;
+  cov=cov*(.90+.10*uLit+.07*smoothstep(-uCov.y,uCov.y,h.y))+cov*ca*uCa+vec3(.9,1,1)*ca*uCa*.12;
+  float sh=smoothstep(.14,0.,max(q.x,q.y))*(1.-side);c*=1.-.35*sh;
+  c=mix(c,cov,in1);
+  if(abs(n.z)<.5){float g=n.y>.5?1.:n.y<-.5?.25:.55;c=mix(c,edge,.35*g)+edge*g*(.22+.3*caus(vL.yz*vec2(.7,3.),uT*.25));}
+  // polished chamfer
+  vec3 m=uH-abs(vL);if(abs(n.x)>.5)m.x=9.;if(abs(n.y)>.5)m.y=9.;if(abs(n.z)>.5)m.z=9.;
+  float px=fwidth(vL.x)+fwidth(vL.y)+fwidth(vL.z);float w=.030;
+  float cx=1.-smoothstep(w,w+px,m.x),cy=1.-smoothstep(w,w+px,m.y),cz=1.-smoothstep(w,w+px,m.z);
+  float lit=max(max(cy*(vL.y>0.?1.:.42),cx*(vL.x<0.?.85:.55)*(.55+.45*smoothstep(-uH.y,uH.y,vL.y))),cz*.7);
+  c=mix(c,edge*(1.04+.2*uLit),lit*(.55+.4*uLit));
+  float F=pow(1.-abs(dot(rd,n)),4.);c+=edge*F*.4;
+  c=mix(c,wat,uFogA);o=vec4(c,1);}`);
+
+// column hall: floor, far wall and the light every tank throws on them
+const pHall = prog(FULL, `in vec2 vU;out vec4 o;uniform vec4 uQ[10];uniform vec3 uK[10];${RAY}
+void main(){vec3 rd=ray();vec3 c;vec3 q;float fl=0.;
+  float tw=34./-rd.z,tf=rd.y<0.?(-2.15-uCam.y)/rd.y:1e5,tcl=rd.y>0.?(3.4-uCam.y)/rd.y:1e5;
+  float t=min(tw,min(tf,tcl));q=uCam+rd*t;
+  if(tf<tw&&tf<tcl){fl=1.;c=vec3(.012,.070,.150);}else if(tcl<tw){fl=-1.;c=vec3(.030,.112,.215);}else c=mix(vec3(.030,.150,.300),vec3(.012,.070,.160),smoothstep(-2.,3.4,q.y));
+  for(int i=0;i<10;i++){vec2 d=q.xz-uQ[i].xy;float r=dot(d,d);c+=uK[i]*uQ[i].z*((fl>0.?.75:fl<0.?.34:0.)/(1.+r*1.1)+(fl<0.?.24:.17)/(1.+r*.10));}
+  if(fl>.5){float g=n1(q.x*.7+7.)*.02;vec2 s=fract(vec2(q.x,q.z)/2.6);vec2 w=fwidth(vec2(q.x,q.z)/2.6);
+    float j=max(1.-smoothstep(0.,w.x*1.2+.003,min(s.x,1.-s.x)),1.-smoothstep(0.,w.y*1.2+.003,min(s.y,1.-s.y)));c*=1.-.35*j*smoothstep(30.,8.,t);c+=g;}
+  o=vec4(c,1);}`);
+const pCol = prog(`in vec3 aP,aN;uniform vec4 uB;uniform vec2 uY;out vec3 vN,vW;out float vH;${VPROJ}
+void main(){vN=aN;vH=aP.y;vW=vec3(uB.x+aP.x*uB.w,mix(uY.x,uY.y,aP.y),uB.z+aP.z*uB.w);gl_Position=proj(vW);}`, `
+in vec3 vN,vW;in float vH;out vec4 o;uniform vec4 uB;uniform int uK2;uniform float uLit,uCx,uMir,uRing;uniform vec2 uRes;uniform sampler2D uScn;
+void main(){vec3 V=normalize(vec3(uCam.x-uB.x,0,uCam.z-uB.z));vec3 n=normalize(vN);float c=max(dot(n,V),0.);float nx=dot(n,normalize(cross(vec3(0,1,0),V)));
+  if(uK2==0){float l=exp(-(1.-vH)*1.25);
+    vec3 k=mix(uC1*1.12,uC2,pow(vH,2.6)*.7);k=mix(k,uC0,(1.-vH)*.42);
+    float s=n1(nx*5.+uT*.07)*n1(nx*13.-uT*.11+uB.x);k+=uC2*(smoothstep(.12,.7,s)*l*.42);k+=uC2*.16*(1.-c);
+    k+=uC2*caus(vec2(nx*.6,vH*.7),uT*.2)*.10*l;
+    k*=uLit;float a=1.;if(uMir>0.)a=uMir*exp(-vH*3.)*(.35+.65*c);o=vec4(k*a,a);}
+  else if(uK2==1){vec2 uv=gl_FragCoord.xy/uRes;float x=uCx+(uv.x-uCx)*mix(.80,1.,pow(1.-c,2.4));
+    vec3 k=texture(uScn,vec2(x,uv.y)).rgb;float e=1.-c;
+    k=mix(k,uC2*.9*uLit+.04,smoothstep(.55,.80,e)*.45);k*=1.-.55*smoothstep(.80,.86,e)*(1.-smoothstep(.90,.95,e));
+    k+=mix(uC2,vec3(1),.45)*pow(e,7.)*.85*uLit;
+    float st=(1.-smoothstep(.012,.022,abs(nx+.70)))*.42+(1.-smoothstep(.004,.012,abs(nx+.62)))*.2+(1.-smoothstep(.006,.016,abs(nx-.80)))*.22;
+    k+=st*(.35+.65*vH)*mix(uC2,vec3(1),.6)*(.35+.65*uLit);o=vec4(k,1);}
+  else{vec3 m=vec3(.030,.085,.15)*(.45+.9*c)+uC2*.05*uLit;m+=vec3(.55,.8,.95)*.22*(1.-smoothstep(.02,.10,abs(nx+.55)));if(abs(n.y)>.5)m=uC2*.55*uLit;
+    float r=uRing>0.?1.-vH:vH;m=mix(m,mix(uC2,vec3(1),.25)*(.22+.62*uLit),1.-smoothstep(.05,.07,r));o=vec4(m,1);}}`);
+
+const pDust = prog(`in vec4 aP;uniform float uSz;out float vA;${VPROJ}void main(){vec3 w=aP.xyz;w.x+=.25*sin(uT*.2+aP.w*9.);w.y+=.2*sin(uT*.13+aP.w*17.)-uT*.05;
+  vec3 b=vec3(26,16,24);vec3 c=uCam+vec3(0,0,-15);w=c+mod(w-c+b*.5,b)-b*.5;gl_Position=proj(w);gl_PointSize=clamp(uSz*(.35+aP.w)/gl_Position.w,1.,uSz*.02);vA=.5*min(1.,8./gl_Position.w)*smoothstep(1.,4.,gl_Position.w);}`,
+  `in float vA;out vec4 o;void main(){float a=vA*smoothstep(.5,.1,length(gl_PointCoord-.5));o=vec4((uC2*.6+.3)*a,a*.6);}`);
+
+// the window itself: panel seams, satin sheet, hall edge and floor, house lights, the dive
+const pGlass = prog(FULL, `in vec2 vU;out vec4 o;uniform sampler2D uScn;uniform vec4 uPan;uniform vec2 uRes;
+uniform float uSeam,uSeamA,uHall,uPanA,uPow,uHouse,uDive,uShift,uVig;uniform vec4 uFlood;
+float box(vec2 p,vec2 b){vec2 q=abs(p)-b;return length(max(q,0.))+min(max(q.x,q.y),0.);}
+void main(){vec2 uv=vU;float asp=uRes.x/uRes.y;float y=1.-uv.y,cx=uv.x*2.-1.;
+  float yb=.885+.055*cx*cx+(1.-uHall)*.22,yt=.030-.05*cx*cx-(1.-uHall)*.12;
+  vec2 s=uv;float dim=1.;vec3 add=vec3(0);
+  s.x+=uShift;
+  float pit=.62,d=mod(uv.x-uSeam+pit*.5,pit)-pit*.5,w=.0034,k=d/w;
+  if(uSeamA>.01){float g=exp(-k*k*.5);s.x-=uSeamA*k*g*.010;dim*=1.-uSeamA*.32*exp(-(k-.9)*(k-.9)*3.);
+    add+=uSeamA*mix(uC2,vec3(1),.35)*(.42*exp(-(k+.7)*(k+.7)*9.)+.16*exp(-(k-1.9)*(k-1.9)*9.));}
+  if(uDive>0.&&uDive<1.){vec2 q=(uv-.5)*vec2(asp,1);float l=length(q),R=uDive*1.7,b=(l-R)/.13;float g=exp(-b*b);s-=q/max(l,.01)*g*b*.09;add+=uC2*g*.35*(1.-uDive);}
+  s=clamp(s,.001,.999);
+  vec3 c=texture(uScn,s).rgb*dim+add*min(uPow+.15,1.);
+  // the hall is dark: it takes the light off the window's upper corners, where signs sit
+  float co=smoothstep(.62,1.25,length(vec2(cx*.92,(y<.5?(.5-y)*2.:(y-.5)*1.1))));c*=1.-uVig*.58*co;
+  // satin sheet
+  if(uPanA>.003){vec2 q=(uv-uPan.xy)*vec2(asp,1),b=uPan.zw*vec2(asp,1);float e=box(q,b);
+    float sh=box(q-vec2(.008,-.018),b);c*=1.-.42*uPanA*smoothstep(.055,-.01,sh);
+    float e2=box(q-vec2(.0045,-.0045),b);float px=1./uRes.y;
+    vec3 T=mix(uC2,vec3(1),.45);c=mix(c,T*(.62+.5*uv.y),uPanA*(1.-smoothstep(-px,px,e2)));
+    vec3 bl=textureLod(uScn,s,5.).rgb*.55+textureLod(uScn,s+vec2(.012,.02),6.).rgb*.45;
+    float ca=caus(q*vec2(1.5,1.5)+vec2(uT*.012,0),uT*.24),cb=caus(q*2.4+3.,uT*.19);
+    vec3 S=mix(bl,vec3(.945,.985,1.),.83)+vec3(.8,.97,1)*(ca*.20+cb*.09)-.035+.05*(uv.y-.5);
+    S=mix(S,vec3(1),(1.-smoothstep(.0012,.0012+px,abs(e+.0012)))*.9);
+    c=mix(c,min(S,1.),uPanA*(1.-smoothstep(-px,px,e)));}
+  // tank lights come on from the surface down
+  float p=smoothstep(0.,1.,clamp(uPow*2.-y*.95,0.,1.));c*=mix(.13,1.,p);
+  // hall
+  float px=1.4/uRes.y,edge=yb+.0085;
+  float fl=smoothstep(-px,px,y-yb);
+  if(fl>0.){float u=(y-yb)/(1.-yb+.0001);float wob=(n1(uv.x*60.+y*90.)-.5)*.006;
+    vec3 rf=textureLod(uScn,vec2(clamp(uv.x+wob,0.,1.),clamp(1.-yb+(y-yb)*1.5+.02,0.,1.)),5.2).rgb*mix(.05,1.,p);
+    float z=1./(y-yb+.05);float fc=caus(vec2(cx*z*.24,z*.42),uT*.2)*p;
+    vec3 f=vec3(.012,.045,.095)+rf*.55*exp(-u*2.3)+uC2*fc*.22*exp(-u*2.)+uHouse*vec3(.30,.34,.37)*(.55+.45*u);
+    vec3 rim=mix(uC2,vec3(1),.35)*(.15+.75*p)*(.7+.3*n1(uv.x*22.+uSeam*30.));
+    f=mix(f,vec3(.008,.03,.065)+uHouse*.16,1.-smoothstep(edge+.003,edge+.003+px,y));f=mix(f,rim,1.-smoothstep(yb+.0045,yb+.0045+px,y));
+    c=mix(c,f,fl);}
+  float tp=1.-smoothstep(-px,px,y-yt);vec3 tc=vec3(.010,.036,.075)+uHouse*vec3(.36,.38,.38)+uC2*.25*p*exp(-max(yt-y,0.)*160.);c=mix(c,tc,tp);
+  c=mix(c,uFlood.rgb,uFlood.a);
+  c+=(fract(sin(dot(gl_FragCoord.xy,vec2(12.98,78.23)))*43758.5)-.5)/255.;
+  o=vec4(c,1);}`);
+
+// ================================================================== meshes
+const mesh = () => ({ v: [], i: [], n: 0 });
+// f(u, v) -> [x, y, z, r, g, b, a, a0, a1]; normals from neighbours; w: v wraps round, and normals point outwards; sg flips them
+const grid = (m, nu, nv, f, w, sg = 1) => {
+  const P = [], v0 = m.v.length; let out = 0;
+  for (let i = 0; i <= nu; i++) for (let j = 0; j <= nv; j++) P.push(f(i / nu, j / nv));
+  const at = (i, j) => P[clamp(i, 0, nu) * (nv + 1) + (w ? ((j % nv) + nv) % nv : clamp(j, 0, nv))];
+  for (let i = 0; i <= nu; i++) for (let j = 0; j <= nv; j++) {
+    const a = at(i - 1, j), b = at(i + 1, j), c = at(i, j - 1), d = at(i, j + 1);
+    const ux = b[0] - a[0], uy = b[1] - a[1], uz = b[2] - a[2], vx = d[0] - c[0], vy = d[1] - c[1], vz = d[2] - c[2];
+    let x = uy * vz - uz * vy, y = uz * vx - ux * vz, z = ux * vy - uy * vx; const l = Math.hypot(x, y, z) || 1;
+    const p = P[i * (nv + 1) + j];
+    if (w) { const q = P[i * (nv + 1) + (j + (nv >> 1)) % nv]; out += (p[0] - q[0]) * x + (p[1] - q[1]) * y + (p[2] - q[2]) * z; }
+    m.v.push(p[0], p[1], p[2], sg * x / l, sg * y / l, sg * z / l, p[3], p[4], p[5], p[6], p[7], p[8]);
+  }
+  for (let i = 0; i < nu; i++) for (let j = 0; j < nv; j++) { const a = m.n + i * (nv + 1) + j, b = a + nv + 1; m.i.push(a, b, a + 1, b, b + 1, a + 1); }
+  if (out < 0) for (let i = v0; i < m.v.length; i += 12) for (let k = 3; k < 6; k++) m.v[i + k] *= -1;
+  m.n += (nu + 1) * (nv + 1); return m;
+};
+const ball = (m, c, r, col, a = [0, 0]) => grid(m, 10, 14, (u, v) => { const t = u * Math.PI, g = v * TAU, k = col(t, g); return [c[0] + r[0] * Math.sin(t) * Math.cos(g), c[1] + r[1] * Math.cos(t), c[2] + r[2] * Math.sin(t) * Math.sin(g), ...k, ...a]; }, 1);
+const tube = (m, nu, nv, pt, rad, col, an, flat = 1) => grid(m, nu, nv, (u, v) => {
+  const e = 0.004, a = pt(Math.max(0, u - e)), b = pt(Math.min(1, u + e)), p = pt(u);
+  let t = [b[0] - a[0], b[1] - a[1], b[2] - a[2]]; const l = Math.hypot(...t) || 1; t = t.map((x) => x / l);
+  const up = Math.abs(t[2]) > 0.9 ? [0, 1, 0] : [0, 0, 1];
+  let n = [t[1] * up[2] - t[2] * up[1], t[2] * up[0] - t[0] * up[2], t[0] * up[1] - t[1] * up[0]]; const q = Math.hypot(...n) || 1; n = n.map((x) => x / q);
+  const c = [t[1] * n[2] - t[2] * n[1], t[2] * n[0] - t[0] * n[2], t[0] * n[1] - t[1] * n[0]], r = rad(u), g = v * TAU, x = Math.cos(g) * r, y = Math.sin(g) * r * flat;
+  return [p[0] + n[0] * x + c[0] * y, p[1] + n[1] * x + c[1] * y, p[2] + n[2] * x + c[2] * y, ...col(u, g), ...an(u)];
+}, 1);
+const path3 = (pts) => { const n = pts.length - 1, X = [0, 1, 2].map((k) => spl(...pts.map((p, i) => [i / n, p[k] || 0]))); return (u) => X.map((f) => f(u)); };
+const curve = (pts) => { const n = pts.length - 1, X = [0, 1].map((k) => spl(...pts.map((p, i) => [i / n, p[k]]))); return (u) => [X[0](u), X[1](u)]; };
+const blk = [0.03, 0.04, 0.06], wht = [0.97, 0.98, 1];
+
+// fish: x forward (nose .5, tail base -.5), body lofted from side contour and width, fins as ribbed sheets
+const fish = (o) => {
+  const m = mesh(), top = spl(...o.top), bot = spl(...o.bot), wid = spl(...o.wid);
+  grid(m, o.nu || 56, o.nv || 32, (s, v) => {
+    const g = v * TAU, S = Math.sin(g), C = Math.cos(g), y = S > 0 ? S * top(s) : S * bot(s);
+    return [0.5 - s, y, Math.sign(C) * Math.pow(Math.abs(C), 0.85) * wid(s), ...o.col(s, S, y), 1, s, 0];
+  }, 1);
+  for (const f of o.fins) { const B = curve(f.b), E = curve(f.t); grid(m, o.fu || 44, 8, (u, v) => { // edges are curves, and the front edge bows
+    const b = B(u), t = E(u), s = lerp(b[0], t[0], Math.pow(v, 1.25)), y = lerp(b[1], t[1], 1 - Math.pow(1 - v, 1.12)), k = 0.9 + 0.1 * Math.cos(u * 22 * Math.PI);
+    const c = f.c(u, v); return [0.5 - s, y, 0.002, c[0] * k, c[1] * k, c[2] * k, c[3] ?? 0.94, s, 0];
+  }); }
+  if (o.pec) for (const z of [-1, 1]) { const [s, y, len, h, out, c, dn = 0.25] = o.pec;
+    grid(m, 10, 6, (u, v) => { const a = (u - 0.5) * h, r = v * len * (1 - 0.55 * Math.pow(Math.abs(u * 2 - 1.25) / 1.25, 2)); return [0.5 - s - r * 0.86, y + a * (0.3 + v) - r * dn, z * (wid(s) * 0.92 + r * out), ...(typeof c === 'function' ? c(u, v) : c), 0.93, s, 0]; }); }
+  if (o.eye) for (const z of [-1, 1]) { const [s, y, r, iris = wht] = o.eye;
+    ball(m, [0.5 - s, y, z * wid(s) * Math.sqrt(Math.max(0.1, 1 - Math.pow(y / top(s), 2)))], [r, r, r * 0.55], (t, g) => { const d = Math.hypot(Math.sin(t) * Math.cos(g), Math.cos(t)); return d < 0.62 ? [...blk, 1] : [...iris, 1]; }, [s, 0]); }
+  return m;
+};
+const fork = (h, L, d, y0) => ({ b: [[0.985, y0], [0.99, 0], [0.985, -y0]], t: [[1 + L, h], [1 + L * 0.74, h * 0.58], [1 + d, h * 0.16], [1 + d * 0.92, 0], [1 + d, -h * 0.16], [1 + L * 0.74, -h * 0.58], [1 + L, -h]] });
+const fan = (h, L, y0) => ({ b: [[0.98, y0], [0.985, 0], [0.98, -y0]], t: [[1 + L * 0.72, h], [1 + L * 0.95, h * 0.7], [1 + L, 0], [1 + L * 0.95, -h * 0.7], [1 + L * 0.72, -h]] });
+
+const ray = (o) => {
+  const m = mesh(), L = spl(...o.lead), T = spl(...o.trail);
+  for (const side of [1, -1]) grid(m, 112, 36, (u, v) => {
+    const q = u * 2 - 1, s = Math.abs(q), a = L(s), b = T(s);
+    const body = o.th * Math.exp(-Math.pow(s / o.bw, 2)), air = Math.pow(Math.sin(Math.PI * Math.pow(v, 0.62)), 0.75);
+    const th = (body + o.wt * Math.pow(1 - s, 0.8)) * air * (side > 0 ? 1 : 0.72);
+    return [lerp(a, b, v), side * th, q, ...o.col(s, v, side > 0, q), 1, s, v];
+  }, 0, -side);
+  tube(m, 40, 8, (u) => [T(0) + 0.03 - u * o.tail, 0.012 * (1 - u), 0], (u) => lerp(o.tr, 0.0025, Math.pow(u, 0.6)), () => [...o.dark, 1], (u) => [0, 1 + u]);
+  grid(m, 10, 4, (u, v) => { const x = T(0) + 0.13 - u * 0.11 - v * 0.07; return [x, 0.012 + v * 0.07 * Math.sin(Math.PI * Math.min(1, 0.25 + u * 0.75)), 0, ...o.dark, 1, 0, 0.9]; });
+  return m;
+};
+const MANTA_L = [[0, 0.40], [0.09, 0.41], [0.155, 0.40], [0.2, 0.365], [0.3, 0.315], [0.45, 0.235], [0.6, 0.13], [0.75, 0], [0.88, -0.15], [0.96, -0.275], [1, -0.37]];
+const MANTA_T = [[0, -0.47], [0.05, -0.465], [0.1, -0.41], [0.18, -0.355], [0.3, -0.285], [0.45, -0.215], [0.6, -0.185], [0.75, -0.2], [0.88, -0.265], [0.96, -0.335], [1, -0.375]];
+const manta = (() => {
+  const dk = [0.055, 0.075, 0.10], r0 = rng(5), spots = Array.from({ length: 11 }, () => [0.08 + r0() * 0.2, 0.62 + r0() * 0.3, 0.012 + r0() * 0.016]);
+  const m = ray({ lead: MANTA_L, trail: MANTA_T, th: 0.105, bw: 0.2, wt: 0.016, tail: 0.62, tr: 0.013, dark: dk,
+    col: (s, v, up, q) => {
+      if (up) { // dark back, white shoulder chevrons
+        const c = smooth(0.10, 0.24, s) * (1 - smooth(0.26, 0.66, s)) * smooth(0.04, 0.20, v) * (1 - smooth(0.16 + s * 0.15, 0.46 + s * 0.35, v));
+        return mix3(dk, [0.44, 0.54, 0.61], c * 0.8);
+      }
+      let c = [0.93, 0.965, 0.98]; // white belly, grey trailing margin, five gill slits a side, blotches
+      c = mix3(c, [0.24, 0.29, 0.34], Math.max(smooth(0.80, 0.97, v) * smooth(0.1, 0.4, s), smooth(0.80, 0.98, s)));
+      for (let i = 0; i < 5; i++) { const a = 0.27 + i * 0.047, w = 0.105 - i * 0.008; if (Math.abs(v - a - (s - w) * 0.25) < 0.009 && Math.abs(s - w) < 0.042) c = [0.16, 0.2, 0.25]; }
+      for (const [a, b, r] of spots) if (Math.hypot(Math.abs(q) - a, (v - b) * 0.8) < r) c = [0.2, 0.24, 0.28];
+      if (v < 0.035 && s < 0.13) c = [0.10, 0.12, 0.15];
+      return c;
+    } });
+  for (const z of [-1, 1]) { // rolled cephalic lobes and eyes
+    tube(m, 16, 10, path3([[0.36, 0.0, z * 0.148], [0.43, -0.004, z * 0.156], [0.51, -0.018, z * 0.146], [0.575, -0.034, z * 0.122]]), (u) => 0.036 * Math.sqrt(1 - u * 0.86), (u, g) => [...(Math.cos(g) > 0.1 ? dk : [0.8, 0.86, 0.9]), 1], () => [0.1, 0.05], 0.5);
+    ball(m, [0.355, 0.004, z * 0.183], [0.015, 0.013, 0.009], () => [0.01, 0.01, 0.015, 1], [0.1, 0.05]);
+  }
+  return m;
+})();
+const eagle = (() => {
+  const dk = [0.10, 0.13, 0.19], r = rng(11), sp = Array.from({ length: 90 }, () => [r(), 0.12 + r() * 0.84, 0.016 + r() * 0.012]);
+  const m = ray({ lead: [[0, 0.60], [0.05, 0.585], [0.1, 0.50], [0.15, 0.40], [0.2, 0.35], [0.35, 0.27], [0.55, 0.13], [0.75, -0.05], [0.9, -0.21], [1, -0.36]], trail: [[0, -0.40], [0.08, -0.40], [0.14, -0.33], [0.3, -0.21], [0.5, -0.14], [0.7, -0.15], [0.88, -0.25], [1, -0.365]], th: 0.12, bw: 0.16, wt: 0.02, tail: 1.25, tr: 0.013, dark: dk,
+    col: (s, v, up) => { if (!up) return [0.95, 0.97, 0.98]; for (const [a, b, q] of sp) if (Math.hypot(s - a, (v - b) * (0.9 - a * 0.7)) < q) return [0.95, 0.98, 1]; return dk; } });
+  for (const z of [-1, 1]) ball(m, [0.47, 0.03, z * 0.105], [0.022, 0.02, 0.012], () => [0.01, 0.01, 0.015, 1], [0.06, 0.05]);
+  return m;
+})();
+
+const whale = (() => {
+  const gy = [0.17, 0.25, 0.34], sp = [0.80, 0.90, 0.95];
+  const skin = (s, S) => {
+    let c = mix3([0.90, 0.95, 0.97], gy, smooth(-0.42, -0.16, S));
+    if (S > -0.3) { const col = s * 46, row = Math.asin(clamp(S, -1, 1)) * 6.4, k = s < 0.24 ? 1.7 : 1;
+      const a = Math.hypot((((col * k) % 1) + 1) % 1 - 0.5, ((((row * k + (Math.floor(col * k) % 2) * 0.5) % 1) + 1) % 1) - 0.5);
+      if (a < 0.24) c = mix3(c, sp, 0.9); else if (s > 0.2 && Math.abs(((col / 2) % 1) - 0.5) > 0.43) c = mix3(c, sp, 0.42);
+      for (const r of [0.25, 0.55, 0.85]) if (s > 0.2 && s < 0.9 && Math.abs(S - r) < 0.03) c = mix3(c, sp, 0.3); }
+    for (let i = 0; i < 5; i++) if (Math.abs(s - 0.165 - i * 0.014) < 0.0028 && Math.abs(S) < 0.5) c = [0.06, 0.09, 0.13];
+    if (s < 0.012 && Math.abs(S) < 0.35) c = [0.04, 0.06, 0.09];
+    return mix3(c, mix3(gy, sp, 0.08), smooth(0.86, 0.975, s)); };
+  const g = () => [...mix3(gy, sp, 0.08), 1];
+  const m = fish({ nu: 200, nv: 72, top: [[0, 0.02], [0.012, 0.036], [0.05, 0.047], [0.15, 0.062], [0.3, 0.078], [0.45, 0.08], [0.62, 0.062], [0.8, 0.034], [0.94, 0.019], [1, 0.013]], bot: [[0, 0.018], [0.012, 0.034], [0.05, 0.045], [0.15, 0.06], [0.32, 0.074], [0.5, 0.064], [0.7, 0.04], [0.88, 0.02], [1, 0.012]],
+    wid: [[0, 0.045], [0.012, 0.066], [0.05, 0.08], [0.14, 0.086], [0.3, 0.084], [0.5, 0.068], [0.7, 0.042], [0.88, 0.021], [0.95, 0.011], [1, 0.002]], col: skin,
+    fins: [{ b: [[0.49, 0.074], [0.55, 0.066], [0.60, 0.06]], t: [[0.575, 0.158], [0.60, 0.150], [0.635, 0.075]], c: g }, { b: [[0.735, 0.044], [0.79, 0.036]], t: [[0.79, 0.07], [0.815, 0.042]], c: g }, { b: [[0.745, -0.036], [0.79, -0.03]], t: [[0.79, -0.06], [0.815, -0.034]], c: g },
+      { b: [[0.965, 0.017], [0.99, 0], [0.97, -0.016]], t: [[1.155, 0.185], [1.10, 0.10], [1.055, 0.032], [1.045, 0], [1.055, -0.03], [1.075, -0.07], [1.095, -0.105]], c: g }],
+    eye: [0.035, 0.0, 0.0055, [0.2, 0.24, 0.3]] });
+  for (const z of [-1, 1]) grid(m, 24, 14, (v, u) => { // long swept pectoral fins with a hollow trailing edge
+    const a = 0.205 + 0.17 * Math.pow(v, 1.3), b = 0.285 + 0.097 * Math.pow(v, 2.2), s = lerp(a, b, u);
+    return [0.5 - s, -0.036 - 0.075 * v + 0.012 * Math.sin(Math.PI * u) * (1 - v), z * (0.066 + 0.15 * v), ...mix3(gy, sp, 0.08 + 0.10 * v), 1, s, 0]; });
+  return m;
+})();
+const silver = (S) => mix3(mix3([0.92, 0.97, 1], [0.70, 0.82, 0.90], smooth(-0.3, 0.35, S)), [0.16, 0.30, 0.42], smooth(0.45, 0.8, S));
+const trevally = fish({ fu: 22, nu: 20, nv: 12, top: [[0, 0.012], [0.05, 0.06], [0.15, 0.115], [0.32, 0.145], [0.55, 0.11], [0.8, 0.045], [0.94, 0.02], [1, 0.022]], bot: [[0, 0.012], [0.06, 0.05], [0.2, 0.10], [0.4, 0.125], [0.6, 0.095], [0.82, 0.036], [0.94, 0.018], [1, 0.022]], wid: [[0, 0.008], [0.1, 0.045], [0.35, 0.062], [0.7, 0.035], [0.95, 0.016], [1, 0.01]],
+  col: (s, S) => (Math.hypot(s - 0.09, (S - 0.25) * 0.09) < 0.024 ? blk : silver(S)), fins: [{ ...fork(0.17, 0.17, 0.05, 0.02), c: () => [0.5, 0.6, 0.62] }, { b: [[0.46, 0.13], [0.9, 0.026]], t: [[0.58, 0.215], [0.62, 0.135], [0.93, 0.045]], c: () => [0.45, 0.55, 0.6] }, { b: [[0.5, -0.115], [0.9, -0.025]], t: [[0.61, -0.19], [0.65, -0.12], [0.93, -0.045]], c: () => [0.6, 0.7, 0.72] }] });
+const sardine = fish({ fu: 22, nu: 20, nv: 12, top: [[0, 0.01], [0.08, 0.05], [0.3, 0.085], [0.6, 0.07], [0.9, 0.025], [1, 0.022]], bot: [[0, 0.01], [0.1, 0.055], [0.35, 0.095], [0.65, 0.07], [0.9, 0.025], [1, 0.022]], wid: [[0, 0.008], [0.12, 0.04], [0.4, 0.052], [0.8, 0.025], [1, 0.008]],
+  col: (s, S) => (Math.hypot(s - 0.07, S * 0.05 - 0.005) < 0.02 ? blk : Math.abs(S - 0.38) < 0.12 && (s * 11) % 1 < 0.4 && s > 0.2 && s < 0.75 ? [0.1, 0.2, 0.3] : silver(S)), fins: [{ ...fork(0.12, 0.15, 0.04, 0.02), c: () => [0.55, 0.65, 0.7] }, { b: [[0.42, 0.08], [0.56, 0.074]], t: [[0.5, 0.14], [0.6, 0.085]], c: () => [0.5, 0.6, 0.65] }] });
+
+// ---- the reef fish of the columns
+const yel = [1, 0.83, 0.06], org = [1, 0.42, 0.05];
+const reef = {
+  tang: () => fish({ top: [[0, 0.015], [0.06, 0.05], [0.13, 0.12], [0.25, 0.235], [0.42, 0.29], [0.62, 0.25], [0.8, 0.14], [0.92, 0.055], [1, 0.045]], bot: [[0, 0.015], [0.07, 0.045], [0.16, 0.13], [0.3, 0.235], [0.46, 0.275], [0.64, 0.235], [0.82, 0.12], [0.93, 0.05], [1, 0.045]], wid: [[0, 0.012], [0.12, 0.05], [0.4, 0.078], [0.75, 0.045], [0.95, 0.018], [1, 0.012]],
+    col: (s, S, y) => (Math.abs(y) < 0.012 && s > 0.87 && s < 0.95 ? wht : mix3([1, 0.9, 0.2], [0.98, 0.74, 0.02], smooth(-1, 0.9, S))),
+    fins: [{ b: [[0.2, 0.18], [0.45, 0.27], [0.7, 0.2], [0.93, 0.045]], t: [[0.27, 0.32], [0.5, 0.405], [0.8, 0.34], [0.99, 0.12]], c: () => yel }, { b: [[0.36, -0.24], [0.6, -0.23], [0.93, -0.045]], t: [[0.46, -0.36], [0.76, -0.34], [0.99, -0.12]], c: () => yel }, { ...fork(0.2, 0.19, 0.13, 0.045), c: () => yel }], pec: [0.27, -0.03, 0.17, 0.11, 0.35, yel], eye: [0.14, 0.065, 0.024] }),
+  copper: () => fish({ top: [[0, 0.009], [0.12, 0.016], [0.19, 0.045], [0.28, 0.16], [0.42, 0.25], [0.6, 0.265], [0.8, 0.19], [0.93, 0.06], [1, 0.05]], bot: [[0, 0.009], [0.12, 0.018], [0.2, 0.06], [0.32, 0.17], [0.5, 0.245], [0.7, 0.225], [0.86, 0.11], [0.95, 0.05], [1, 0.05]], wid: [[0, 0.008], [0.14, 0.016], [0.24, 0.045], [0.5, 0.068], [0.8, 0.04], [1, 0.012]],
+    col: (s, S) => { const e = s + S * 0.02; for (const [a, w] of [[0.225, 0.018], [0.375, 0.032], [0.575, 0.035], [0.785, 0.04]]) { const d = Math.abs(e - a); if (d < w) return org; if (d < w + 0.009) return [0.35, 0.18, 0.1]; } if (Math.abs(s - 0.925) < 0.022) return blk; return [0.98, 0.97, 0.93]; },
+    fins: [{ b: [[0.38, 0.23], [0.6, 0.255], [0.8, 0.18], [0.94, 0.055]], t: [[0.46, 0.33], [0.68, 0.385], [0.93, 0.36], [0.985, 0.14]], c: (u, v) => (Math.hypot(u - 0.72, (v - 0.45) * 0.6) < 0.1 ? blk : Math.hypot(u - 0.72, (v - 0.45) * 0.6) < 0.14 ? wht : v > 0.8 ? wht : org) }, { b: [[0.5, -0.24], [0.75, -0.2], [0.94, -0.05]], t: [[0.6, -0.33], [0.9, -0.33], [0.985, -0.13]], c: (u, v) => (v > 0.8 ? wht : org) }, { ...fan(0.1, 0.13, 0.05), c: () => [0.96, 0.97, 0.94, 0.8] }], pec: [0.36, -0.05, 0.13, 0.08, 0.35, [0.98, 0.9, 0.7]], eye: [0.225, 0.035, 0.019] }),
+  idol: () => fish({ top: [[0, 0.012], [0.08, 0.025], [0.14, 0.075], [0.22, 0.19], [0.36, 0.3], [0.55, 0.29], [0.76, 0.16], [0.92, 0.05], [1, 0.045]], bot: [[0, 0.012], [0.09, 0.03], [0.18, 0.11], [0.32, 0.23], [0.5, 0.28], [0.7, 0.19], [0.88, 0.07], [1, 0.045]], wid: [[0, 0.01], [0.12, 0.03], [0.3, 0.062], [0.6, 0.055], [0.95, 0.015], [1, 0.01]],
+    col: (s, S) => { const e = s + S * 0.03; if (s < 0.05) return [0.12, 0.12, 0.14]; if (s < 0.1 && S > 0) return org; if (e > 0.17 && e < 0.36) return blk; if (e > 0.72 && e < 0.9) return blk; if (e > 0.52) return mix3(wht, yel, smooth(0.52, 0.66, e)); return [0.98, 0.98, 0.95]; },
+    fins: [{ b: [[0.3, 0.26], [0.42, 0.3], [0.62, 0.25], [0.88, 0.07]], t: [[1.18, 0.86], [0.86, 0.62], [0.78, 0.40], [0.96, 0.22]], c: (u, v) => (u > 0.72 ? blk : wht) }, { b: [[0.44, -0.26], [0.65, -0.22], [0.9, -0.06]], t: [[0.7, -0.52], [0.8, -0.33], [0.97, -0.17]], c: (u) => (u > 0.45 ? blk : yel) }, { ...fork(0.15, 0.13, 0.09, 0.045), c: (u, v) => (v > 0.86 ? wht : blk) }], pec: [0.3, -0.05, 0.13, 0.08, 0.35, blk], eye: [0.185, 0.085, 0.018, [0.5, 0.3, 0.1]] }),
+  clown: () => fish({ top: [[0, 0.03], [0.05, 0.08], [0.15, 0.145], [0.35, 0.19], [0.6, 0.165], [0.82, 0.095], [1, 0.07]], bot: [[0, 0.025], [0.06, 0.08], [0.2, 0.15], [0.4, 0.18], [0.65, 0.15], [0.85, 0.085], [1, 0.07]], wid: [[0, 0.022], [0.12, 0.085], [0.35, 0.105], [0.7, 0.06], [0.95, 0.025], [1, 0.02]],
+    col: (s, S) => { for (const [a, w, b] of [[0.25, 0.045, 0.035], [0.55, 0.05, -0.05], [0.9, 0.032, 0]]) { const d = Math.abs(s - a + b * (1 - S * S) + (a < 0.3 ? S * -0.03 : 0)); if (d < w) return wht; if (d < w + 0.014) return blk; } return mix3([1, 0.52, 0.10], [0.98, 0.34, 0.02], smooth(-0.8, 0.8, S)); },
+    fins: [{ b: [[0.27, 0.17], [0.44, 0.18], [0.62, 0.155]], t: [[0.32, 0.265], [0.46, 0.27], [0.61, 0.20]], c: (u, v) => (v > 0.84 ? blk : org) }, { b: [[0.62, 0.155], [0.76, 0.115], [0.88, 0.08]], t: [[0.68, 0.275], [0.86, 0.265], [0.95, 0.15]], c: (u, v) => (v > 0.82 ? blk : org) }, { b: [[0.62, -0.15], [0.78, -0.1], [0.88, -0.08]], t: [[0.7, -0.265], [0.87, -0.25], [0.95, -0.14]], c: (u, v) => (v > 0.82 ? blk : org) }, { ...fan(0.13, 0.2, 0.07), c: (u, v) => (v > 0.84 ? blk : org) }, { b: [[0.33, -0.17], [0.42, -0.175]], t: [[0.42, -0.30], [0.52, -0.26]], c: (u, v) => (v > 0.82 ? blk : org) }], pec: [0.33, -0.05, 0.19, 0.17, 0.6, (u, v) => (v > 0.84 ? blk : org)], eye: [0.12, 0.05, 0.026, [0.9, 0.5, 0.1]] }),
+  lookdown: () => fish({ top: [[0, 0.02], [0.03, 0.14], [0.07, 0.23], [0.16, 0.30], [0.34, 0.29], [0.6, 0.18], [0.85, 0.06], [0.95, 0.028], [1, 0.03]], bot: [[0, 0.03], [0.05, 0.14], [0.14, 0.23], [0.3, 0.27], [0.45, 0.24], [0.68, 0.13], [0.87, 0.045], [0.95, 0.028], [1, 0.03]], wid: [[0, 0.01], [0.1, 0.03], [0.35, 0.045], [0.75, 0.025], [1, 0.01]],
+    col: (s, S) => mix3([1, 1, 1], [0.55, 0.68, 0.78], smooth(0.2, 1, S + 0.12 * Math.sin(s * 34))), fins: [{ b: [[0.36, 0.28], [0.6, 0.18], [0.92, 0.035]], t: [[0.98, 0.50], [0.68, 0.24], [0.95, 0.065]], c: () => [0.55, 0.65, 0.7] }, { b: [[0.46, -0.235], [0.65, -0.14], [0.92, -0.035]], t: [[0.92, -0.42], [0.72, -0.2], [0.95, -0.065]], c: () => [0.7, 0.78, 0.8] }, { ...fork(0.2, 0.2, 0.06, 0.03), c: () => [0.6, 0.7, 0.74] }], pec: [0.27, -0.06, 0.2, 0.06, 0.3, [0.8, 0.88, 0.92], 0.5], eye: [0.12, 0.05, 0.027] }),
+  puffer: () => { const r = rng(4), sp = Array.from({ length: 80 }, () => [0.14 + r() * 0.72, r() * TAU, 0.013 + r() * 0.012]);
+    const T = [[0, 0.04], [0.05, 0.105], [0.14, 0.19], [0.35, 0.265], [0.58, 0.22], [0.78, 0.10], [0.9, 0.055], [1, 0.045]], B = [[0, 0.035], [0.06, 0.11], [0.18, 0.22], [0.38, 0.29], [0.6, 0.23], [0.78, 0.10], [0.9, 0.055], [1, 0.045]], W = [[0, 0.045], [0.06, 0.12], [0.18, 0.225], [0.38, 0.26], [0.6, 0.18], [0.8, 0.065], [1, 0.025]];
+    const m = fish({ top: T, bot: B, wid: W, nu: 90, nv: 60, col: (s, S) => { const g = Math.asin(clamp(S, -1, 1)); let c = mix3([1, 0.98, 0.92], [0.80, 0.62, 0.34], smooth(-0.25, 0.35, S)); if (S > -0.15) for (const [a, b, q] of sp) if (Math.hypot(s - a, (g - (b % Math.PI) + 0.4) * 0.2) < q) c = [0.24, 0.15, 0.09]; return c; },
+      fins: [{ b: [[0.72, 0.13], [0.82, 0.085]], t: [[0.82, 0.25], [0.9, 0.23], [0.92, 0.12]], c: () => [0.95, 0.82, 0.5, 0.85] }, { b: [[0.74, -0.12], [0.83, -0.08]], t: [[0.84, -0.23], [0.91, -0.2], [0.92, -0.11]], c: () => [0.95, 0.82, 0.5, 0.85] }, { ...fan(0.1, 0.17, 0.045), c: () => [0.95, 0.82, 0.5, 0.88] }], pec: [0.4, 0.0, 0.15, 0.17, 0.75, [0.96, 0.84, 0.55]], eye: [0.15, 0.1, 0.05, [0.98, 0.9, 0.6]] });
+    const t = spl(...T), b = spl(...B), w = spl(...W); // spines lie back along the body
+    for (let i = 0; i < 130; i++) { const s = 0.12 + r() * 0.62, g = r() * TAU, S = Math.sin(g), C = Math.cos(g), y = S > 0 ? S * t(s) : S * b(s), z = C * w(s), k = 0.055;
+      tube(m, 3, 4, (u) => [0.5 - s - u * k * 1.1, y + S * u * k * 0.8, z + C * u * k * 0.8], (u) => 0.005 * (1 - u * 0.85), () => [1, 0.95, 0.8, 1], () => [s, 0]); }
+    return m; },
+  blue: () => fish({ top: [[0, 0.02], [0.05, 0.07], [0.15, 0.15], [0.35, 0.215], [0.6, 0.19], [0.82, 0.09], [0.94, 0.045], [1, 0.045]], bot: [[0, 0.02], [0.06, 0.065], [0.18, 0.155], [0.4, 0.21], [0.62, 0.18], [0.83, 0.085], [0.94, 0.045], [1, 0.045]], wid: [[0, 0.014], [0.12, 0.055], [0.4, 0.075], [0.75, 0.042], [1, 0.012]],
+    col: (s, S) => { const t = [0.05, 0.35, 1]; if (s > 0.86 && Math.abs(S) < 0.75) return yel; const a = S > 0.42 - s * 0.35 && s > 0.12, b = Math.hypot((s - 0.52) / 0.2, (S - 0.2) / 0.36) < 1; return a && !b && s < 0.92 && !(s > 0.7 && S < 0.35) ? [0.02, 0.03, 0.10] : s > 0.62 && S < 0.35 && S > -0.15 && s < 0.86 ? [0.02, 0.03, 0.10] : t; },
+    fins: [{ b: [[0.2, 0.16], [0.5, 0.205], [0.75, 0.13], [0.92, 0.045]], t: [[0.25, 0.24], [0.54, 0.285], [0.84, 0.21], [0.96, 0.08]], c: (u, v) => (v > 0.8 ? blk : [0.05, 0.32, 1]) }, { b: [[0.42, -0.205], [0.7, -0.15], [0.92, -0.045]], t: [[0.48, -0.275], [0.8, -0.215], [0.96, -0.08]], c: (u, v) => (v > 0.8 ? blk : [0.05, 0.32, 1]) }, { ...fork(0.18, 0.18, 0.11, 0.045), c: (u) => (u < 0.1 || u > 0.9 ? blk : yel) }], pec: [0.3, -0.02, 0.16, 0.1, 0.4, (u, v) => (v > 0.6 ? yel : [0.05, 0.32, 1])], eye: [0.11, 0.055, 0.02] }),
+  emperor: () => fish({ nu: 140, nv: 200, top: [[0, 0.02], [0.05, 0.07], [0.14, 0.17], [0.32, 0.255], [0.55, 0.25], [0.8, 0.14], [0.93, 0.065], [1, 0.06]], bot: [[0, 0.025], [0.06, 0.075], [0.18, 0.18], [0.38, 0.25], [0.6, 0.235], [0.82, 0.125], [0.94, 0.065], [1, 0.06]], wid: [[0, 0.014], [0.12, 0.06], [0.4, 0.085], [0.75, 0.05], [1, 0.014]],
+    col: (s, S, y) => { if (s < 0.09) return [0.93, 0.96, 1]; if (s < 0.125) return [0.15, 0.4, 0.95]; if (s < 0.185 && S > -0.2) return [0.02, 0.03, 0.12]; if (s < 0.21) return [0.15, 0.55, 1]; if (s < 0.34 && S < 0.15 + s * 0.4) return [0.02, 0.03, 0.12]; return mix3([0.10, 0.18, 0.72], [1, 0.84, 0.12], smooth(-0.45, 0.6, Math.sin((y - s * 0.17) * 110))); },
+    fins: [{ b: [[0.28, 0.23], [0.55, 0.24], [0.8, 0.135], [0.93, 0.06]], t: [[0.34, 0.31], [0.62, 0.345], [0.96, 0.32], [0.985, 0.13]], c: (u, v) => (v > 0.85 ? [0.7, 0.88, 1] : [1, 0.78, 0.1]) }, { b: [[0.48, -0.24], [0.74, -0.17], [0.93, -0.06]], t: [[0.55, -0.32], [0.92, -0.29], [0.985, -0.13]], c: (u, v) => (Math.sin(v * 24) > 0 ? [0.3, 0.6, 1] : [0.08, 0.12, 0.45]) }, { ...fan(0.13, 0.17, 0.06), c: () => yel }], pec: [0.33, -0.03, 0.16, 0.12, 0.4, [0.1, 0.15, 0.4]], eye: [0.155, 0.075, 0.021, [0.9, 0.7, 0.2]] }),
+};
+
+// ---- jellyfish: bell of revolution, marginal tentacles, frilled oral arms
+const jelly = (o) => {
+  const m = mesh(), R = spl(...o.r), Y = spl(...o.y), rr = rng(o.seed || 3);
+  const bell = (k, dy, al) => grid(m, 30, 96, (u, v) => { const g = v * TAU, lb = 1 + (o.lobe || 0.03) * smooth(0.75, 1, u) * Math.cos(g * o.nl), c = o.col(u, g);
+    return [R(u) * k * lb * Math.cos(g), Y(u) * k + dy + (o.lobe || 0.03) * 0.5 * smooth(0.8, 1, u) * Math.cos(g * o.nl), R(u) * k * lb * Math.sin(g), c[0], c[1], c[2], c[3] * al, u, g]; }, 1);
+  const ribbon = (len, n, w, base, c) => grid(m, n, 2, (u, v) => { const p = base(u, v - 0.5); return [p[0], p[1] - u * len, p[2], ...c(u), 1 + u * len, p[3]]; });
+  for (let i = 0; i < (o.arms || 0); i++) { const g = ((i + 0.5) / o.arms) * TAU, len = o.armL * (0.8 + rr() * 0.35), sd = rr() * 9;
+    grid(m, 90, 8, (u, v) => { const q = v * 2 - 1, w = o.armW * Math.sin(Math.PI * Math.pow(clamp(u * 0.97 + 0.03, 0, 1), 0.5)) * (1 - 0.55 * u), f = Math.abs(q) * w * 0.8 * Math.sin(u * len * 34 + sd + q * 1.4), r = o.armR * (1 - u * 0.4);
+      const x = r + f, z = q * w + f * 0.5; const c = o.armC(u, Math.abs(q)); return [x * Math.cos(g) - z * Math.sin(g), Y(0.35) - 0.05 - u * len, x * Math.sin(g) + z * Math.cos(g), c[0], c[1], c[2], 1 + c[3], 1 + u * len, sd]; }); }
+  bell(0.9, -0.02, 0.6);
+  for (let i = 0; i < (o.gon || 0); i++) { const g = (i / o.gon) * TAU + 0.4, cx = 0.18 * Math.cos(g), cz = 0.18 * Math.sin(g); // the four gonad rings of a moon jelly
+    tube(m, 26, 6, (u) => { const a = 0.6 + u * 5, q = 0.085; const x = cx + q * Math.cos(a) * Math.cos(g) - q * Math.sin(a) * Math.sin(g), z = cz + q * Math.cos(a) * Math.sin(g) + q * Math.sin(a) * Math.cos(g); return [x, Y(0.45) - 0.015, z]; }, () => 0.014, () => [...o.gonC, 1.85], () => [0.4, 0]); }
+  bell(1, 0, 1);
+  for (let i = 0; i < (o.ten || 0); i++) { const g = (i / o.ten) * TAU + rr() * 0.05, len = o.tenL * (0.55 + rr() * 0.6), w = o.tenW || 0.008, sd = rr() * 9;
+    ribbon(len, 26, w, (u, v) => { const r = R(1) * (1 + (o.flare || 0) * Math.sin(u * 2.5)) + 0.012 * Math.sin(u * len * 9 + sd); return [r * Math.cos(g) + v * w * (1 - u * 0.7), Y(1), r * Math.sin(g) + v * w, sd]; }, (u) => [...o.tenC, 1 + (o.tenA || 0.8) * (1 - u * 0.7)]); }
+  return m;
+};
+const dome = { r: [[0, 0], [0.18, 0.16], [0.4, 0.31], [0.65, 0.42], [0.85, 0.46], [1, 0.44]], y: [[0, 0.30], [0.18, 0.285], [0.4, 0.225], [0.65, 0.11], [0.85, -0.02], [1, -0.10]] };
+const saucer = { r: [[0, 0], [0.2, 0.18], [0.45, 0.36], [0.7, 0.48], [0.88, 0.53], [1, 0.52]], y: [[0, 0.19], [0.2, 0.18], [0.45, 0.13], [0.7, 0.05], [0.88, -0.03], [1, -0.075]] };
+const stripes = (g, n, u, a, b) => Math.pow(Math.abs(Math.cos(g * n * 0.5)), 10) * smooth(a, b, u);
+const jellies = {
+  nettle: () => jelly({ ...dome, seed: 2, nl: 32, lobe: 0.04, col: (u, g) => [...mix3([1, 0.80, 0.42], [0.85, 0.26, 0.04], Math.max(stripes(g, 16, u, 0.2, 0.55) * (1 - smooth(0.85, 1, u)), smooth(0.92, 1, u) * 0.7)), 0.92], ten: 24, tenL: 1.7, tenW: 0.011, tenC: [0.95, 0.42, 0.16], tenA: 0.9, arms: 4, armL: 1.55, armR: 0.07, armW: 0.10, armC: (u, q) => [1, 0.86, 0.68, 0.55 - 0.3 * u + 0.25 * q] }),
+  purple: () => jelly({ ...dome, seed: 6, nl: 32, lobe: 0.035, col: (u, g) => [...mix3([1, 0.96, 1], [0.46, 0.05, 0.50], Math.max(stripes(g, 16, u, 0.12, 0.45), smooth(0.94, 1, u) * 0.6)), 0.95], ten: 8, tenL: 1.7, tenW: 0.014, tenC: [0.72, 0.30, 0.72], tenA: 0.9, arms: 4, armL: 1.3, armR: 0.08, armW: 0.15, armC: (u, q) => [1, 0.93, 0.98, 0.7 - 0.35 * u] }),
+  moon: () => jelly({ ...saucer, seed: 4, nl: 16, lobe: 0.02, col: (u, g) => [...mix3([0.86, 0.92, 1], [1, 1, 1], stripes(g, 32, u, 0.5, 0.8)), 0.72], gon: 4, gonC: [1, 0.72, 0.92], ten: 120, tenL: 0.16, tenW: 0.005, tenC: [0.95, 0.97, 1], tenA: 0.7, arms: 4, armL: 0.42, armR: 0.05, armW: 0.07, armC: (u, q) => [0.98, 0.96, 1, 0.55] }),
+  blubber: () => jelly({ seed: 9, r: [[0, 0], [0.18, 0.18], [0.4, 0.33], [0.65, 0.42], [0.85, 0.43], [1, 0.38]], y: [[0, 0.36], [0.18, 0.34], [0.4, 0.26], [0.65, 0.10], [0.85, -0.06], [1, -0.16]], nl: 48, lobe: 0.05, col: (u, g) => [...mix3([0.92, 0.97, 1], [0.42, 0.66, 0.98], 0.25 + 0.5 * stripes(g, 48, u, 0.7, 0.95)), 1.0], arms: 8, armL: 0.62, armR: 0.13, armW: 0.13, armC: (u, q) => [...mix3([1, 0.97, 0.88], [0.55, 0.62, 0.9], u * 0.6), 0.96] }),
+  yolk: () => { const m = jelly({ ...saucer, seed: 8, nl: 16, lobe: 0.07, col: (u, g) => [...mix3([1, 0.72, 0.10], [1, 0.96, 0.84], smooth(0.22, 0.42, u)), u < 0.36 ? 0.99 : 0.74], ten: 90, tenL: 1.2, tenW: 0.007, tenC: [1, 0.93, 0.80], tenA: 0.75, arms: 6, armL: 0.75, armR: 0.10, armW: 0.16, armC: (u, q) => [1, 0.90 - 0.1 * q, 0.68, 0.85 - 0.4 * u] }); return ball(m, [0, 0.13, 0], [0.17, 0.10, 0.17], () => [1, 0.66, 0.06, 1.95], [0.3, 0]); },
+  crystal: () => jelly({ ...dome, seed: 5, nl: 80, lobe: 0.008, col: (u, g) => [...mix3([0.55, 0.85, 1], [0.95, 1, 1], stripes(g, 56, u, 0.1, 0.25)), 0.30 + 0.55 * stripes(g, 56, u, 0.1, 0.25) + 0.4 * smooth(0.95, 1, u)], ten: 72, tenL: 1.15, tenW: 0.005, tenC: [0.75, 1, 0.98], tenA: 0.8, arms: 4, armL: 0.16, armR: 0.03, armW: 0.05, armC: () => [0.85, 1, 1, 0.7] }),
+};
+const sand = (m, y = 0, r = 0.8) => { const n = rng(2), g = Array.from({ length: 12 }, () => n()); return grid(m, 12, 40, (u, v) => { const a = v * TAU; return [r * u * Math.cos(a), y + 0.14 * (1 - u * u) + 0.025 * Math.sin(a * 3 + u * 9), r * u * Math.sin(a), 0.93, 0.87, 0.70 + g[Math.floor(u * 11)] * 0.05, 1, 0, 0]; }, 1); };
+const others = {
+  eels: () => { const m = mesh(), r = rng(21); sand(m, -1.02);
+    for (let i = 0; i < 9; i++) { const a = i * 2.4, q = 0.12 + 0.52 * Math.sqrt(i / 9), h = 0.75 + r() * 0.75, bx = q * Math.cos(a), bz = q * Math.sin(a), k = r() * 6;
+      const p = path3([[bx, -1.0, bz], [bx - 0.05, -1 + h * 0.3, bz], [bx - 0.06, -1 + h * 0.6, bz], [bx, -1 + h * 0.86, bz], [bx + 0.06, -1 + h * 0.97, bz], [bx + 0.15, -1 + h * 0.985, bz], [bx + 0.21, -1 + h * 0.955, bz]]);
+      tube(m, 70, 12, p, (u) => 0.029 * (u > 0.9 ? Math.sqrt(Math.max(0.03, 1 - Math.pow((u - 0.9) / 0.1, 2))) * 1.08 : 0.92 + u * 0.1), (u, g) => (Math.abs((u * 11) % 1 - 0.5) < 0.24 ? [1, 0.55, 0.10, 1] : [1, 0.98, 0.93, 1]), (u) => [u, k]);
+      for (const z of [-1, 1]) ball(m, [bx + 0.155, -1 + h * 0.993, bz + z * 0.024], [0.013, 0.013, 0.008], () => [0.02, 0.02, 0.03, 1], [0.93, k]); }
+    return m; },
+  seahorse: () => { const m = mesh(), c0 = [1, 0.72, 0.12], c1 = [0.70, 0.36, 0.05];
+    const pts = [[0.075, -0.60], [0.10, -0.645], [0.065, -0.70], [0, -0.70], [-0.055, -0.635], [-0.055, -0.53], [-0.02, -0.42], [0.012, -0.30], [0.035, -0.17], [0.045, -0.03], [0.02, 0.10], [-0.03, 0.20], [-0.04, 0.30], [0.005, 0.375], [0.075, 0.37], [0.14, 0.325], [0.205, 0.28], [0.27, 0.235]];
+    const rad = spl(...[0.012, 0.016, 0.02, 0.024, 0.029, 0.036, 0.046, 0.068, 0.098, 0.105, 0.082, 0.058, 0.055, 0.068, 0.062, 0.030, 0.021, 0.027].map((r, i) => [i / 17, r]));
+    const p = path3(pts), an = (u) => [clamp(1 - u, 0, 1) * 0.8, 0];
+    tube(m, 210, 20, p, (u) => rad(u) * (u < 0.72 ? 1 + 0.11 * Math.pow(Math.abs(Math.sin(u * 34 * Math.PI)), 6) : 1), (u, g) => [...mix3(c0, c1, (u < 0.72 ? 0.75 * Math.pow(Math.abs(Math.sin(u * 34 * Math.PI)), 6) : 0.1) + 0.12 * Math.sin(g * 6)), 1], an, 0.72);
+    for (let i = 0; i < 5; i++) { const a = 1.15 + i * 0.28; tube(m, 6, 6, (u) => [-0.005 + Math.cos(a) * u * 0.075 - 0.01, 0.43 + Math.sin(a) * u * 0.07, 0], (u) => 0.013 * (1 - u * 0.75), () => [...c1, 1], () => [0.1, 0]); }
+    grid(m, 16, 6, (u, v) => { const a = 2.5 + u * 1.25, r = 0.02 + v * 0.13; return [-0.045 + Math.cos(a) * r, -0.08 + (u - 0.5) * -0.14 + Math.sin(a) * r * 0.5, 0.012 * Math.sin(u * 40), 1, 0.86, 0.45, 0.8, 0.4, 0]; });
+    for (const z of [-1, 1]) { ball(m, [0.075, 0.39, z * 0.045], [0.02, 0.02, 0.012], (t, g) => (Math.hypot(Math.sin(t) * Math.cos(g), Math.cos(t)) < 0.6 ? [...blk, 1] : [1, 0.95, 0.7, 1]), [0.1, 0]);
+      grid(m, 8, 4, (u, v) => { const a = 2.6 + u * 1.1; return [-0.02 + Math.cos(a) * v * 0.075, 0.30 + Math.sin(a) * v * 0.06, z * (0.045 + v * 0.03), 1, 0.9, 0.55, 0.8, 0.1, 0]; }); }
+    return m; },
+  nautilus: () => { const m = mesh(), E = TAU * 1.0 + (300 / 360) * TAU, b = Math.log(3) / TAU, RR = (a) => 0.5 * Math.exp(b * (a - E));
+    const cen = (u) => { const a = u * E, r = RR(a) * 0.56; return [Math.cos(a) * r, Math.sin(a) * r, 0]; };
+    const e = E, tx = -Math.sin(e), ty = Math.cos(e), c0 = [Math.cos(e) * 0.28, Math.sin(e) * 0.28, 0]; // aperture: flesh faces along the coil
+    ball(m, [c0[0] + tx * 0.02, c0[1] + ty * 0.02, 0], [0.2, 0.2, 0.17], (t, g) => [0.86, 0.50, 0.34, 1]);
+    const hood = path3([[c0[0] - 0.14, c0[1] + 0.16, 0], [c0[0] - 0.02, c0[1] + 0.215, 0], [c0[0] + 0.13, c0[1] + 0.165, 0], [c0[0] + 0.22, c0[1] + 0.06, 0]]);
+    tube(m, 20, 16, hood, (u) => 0.095 * Math.sin(Math.PI * clamp(u * 0.8 + 0.12, 0, 1)), (u, g) => [...mix3([0.75, 0.27, 0.10], [1, 0.86, 0.68], Math.pow(Math.abs(Math.sin(u * 14 + g * 2)), 5) * 0.7), 1], () => [0, 0], 1.35);
+    const r = rng(8);
+    for (let i = 0; i < 34; i++) { const z = (r() - 0.5) * 0.24, y = (r() - 0.62) * 0.26, l = 0.20 + r() * 0.17, s = [c0[0] + tx * 0.15, c0[1] + ty * 0.15 + y, z], k = r() * 6;
+      tube(m, 12, 6, path3([s, [s[0] + l * 0.4, s[1] + y * 0.3 + 0.01, z * 1.25], [s[0] + l * 0.8, s[1] + y * 0.55 - 0.02, z * 1.6], [s[0] + l, s[1] + y * 0.7 - 0.05 * r(), z * 1.75]]), (u) => 0.0105 * (1 - u * 0.65), () => [1, 0.80, 0.66, 1], (u) => [u * 0.7, k]); }
+    tube(m, 240, 40, cen, (u) => RR(u * E) * 0.47, (u, g) => { const a = u * E, back = smooth(E - 1.5, E - 2.4, a), s = Math.sin(a * 11 + 1.2 * Math.sin(g) + 0.7 * Math.sin(a * 3.1)); const f = back * smooth(-0.1, 0.25, s) * smooth(-0.95, -0.4, Math.cos(g)); return [...mix3([1, 0.975, 0.92], [0.72, 0.22, 0.06], f), 1]; }, () => [0, 0], 0.86);
+    for (const z of [-1, 1]) ball(m, [c0[0] + 0.075, c0[1] + 0.045, z * 0.165], [0.045, 0.04, 0.022], (t, g) => (Math.hypot(Math.sin(t) * Math.cos(g), Math.cos(t)) < 0.3 ? [...blk, 1] : [1, 0.9, 0.75, 1]));
+    return m; },
+};
+
+const buf = (m) => {
+  const vao = gl.createVertexArray(); gl.bindVertexArray(vao);
+  gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer()); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(m.v), gl.STATIC_DRAW);
+  [[3, 0], [3, 12], [4, 24], [2, 40]].forEach(([n, o], i) => { gl.enableVertexAttribArray(i); gl.vertexAttribPointer(i, n, gl.FLOAT, false, 48, o); });
+  gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, gl.createBuffer()); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, new Uint32Array(m.i), gl.STATIC_DRAW);
+  gl.bindVertexArray(null); return { vao, n: m.i.length };
+};
+const simple = (P, N) => { const v = []; for (let i = 0; i < P.length / 3; i++) v.push(...P.slice(i * 3, i * 3 + 3), ...N.slice(i * 3, i * 3 + 3), 0, 0, 0, 0, 0, 0); return { v, i: Array.from({ length: P.length / 3 }, (_, i) => i) }; };
+const boxM = (() => { const P = [], N = []; for (let a = 0; a < 3; a++) for (const s of [-1, 1]) { const b = (a + 1) % 3, c = (a + 2) % 3; for (const [x, y] of [[-1, -1], [1, -1], [1, 1], [-1, -1], [1, 1], [-1, 1]]) { const p = [0, 0, 0], n = [0, 0, 0]; p[a] = s; p[b] = x * s; p[c] = y; n[a] = s; P.push(...p); N.push(...n); } } return buf(simple(P, N)); })();
+const cylM = (() => { const P = [], N = [], K = 72; for (let i = 0; i < K; i++) { const a = (i / K) * TAU, b = ((i + 1) / K) * TAU, A = [Math.cos(a), Math.sin(a)], B = [Math.cos(b), Math.sin(b)];
+  P.push(A[0], 0, A[1], A[0], 1, A[1], B[0], 0, B[1], B[0], 0, B[1], A[0], 1, A[1], B[0], 1, B[1]); N.push(A[0], 0, A[1], A[0], 0, A[1], B[0], 0, B[1], B[0], 0, B[1], A[0], 0, A[1], B[0], 0, B[1]);
+  P.push(0, 1, 0, B[0], 1, B[1], A[0], 1, A[1], 0, 0, 0, A[0], 0, A[1], B[0], 0, B[1]); N.push(0, 1, 0, 0, 1, 0, 0, 1, 0, 0, -1, 0, 0, -1, 0, 0, -1, 0); } return buf(simple(P, N)); })();
+const M = { manta: buf(manta), whale: buf(whale), school: buf(trevally) };
+const NF = 230, sA = new Float32Array(NF * 8), sBuf = gl.createBuffer();
+gl.bindVertexArray(M.school.vao); gl.bindBuffer(gl.ARRAY_BUFFER, sBuf); gl.bufferData(gl.ARRAY_BUFFER, sA.byteLength, gl.DYNAMIC_DRAW);
+[4, 5].forEach((l, i) => { gl.enableVertexAttribArray(l); gl.vertexAttribPointer(l, 4, gl.FLOAT, false, 32, i * 16); gl.vertexAttribDivisor(l, 1); });
+const dust = gl.createVertexArray(), ND = 260; { gl.bindVertexArray(dust); gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer()); const r = rng(77); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(Array.from({ length: ND * 4 }, (_, i) => (i % 4 === 3 ? r() : r() * 60))), gl.STATIC_DRAW); gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 4, gl.FLOAT, false, 0, 0); }
+const empty = gl.createVertexArray(); gl.bindVertexArray(null);
+
+// ---- who lives in which column: [label, mesh, kind, soft, amplitude, speed, size, copies, way of moving]
+const LIFE = {
+  nes: ['sea nettle', jellies.nettle, 2, 1, 0.30, 1.7, 0.98, 1, 'drift', 0.75], gb: ['garden eels', others.eels, 3, 0, 0.10, 0.9, 1, 1, 'root'], snes: ['purple-striped jelly', jellies.purple, 2, 1, 0.28, 1.5, 0.95, 1, 'drift', 0.65],
+  n64: ['seahorse', others.seahorse, 3, 0, 0.035, 1.1, 1.05, 2, 'stand'], gbc: ['Moorish idol', reef.idol, 0, 0, 0.035, 5, 0.72, 3, 'swim'], gba: ['moon jelly', jellies.moon, 2, 1, 0.26, 1.6, 0.62, 5, 'drift', 0],
+  gc: ['yellow tang', reef.tang, 0, 0, 0.035, 5, 0.68, 4, 'swim'], nds: ['lookdown', reef.lookdown, 0, 0, 0.03, 5, 0.72, 4, 'swim'], wii: ['copperband butterflyfish', reef.copper, 0, 0, 0.03, 5, 0.74, 3, 'swim'],
+  '3ds': ['clownfish', reef.clown, 0, 0, 0.06, 7, 0.58, 4, 'swim'], wiiu: ['blue blubber jelly', jellies.blubber, 2, 1, 0.26, 2.3, 0.8, 3, 'drift', 0.1], switch: ['egg-yolk jelly', jellies.yolk, 2, 1, 0.24, 1.3, 1.08, 1, 'drift', 0.5],
+  switch2: ['nautilus', others.nautilus, 4, 0, 0, 1, 1.05, 2, 'stand'], ps1: ['porcupinefish', reef.puffer, 0, 0, 0.03, 5, 0.86, 2, 'swim'], ps2: ['sardines', () => sardine, 0, 0, 0.05, 11, 0.36, 34, 'swarm'],
+  psp: ['blue tang', reef.blue, 0, 0, 0.04, 5.5, 0.72, 4, 'swim'], ps3: ['crystal jelly', jellies.crystal, 2, 1, 0.26, 1.6, 0.86, 2, 'drift', 0.35], ps4: ['spotted eagle ray', () => eagle, 1, 0, 0.26, 1.9, 0.60, 1, 'glide'], ps5: ['emperor angelfish', reef.emperor, 0, 0, 0.035, 4.5, 0.92, 1, 'swim'],
+};
+const lifeOf = (id) => { const l = LIFE[id]; return (l.buf ||= buf(l[1]())), l; };
+
+// ---- covers
+const aniso = gl.getExtension('EXT_texture_filter_anisotropic');
+const tex = (src) => { const t = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, t); gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, src); gl.generateMipmap(gl.TEXTURE_2D);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE); if (aniso) gl.texParameterf(gl.TEXTURE_2D, aniso.TEXTURE_MAX_ANISOTROPY_EXT, 4); return t; };
+const blank = (() => { const c = document.createElement('canvas'); c.width = c.height = 4; const x = c.getContext('2d'); x.fillStyle = '#cfeaf7'; x.fillRect(0, 0, 4, 4); return tex(c); })();
+const covers = {};
+PX.games.forEach((g) => { const im = new Image(); im.onload = () => { const c = document.createElement('canvas'); c.width = 600; c.height = 900; c.getContext('2d').drawImage(im, 0, 0, 600, 900); covers[g.id] = tex(c); }; im.src = g.cover; });
+
+// ---- targets: one 4x target, a copy for refraction, a mip-mapped copy for the window pass
+let W, H, asp, fbM, fbA, fbB, tA, tB, rC, rD;
+const target = (t) => { const f = gl.createFramebuffer(); gl.bindFramebuffer(gl.FRAMEBUFFER, f); gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, t, 0); return f; };
+const size = () => {
+  let r = Math.min(devicePixelRatio || 1, 1.5); const px = innerWidth * innerHeight * r * r; if (px > 2.5e6) r *= Math.sqrt(2.5e6 / px);
+  W = Math.round(innerWidth * r); H = Math.round(innerHeight * r); asp = W / H; cv.width = W; cv.height = H;
+  [fbM, fbA, fbB].forEach((f) => f && gl.deleteFramebuffer(f)); [tA, tB].forEach((t) => t && gl.deleteTexture(t)); [rC, rD].forEach((x) => x && gl.deleteRenderbuffer(x));
+  const s = Math.min(4, gl.getParameter(gl.MAX_SAMPLES));
+  rC = gl.createRenderbuffer(); gl.bindRenderbuffer(gl.RENDERBUFFER, rC); gl.renderbufferStorageMultisample(gl.RENDERBUFFER, s, gl.RGBA8, W, H);
+  rD = gl.createRenderbuffer(); gl.bindRenderbuffer(gl.RENDERBUFFER, rD); gl.renderbufferStorageMultisample(gl.RENDERBUFFER, s, gl.DEPTH_COMPONENT24, W, H);
+  fbM = gl.createFramebuffer(); gl.bindFramebuffer(gl.FRAMEBUFFER, fbM); gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.RENDERBUFFER, rC); gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, rD);
+  const mk = (l) => { const t = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, t); gl.texStorage2D(gl.TEXTURE_2D, l, gl.RGBA8, W, H); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, l > 1 ? gl.LINEAR_MIPMAP_LINEAR : gl.LINEAR); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE); return t; };
+  tA = mk(1); tB = mk(8); fbA = target(tA); fbB = target(tB);
+};
+size(); addEventListener('resize', size);
+const resolve = (to) => { gl.bindFramebuffer(gl.READ_FRAMEBUFFER, fbM); gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, to); gl.blitFramebuffer(0, 0, W, H, 0, 0, W, H, gl.COLOR_BUFFER_BIT, gl.NEAREST); gl.bindFramebuffer(gl.FRAMEBUFFER, fbM); };
+
+// ================================================================== state
+const SEA = [[0.008, 0.115, 0.29], [0.010, 0.30, 0.625], [0.30, 0.78, 0.97]];
+const tint = (h) => { const c = mix3(hex(h), [0.10, 0.42, 0.80], 0.16); return [c.map((v, i) => v * 0.24 + [0, 0.012, 0.035][i]), c.map((v) => v * 0.70), mix3(c, [1, 1, 1], 0.58)]; };
+const TINT = PX.systems.map((s) => tint(s.color));
+class Spring { constructor(x = 0, k = 60, c = 13) { Object.assign(this, { x, v: 0, to: x, k, c }); } step(dt) { if (PX.reduce) { this.x = PX.follow(this.x, this.to, 14, dt); this.v = 0; return; } for (let i = 0; i < 2; i++) { this.v += ((this.to - this.x) * this.k - this.v * this.c) * dt / 2; this.x += this.v * dt / 2; } } set(x) { this.x = this.to = x; this.v = 0; } }
+const row = (games) => ({ games, i: 0, s: new Spring(0, 52, 12.5) });
+const home = PX.shelves.map((s) => row(s.games));
+let view = 'home', from = 'home', shelf = 0, sel = 0, tank = null, act = 0, opt = -1, busy = false, ready = false, dive = -1, diveT = 0;
+const sLevel = new Spring(0, 34, 10.5), sSys = new Spring(0, 46, 12), sDet = new Spring(0, 42, 12), sHall = new Spring(1, 40, 12.6);
+const curRow = () => (tank ? tank.row : home[shelf]), curGame = () => curRow().games[curRow().i];
+let flood = { c: [0, 0, 0], a: 0, to: 0, sh: 0 }, intro = PX.skipIntro ? 9 : 0;
+
+const icon = { play: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M4.5 2.2v19.6c0 .8.8 1.2 1.5.8l15.300-9.800c.6-.4.6-1.200 0-1.600L6 1.400c-.7-.4-1.500 0-1.500.800Z"/></svg>', ud: '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M5.500 7 10 2.500 14.500 7M5.500 13l4.500 4.500 4.500-4.500"/></svg>' };
+const key = (k, t) => `<i><span class="k${k.length > 1 && k[0] !== '<' ? ' s' : ''}">${k}</span>${t}</i>`;
+const last = (g) => (/day/.test(g.last) ? g.last.toLowerCase() : g.last);
+const swap = (el, html, dir = 1) => { el.style.setProperty('--from', dir * 3.500 + 'rem'); el.innerHTML = `<div class="swap" style="display:flex;flex-direction:column;height:100%">${html}</div>`; };
+const show = () => {
+  const on = { lab: view === 'home' || view === 'tank', levels: view === 'home' || view === 'tank', sysl: view === 'systems', panel: view === 'details', hints: true };
+  for (const k in on) $(k).classList.toggle('off', !on[k] || !ready || dive >= 0);
+  document.querySelector('.nav').classList.toggle('off', !ready || dive >= 0); $('logo').classList.toggle('off', dive >= 0);
+  const inSys = view === 'systems' || view === 'tank' || (view === 'details' && from === 'tank'); $('nS').className = inSys ? 'on' : ''; $('nH').className = inSys ? '' : 'on';
+  $('people').style.transform = view === 'details' ? 'translateY(26vh)' : ''; $('people').classList.toggle('off', view === 'details' || dive >= 0);
+  $('hints').innerHTML = view === 'details' ? key('A', 'Select') + key('B', opt >= 0 ? 'Close Options' : 'Back') : view === 'systems' ? key('A', 'Open') + key('B', 'Home') : view === 'tank' ? key('A', 'Open') + key('B', 'Systems') : key('A', 'Open') + key(icon.ud, 'Shelf');
+};
+const label = (dir) => {
+  const g = curGame();
+  swap($('lab'), g ? `<h1>${g.title}</h1><p><b>${g.system.name}</b><span>${g.playtime} played</span></p><p>Last played ${last(g)}</p>` : `<h1>No covers yet</h1><p>The ${tank.sys.count === 1 ? 'one Game' : tank.sys.count + ' Games'} for ${tank.sys.name}</p><p>hang here once their covers arrive</p>`, dir);
+};
+const levels = () => { $('levels').className = $('levels').className.replace(/ tank/, '') + (tank ? ' tank' : ''); $('levels').innerHTML = tank ? `<div>${tank.sys.name}</div><div>${tank.sys.count} ${tank.sys.count === 1 ? 'Game' : 'Games'}</div>` : PX.shelves.map((s, i) => `<div class="${i === shelf ? 'on' : ''}" data-s="${i}">${s.name}</div>`).join(''); };
+const sysLabel = (dir) => { const s = PX.systems[sel]; swap($('sysl'), `<h1>${s.name}</h1><p><b>${s.count} ${s.count === 1 ? 'Game' : 'Games'}</b><span>${s.maker}, ${s.year}</span></p><p style="margin-top:0;font-size:2.500rem">In this tank: ${LIFE[s.id][0]}</p>`, dir); };
+const OPTS = ['Add to Favorites', 'Choose another cover', 'Choose a Core', 'Reset playtime'];
+const panel = (fresh) => { const g = curGame(); if (!g) return;
+  const facts = opt >= 0 ? OPTS.map((t, i) => `<div class="${i === opt ? 'on' : ''}" data-o="${i}"><b>${i === 0 && g.fav ? 'In Favorites' : t}</b></div>`).join('') : [['Playtime', g.playtime], ['Last played', g.last], ['Save states', g.states], ['Release year', g.year], ['Size', g.size], ['Core', g.core]].map(([a, b]) => `<div><span>${a}</span><b>${b}</b></div>`).join('');
+  $('panel').innerHTML = `<div class="${fresh ? 'swap' : ''}" style="display:flex;flex-direction:column;height:100%"><h1>${g.title}</h1><p class="by"><b>${g.system.name}</b><span>${g.system.maker}</span></p><div class="act"><div class="${act === 0 && opt < 0 ? 'on' : ''}" data-a="0">${icon.play}Play</div><div class="${act === 1 && opt < 0 ? 'on' : ''}" data-a="1">Options</div></div><div class="facts">${facts}</div></div>`; };
+
+const goShelf = (i) => { if (i < 0 || i > 3 || i === shelf) return; const d = i - shelf; shelf = i; sLevel.to = i; label(d * 0); levels(); };
+const move = (d) => { const r = curRow(), i = clamp(r.i + d, 0, r.games.length - 1); if (i === r.i) { r.s.v += d * 1.500; return; } r.i = i; r.s.to = i; label(d); };
+// the columns stand in a closed ring: after the last System comes the first again
+const NS = PX.systems.length, mod = (i) => ((i % NS) + NS) % NS;
+const moveSys = (d) => { sel = mod(sel + d); sSys.to += d; sysLabel(d); };
+const cross = (c, sh, fn) => { busy = true; for (const k of ['lab', 'levels', 'sysl', 'panel']) $(k).classList.add('off'); flood = { c, a: flood.a, to: 1, sh };
+  setTimeout(() => { fn(); flood.to = 0; flood.sh = -sh; show(); }, PX.reduce ? 120 : 420); setTimeout(() => (busy = false), PX.reduce ? 150 : 560); };
+const DARK = [0.012, 0.05, 0.11];
+const toSystems = () => cross(DARK, 0.300, () => { view = 'systems'; tank = null; sDet.set(0); sHall.set(1); sysLabel(1); });
+const toHome = () => cross(DARK, -0.300, () => { view = 'home'; tank = null; sDet.set(0); sHall.set(1); label(-1); levels(); });
+const openTank = () => { const s = PX.systems[sel]; push = 1; cross(TINT[sel][1], 0, () => { push = 0; view = 'tank'; tank = { sys: s, i: sel, row: row(PX.gamesOf(s.id)), t: 0 }; label(1); levels(); }); };
+const details = () => { if (!curGame()) return; from = view; view = 'details'; act = 0; opt = -1; sDet.to = 1; sHall.to = 0; panel(1); show(); };
+const back = () => { view = from; sDet.to = 0; sHall.to = 1; label(-1); show(); };
+const play = () => { busy = true; dive = 0; diveT = 0; $('diving').textContent = curGame().title; show(); };
+let push = 0, pushX = 0;
+
+const input = (a) => {
+  if (intro < 2.900) { intro = Math.max(intro, 2.300); return; }
+  if (busy) return;
+  if (view === 'home' || view === 'tank') {
+    if (a === 'left') move(-1); if (a === 'right') move(1);
+    if (view === 'home') { if (a === 'up') goShelf(shelf - 1); if (a === 'down') goShelf(shelf + 1); }
+    if (a === 'a') details(); if (a === 'b' && view === 'tank') toSystems();
+    if (a === 'r1' && view === 'home') toSystems(); if (a === 'l1' && view === 'tank') toHome();
+  } else if (view === 'systems') {
+    if (a === 'left' || a === 'up') moveSys(-1); if (a === 'right' || a === 'down') moveSys(1);
+    if (a === 'a') openTank(); if (a === 'b' || a === 'l1') toHome();
+  } else {
+    if (opt >= 0) { if (a === 'up') opt = Math.max(0, opt - 1); if (a === 'down') opt = Math.min(OPTS.length - 1, opt + 1); if (a === 'a') { if (opt === 0) curGame().fav = !curGame().fav; else opt = -1; } if (a === 'b') opt = -1; panel(); show(); return; }
+    if (a === 'left') act = 0; if (a === 'right') act = 1; if (a === 'left' || a === 'right') panel();
+    if (a === 'a') { if (act) { opt = 0; panel(); show(); } else play(); }
+    if (a === 'b') back(); if (a === 'r1' && from === 'home') toSystems(); if (a === 'l1') { if (from === 'tank') toHome(); else back(); }
+  }
+};
+PX.input(input);
+addEventListener('keydown', () => { if (intro < 2.300) intro = 2.300; });
+
+// ---- mouse: hover focuses once the shelf is at rest, so it never runs away
+let rects = [], hoverAt = 0;
+const hit = (e) => { const x = e.clientX / innerWidth, y = e.clientY / innerHeight; return rects.filter((r) => Math.abs(x - r.x) < r.w && Math.abs(y - r.y) < r.h).sort((a, b) => a.d - b.d)[0]; };
+addEventListener('mousemove', (e) => {
+  if (busy || intro < 2.900) return; const t = e.target.closest('[data-a],[data-o]');
+  if (view === 'details') { if (t?.dataset.a && opt < 0 && act !== +t.dataset.a) { act = +t.dataset.a; panel(); } if (t?.dataset.o && opt !== +t.dataset.o) { opt = +t.dataset.o; panel(); } return; }
+  const s = view === 'systems' ? sSys : curRow().s; if (performance.now() - hoverAt < 700 || Math.abs(s.v) > 0.200) return;
+  const h = hit(e); if (!h || !h.k) return; hoverAt = performance.now(); view === 'systems' ? moveSys(h.k) : move(h.k);
+});
+addEventListener('click', (e) => {
+  if (intro < 2.900) return input('a'); if (busy) return; const t = e.target.closest('[data-a],[data-o],[data-s],#nH,#nS');
+  if (t) { if (t.id === 'nH') return view === 'home' ? 0 : toHome(); if (t.id === 'nS') return view === 'systems' ? 0 : toSystems(); if (t.dataset.s) return goShelf(+t.dataset.s); if (t.dataset.a) { opt = -1; act = +t.dataset.a; panel(); } else opt = +t.dataset.o; return input('a'); }
+  if (view === 'details') return; const h = hit(e); if (!h) return; if (h.k) view === 'systems' ? moveSys(h.k) : move(h.k); input('a');
+});
+addEventListener('wheel', (e) => { if (performance.now() - hoverAt < 180) return; hoverAt = performance.now(); input(e.deltaY > 0 ? (view === 'details' ? 'down' : 'right') : view === 'details' ? 'up' : 'left'); }, { passive: true });
+
+// ================================================================== visitors: silhouettes from behind, feet at 0
+const person = (x, h, o = {}) => {
+  const k = h / 100, arm = (s, p) => `<path d="M${s * 9.500} -78 L${p[0]} ${p[1]} L${p[2]} ${p[3]}" fill="none" stroke="#020c1a" stroke-width="${o.kid ? 7 : 5.800}" stroke-linejoin="round" stroke-linecap="round"/>`;
+  const L = o.aL || [-13.500, -62, -11.500, -47], R = o.aR || [13.500, -62, 11.500, -47], coat = o.coat || 0;
+  const body = coat ? `M-3.200 -87 C-4 -83.500 -11 -83 -12.500 -78 C-13 -70 -9.500 -62 -9.500 -57 C-11 -45 -12.500 -36 -13.500 -${coat} Q0 -${coat - 2.500} 13.500 -${coat} C12.500 -36 11 -45 9.500 -57 C9.500 -62 13 -70 12.500 -78 C11 -83 4 -83.500 3.200 -87Z` : `M-3.200 -87 C-4 -83.500 -12 -83.500 -13.200 -78.500 C-13.500 -70 -10 -62 -9.800 -50 L-9.900 -44 L9.900 -44 L9.800 -50 C10 -62 13.500 -70 13.200 -78.500 C12 -83.500 4 -83.500 3.200 -87Z`;
+  const st = o.st ?? 1, legs = `M-9.900 -47 C-9.600 -32 ${-9 - st} -20 ${-7.500 - st} -3 L${-10.500 - st} -.300 Q${-7 - st} 1 ${-2.800 - st} -.200 L${-3 - st} -4 C-2.800 -20 -1.200 -34 0 -43 C1.200 -34 2.800 -20 ${3 + st} -4 L${2.800 + st} -.200 Q${7 + st} 1 ${10.500 + st} -.300 L${7.500 + st} -3 C${9 + st} -20 9.600 -32 9.900 -47Z`;
+  const hr = o.kid ? 1.350 : 1, head = `<ellipse cx="${o.tx || 0}" cy="${-93.500 - (hr - 1) * 5}" rx="${5.300 * hr}" ry="${6.700 * hr}"/>`;
+  const hair = { bob: `<path d="M-6.500 -87.500 C-8 -102 -4 -101.500 0 -101.500 S8 -102 6.500 -87.500 Q0 -85.500 -6.500 -87.500Z"/>`, tail: `<path d="M-2 -96 C3 -96 5.500 -88 2.500 -79 C0 -80 -2 -84 -2 -96Z"/>`, bun: `<circle cx="1" cy="-102" r="3.600"/>`, cap: `<path d="M-6 -95 Q0 -104 6 -95 L11 -94 Q6 -92 -6 -93.500Z"/>` }[o.hair] || '';
+  return `<g transform="translate(${x} 0) scale(${o.f ? -k : k} ${k})"${o.id ? ` class="${o.id}"` : ''}><path d="${legs}"/><path d="${body}"/>${head}${hair}${arm(-1, L)}${arm(1, R)}${o.more || ''}</g>`;
+};
+const crowd = [
+  () => person(40, 102, { aL: [-15, -63, -8, -52] }) + person(66, 95, { hair: 'bob', coat: 30 }) + person(98, 56, { kid: 1, aR: [17, -88, 22, -106], hair: 'cap', st: 2 }),
+  () => person(60, 92, { aL: [-15, -90, -9, -103], aR: [15, -90, 9, -103], more: `<g transform="translate(0 -97) scale(.52)"><path d="M-10 0 C-13 -22 -11 -34 -4 -37 H4 C11 -34 13 -22 10 0Z"/><circle cx="0" cy="-47" r="9.500"/><path d="M-10 -4 L-13 22M10 -4 L13 22" stroke="#020c1a" stroke-width="8" stroke-linecap="round"/><path d="M8 -30 L24 -46 L34 -62" fill="none" stroke="#020c1a" stroke-width="6.500" stroke-linecap="round"/></g>` }),
+  () => person(30, 97, { hair: 'bun', coat: 40, aR: [14, -64, 17, -49] }) + person(58, 50, { kid: 1, hair: 'tail', aL: [-15, -78, -20, -93] }) + person(120, 100, { aR: [14, -68, 5, -72], tx: 0.500 }),
+  () => person(44, 54, { kid: 1, aL: [-17, -84, -15, -101], aR: [17, -84, 15, -101], st: 2 }) + person(82, 49, { kid: 1, hair: 'bob', aL: [-16, -83, -13, -99], aR: [14, -62, 13, -48] }),
+];
+const group = (i) => `<svg viewBox="0 0 180 105" preserveAspectRatio="xMinYMax meet"><g transform="translate(0 70)" fill="#020c1a"><g opacity=".5" transform="scale(1 -.45)">${crowd[i]()}</g><g class="rim">${crowd[i]()}</g><g>${crowd[i]()}</g></g></svg>`;
+// [figures, panel they stand at, offset in the panel]
+const STAND = [[0, 0, 0], [1, 1, 0.010], [2, 2, 0], [3, 3, 0.010], [3, 1, 0.380], [2, 3, 0.360]];
+$('people').innerHTML = STAND.map(([i]) => `<div class="crowd">${group(i)}</div>`).join('');
+const crowds = [...document.querySelectorAll('.crowd')];
+
+// ---- mark: the hall window with a manta cut out of it, drawn from the same outline as the animal
+{ const L = spl(...MANTA_L), T = spl(...MANTA_T), a = -0.420, p = []; const pt = (s, x) => { const X = 30.500 + 23 * (s * Math.cos(a) + (x + 0.050) * Math.sin(a)), Y = 27 + 23 * (s * Math.sin(a) - (x + 0.050) * Math.cos(a)); p.push(X.toFixed(1) + ' ' + Y.toFixed(1)); };
+  for (let i = -20; i <= 20; i++) { if (i === -3 || i === 3) { pt(i / 20, 0.590); } pt(i / 20, Math.abs(i) < 3 ? 0.400 : L(Math.abs(i) / 20)); } for (let i = 20; i >= -20; i--) { if (i === 0) { pt(0.010, -0.480); pt(0, -0.950); pt(-0.010, -0.480); } else pt(i / 20, T(Math.abs(i) / 20)); }
+  $('mark').setAttribute('d', `M1 2 Q30 8 59 2 V52 Q30 45 1 52Z M${p.join('L')}Z`); }
+
+// ================================================================== drawing
+const F = 1 / Math.tan((38 / 2) * Math.PI / 180), EXT = 1 / F;
+let cam = [0, 0, 0], T = 0, cols = SEA, beam = [0, 0], pr = [1, 1, 0, 0];
+const use = (p, extra) => { gl.useProgram(p.p); const u = p.u; gl.uniform1f(u.uT, T); gl.uniform3fv(u.uCam, cam); gl.uniform3fv(u.uC0, cols[0]); gl.uniform3fv(u.uC1, cols[1]); gl.uniform3fv(u.uC2, cols[2]); gl.uniform4fv(u.uPr, pr); gl.uniform2fv(u.uBeam, beam); return u; };
+const mat = (p, yaw, pit, rol, s) => { const a = Math.cos(yaw), b = Math.sin(yaw), c = Math.cos(pit), d = Math.sin(pit), e = Math.cos(rol), f = Math.sin(rol);
+  const ap = (x, y, z) => { const y1 = e * y - f * z, z1 = f * y + e * z, x2 = c * x - d * y1, y2 = d * x + c * y1; return [a * x2 + b * z1, y2, -b * x2 + a * z1]; };
+  const X = ap(s, 0, 0), Y = ap(0, s, 0), Z = ap(0, 0, s); return [...X, 0, ...Y, 0, ...Z, 0, ...p, 1]; };
+let cu; const critter = (m, p, yaw, pit, rol, s, o) => { gl.uniformMatrix4fv(cu.uM, false, mat(p, yaw, pit, rol, s)); gl.uniform1i(cu.uKind, o.kind); gl.uniform1f(cu.uPh, o.ph); gl.uniform1f(cu.uAmp, o.amp); gl.uniform1f(cu.uFog, o.fog ?? 0.026); gl.uniform1f(cu.uKey, o.key ?? 1); gl.uniform1f(cu.uGloss, o.gloss ?? 0.1); gl.uniform1f(cu.uLobe, o.lobe || 22); gl.uniform1f(cu.uFill, o.fill || 0); gl.uniform1f(cu.uSoft, o.soft || 0); gl.uniform1f(cu.uFade, o.fade ?? 1); gl.bindVertexArray(m.vao); gl.drawElements(gl.TRIANGLES, m.n, gl.UNSIGNED_INT, 0); };
+
+const srnd = rng(3), SF = Array.from({ length: NF }, () => { let x, y, z; do { x = srnd() * 2 - 1; y = srnd() * 2 - 1; z = srnd() * 2 - 1; } while (x * x + y * y + z * z > 1); return [x * 4.600, y * 2.100, z * 2.400, 0.620 + srnd() * 0.300, srnd() * TAU, srnd()]; });
+const sc = (t) => [5.500 + 8.500 * Math.sin(t * 0.190 + 0.400), 1.100 + 1.000 * Math.sin(t * 0.310), -25 + 3.500 * Math.cos(t * 0.190 + 0.400)];
+const school = (ax, ay) => {
+  for (let i = 0; i < NF; i++) { const f = SF[i], t = T - f[0] * 0.200 * Math.cos(T * 0.190 + 0.400) - f[5] * 0.350, c = sc(t), n = sc(t + 0.150), m = sc(t + 1.100);
+    const sq = 1 - 0.250 * Math.sin(T * 0.400 + f[1]), yaw = Math.atan2(-(n[2] - c[2]), n[0] - c[0]) + 0.120 * Math.sin(T * 1.100 + f[4]), y2 = Math.atan2(-(m[2] - c[2]), m[0] - c[0]);
+    let tr = y2 - yaw; tr = Math.atan2(Math.sin(tr), Math.cos(tr)); const j = i * 8;
+    sA[j] = ax + c[0] + f[0] * sq + 0.120 * Math.sin(T * 0.900 + f[4]); sA[j + 1] = ay + c[1] + f[1] * (2 - sq) + 0.100 * Math.sin(T * 1.300 + f[4] * 2); sA[j + 2] = c[2] + f[2]; sA[j + 3] = f[3];
+    sA[j + 4] = yaw; sA[j + 5] = clamp((n[1] - c[1]) * 1.500, -0.400, 0.400); sA[j + 6] = clamp(tr * 0.900, -0.800, 0.800); sA[j + 7] = f[4]; }
+  cu = use(pSchool); gl.uniform1i(cu.uKind, 0); gl.uniform1f(cu.uPh, T * 7); gl.uniform1f(cu.uAmp, 0.055); gl.uniform1f(cu.uFog, 0.024); gl.uniform1f(cu.uKey, 1.150); gl.uniform1f(cu.uGloss, 0.550); gl.uniform1f(cu.uLobe, 22); gl.uniform1f(cu.uFill, 0); gl.uniform1f(cu.uSoft, 0); gl.uniform1f(cu.uFade, 1);
+  gl.bindBuffer(gl.ARRAY_BUFFER, sBuf); gl.bufferSubData(gl.ARRAY_BUFFER, 0, sA); gl.bindVertexArray(M.school.vao); gl.drawElementsInstanced(gl.TRIANGLES, M.school.n, gl.UNSIGNED_INT, 0, NF);
+};
+
+// where slab k hangs: distance, then its place on the screen; the row follows the curve of the window
+const HANG = [[27, -0.080, 0.360], [22.500, 0.020, 0.310], [17.500, 0.150, 0.365], [13, 0.335, 0.315], [8.300, 0.615, 0.470], [13, 0.822, 0.545], [16.500, 0.935, 0.490], [20, 1.030, 0.560], [24, 1.120, 0.500], [28, 1.200, 0.500]];
+const HX = [0, 1, 2].map((c) => spl(...HANG.map((h, i) => [i - 4, h[c]])));
+const place = (d, sx, sy) => [cam[0] + (sx - 0.500) * 2 * EXT * d * asp, cam[1] + (0.500 - sy) * 2 * EXT * d, cam[2] - d];
+let anchor = 0, manT = 0;
+
+const drawWindow = (dt) => {
+  const det = clamp(sDet.x, -0.050, 1.050), rows = tank ? [tank.row] : home;
+  const camI = curRow().s.x, wx = tank ? camI * 3 : camI * 3 + sLevel.x * 5;
+  cols = tank ? TINT[tank.i] : SEA; pr = [F / asp, F, 0, 0];
+  const dv = dive >= 0 ? diveT : 0, go = smooth(0, 0.750, dv) * (1 - smooth(1.450, 1.460, dv));
+  cam = [wx, tank ? 1 : 7.500 - sLevel.x * 4.600, -det * 2.500 - (dv > 0.700 && dv < 1.450 ? (dv - 0.700) * 14 : 0)];
+  anchor = Math.abs(anchor - wx) > 40 ? wx : PX.follow(anchor, wx, 0.550, dt);
+  const f0 = curRow().games.length ? 1 : 0.300; beam = [lerp((0.615 - 0.500) * 2 * EXT * asp, -0.300, det), f0 * smooth(1.600, 2.600, intro) * (1 - det * 0.500)];
+  use(pWater); gl.disable(gl.DEPTH_TEST); gl.disable(gl.BLEND); gl.bindVertexArray(empty); gl.drawArrays(gl.TRIANGLES, 0, 3);
+  gl.enable(gl.DEPTH_TEST); gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+  const cy = cam[1];
+  if (!tank) {
+    cu = use(pCrit);
+    { const p = 74, u = ((T + 22) % p) / p, x = lerp(34, -34, u); critter(M.whale, [anchor * 0.700 + wx * 0.300 + x, cy - 0.600 + 1.200 * Math.sin(u * 5), -37], Math.PI + 0.120 * Math.sin(u * 6), 0.050 * Math.sin(u * 5), 0.100, 15, { kind: 0, ph: T * 1.500, amp: 0.035, fog: 0.018, key: 1.150 }); }
+    const swim = (ph, C, rx, rz, s, dir, sp) => { const a = manT * sp * dir + ph, q = [C[0] + rx * Math.cos(a), C[1] + 0.900 * Math.sin(a * 2 + 1), C[2] + rz * Math.sin(a)], vx = -rx * Math.sin(a) * dir, vz = rz * Math.cos(a) * dir, yaw = Math.atan2(-vz, vx);
+      const zx = Math.sin(yaw), zz = Math.cos(yaw), l = Math.hypot(C[0] - q[0], C[2] - q[2]), roll = 0.900 * (zx * (C[0] - q[0]) + zz * (C[2] - q[2])) / l; critter(M.manta, q, yaw, 0.100 * Math.cos(a * 2 + 1), roll, s, { kind: 1, ph: T * 1.250 + ph, amp: 0.330, fog: 0.019, key: 1.200, gloss: 0.170, lobe: 7 }); };
+    swim(2.550, [anchor - 1, cy + 2.700, -26], 11, 4.600, 4.300, 1, 0.115); swim(5.200, [anchor + 4, cy + 1.500, -44], 19, 5, 3.900, -1, 0.080);
+    school(anchor, cy);
+  } else { // the tank's own animal, larger, between the slabs and the deep
+    const l = lifeOf(tank.sys.id), sw = l[8], n = sw === 'swarm' ? 40 : sw === 'root' ? 2 : 4, S = sw === 'root' ? 4.200 : sw === 'swarm' ? 1.500 : sw === 'glide' ? 3 : 2.700; cu = use(pCrit); if (l[3]) gl.depthMask(false);
+    for (let i = 0; i < n; i++) { const r = SF[i], o = { kind: l[2], soft: l[3], ph: T * l[5] * 0.800 + i * 1.900, amp: l[4], fog: 0.022, key: 1.050, gloss: 0.150 };
+      if (sw === 'swim' || sw === 'glide' || sw === 'swarm') { const w = sw === 'swarm', a = T * 0.130 + (w ? r[0] * 0.120 : i * 1.700) + 1, R = w ? 9 + r[1] : 8 + (i % 2) * 4; critter(l.buf, [wx - 1 + R * Math.cos(a), cy + (w ? 1.500 + r[1] : [2.500, 0.800, 3.200, 1.700][i % 4]), -23 + 4 * Math.sin(a) + (w ? r[2] : 0)], Math.atan2(-4 * Math.cos(a), -R * Math.sin(a)), 0, sw === 'glide' ? 0.700 : 0, S, o); }
+      else if (sw === 'root') critter(l.buf, [wx - 5 + i * 13, cy - 3.200, -21 - i * 3], 0, 0, 0, S, o);
+      else critter(l.buf, [wx + [-7, 1.500, 9, -13][i], cy + [2.200, 3.500, 1, 0][i] + 0.500 * Math.sin(T * 0.300 + i * 2), -21 - i * 3], sw === 'stand' ? i * 0.300 : 0, 0, 0.060 * Math.sin(T * 0.300 + i), S, o); }
+    gl.depthMask(true);
+  }
+  { const u = use(pDust); gl.uniform1f(u.uSz, H * 0.045); gl.depthMask(false); gl.bindVertexArray(dust); gl.drawArrays(gl.POINTS, 0, ND); gl.depthMask(true); }
+  resolve(fbA);
+
+  // slabs, far to near
+  const list = []; rects = [];
+  rows.forEach((r, ri) => { const lv = tank ? 0 : ri - sLevel.x; if (Math.abs(lv) > 1.400) return; const n = Math.max(1, r.games.length);
+    for (let i = 0; i < n; i++) { const k = i - r.s.x; if (k < -4 || k > 5) continue; list.push({ k, lv, g: r.games[i], i, v: r.s.v, cur: ri === (tank ? 0 : shelf) && i === r.i, d: HX[0](k) }); } });
+  list.sort((a, b) => b.d - a.d);
+  const u = use(pSlab); gl.uniform2f(u.uRes, W, H); gl.uniform1i(u.uTex, 0); gl.uniform1i(u.uScn, 1); gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, tA); gl.activeTexture(gl.TEXTURE0); gl.bindVertexArray(boxM.vao);
+  const hw = [1.160, 1.660, 0.170];
+  for (const s of list) {
+    const near = clamp(1 - Math.abs(s.k), 0, 1), e = s.cur ? det : 0, low = 1 - (intro > 8 ? 1 : 1 - Math.pow(1 - clamp((intro - 1.500 - Math.abs(s.k) * 0.130) / 1.300, 0, 1), 3));
+    let d = lerp(s.d + (s.cur ? 0 : det * 9), 6.300, e), sx = lerp(HX[1](s.k) + (s.cur ? 0 : Math.sign(s.k) * det * 0.120), 0.222, e), sy = lerp(HX[2](s.k), 0.528, e);
+    if (s.cur && go) { d = lerp(d, 0.500, go * go); sx = lerp(sx, 0.500, go); sy = lerp(sy, 0.500, go); if (d < 1.400) continue; } else if (dv > 0.100) d += dv * 30;
+    const p = place(d, sx, sy), sw = PX.reduce ? 0 : 1; p[1] += -s.lv * 9.500 + low * 9 + sw * 0.045 * d / 9 * Math.sin(T * 0.700 + s.i * 1.700); p[0] += sw * 0.030 * Math.sin(T * 0.500 + s.i * 2.300);
+    const yaw = clamp(-s.k, -1, 1) * -0.300 + clamp(s.v * 0.050, -0.450, 0.450) * near + sw * 0.045 * Math.sin(T * 0.420 + s.i) + near * lerp(-0.130, 0.080, det), rol = clamp(s.v * 0.012, -0.100, 0.100) + sw * 0.008 * Math.sin(T * 0.600 + s.i * 1.300);
+    // yaw turns round y; roll in the screen plane is the pendulum of the cables
+    const mm = mat(p, yaw, rol, 0, 1), c = [cam[0] - p[0], cam[1] - p[1], cam[2] - p[2]], dot = (o) => c[0] * mm[o] + c[1] * mm[o + 1] + c[2] * mm[o + 2];
+    gl.uniform3f(u.uCL, dot(0), dot(4), dot(8)); const fog = clamp((d - 8.300) * 0.034, 0, 0.520) * (1 - e) + (s.cur ? 0 : det * 0.300 + dv * 2);
+    gl.uniform1f(u.uFogA, Math.min(fog, 1)); gl.uniform1f(u.uLit, near); gl.uniform1f(u.uCa, lerp(0.160, 0.420, e)); gl.uniform2f(u.uCov, 1, 1.500);
+    gl.uniform1f(u.uCable, 1); gl.uniform1f(u.uLit, (0.550 + 0.300 * near) * clamp(1.200 - 2 * Math.abs(s.lv), 0, 1));
+    for (const z of [-1, 1]) { const L = 9, q = [0, 1, 2].map((i) => p[i] + mm[i] * z * 0.900 + mm[4 + i] * (hw[1] + L)); const m2 = mm.slice(); m2[12] = q[0]; m2[13] = q[1]; m2[14] = q[2]; gl.uniformMatrix4fv(u.uM, false, m2); gl.uniform3f(u.uH, 0.008, L, 0.008); gl.drawElements(gl.TRIANGLES, 36, gl.UNSIGNED_INT, 0); }
+    gl.uniform1f(u.uCable, 0); gl.uniform1f(u.uLit, near); gl.uniformMatrix4fv(u.uM, false, mm); gl.uniform3fv(u.uH, hw);
+    gl.bindTexture(gl.TEXTURE_2D, (s.g && covers[s.g.id]) || blank); gl.enable(gl.CULL_FACE); gl.drawElements(gl.TRIANGLES, 36, gl.UNSIGNED_INT, 0); gl.disable(gl.CULL_FACE);
+    if (s.g && Math.abs(s.lv) < 0.200) rects.push({ x: sx, y: sy, w: hw[0] / (2 * EXT * d * asp), h: hw[1] / (2 * EXT * d), d, k: s.i - curRow().i });
+  }
+  return { seam: 0.470 - (tank ? camI : camI + sLevel.x * 0) * 0.620, camI };
+};
+
+// the row of columns: the focused one steps out of the line
+const ROW = [[17, -0.150, 0], [14.500, -0.035, 0], [10.800, 0.085, 0], [7.500, 0.290, 0], [11, 0.492, 0], [15, 0.612, 0], [19, 0.704, 0], [23, 0.774, 0], [27, 0.831, 0], [31, 0.878, 0], [35, 0.918, 0], [39, 0.953, 0], [43, 0.984, 0], [47, 1.010, 0], [51, 1.035, 0]];
+const RX = [0, 1].map((c) => spl(...ROW.map((h, i) => [i - 3, h[c]])));
+const RAD = 0.860, HOR = 0.420;
+const drawHall = (dt) => {
+  pr = [F / asp, F, 0, (0.500 - HOR) * 2]; pushX = PX.follow(pushX, push, 5, dt); cam = [0, 0, 0]; beam = [0, 0]; rects = [];
+  const L = []; PX.systems.forEach((s, i) => { const k = mod(i - sSys.x + 3) - 3; if (k > 11) return; const near = clamp(1 - Math.abs(k), 0, 1);
+    let d = RX[0](k), x = RX[1](k); if (near > 0.500 && pushX > 0.002) { d = lerp(d, 1.500, pushX * pushX); x = lerp(x, 0.500, pushX); }
+    L.push({ s, i, k, near, d, X: (x - 0.500) * 2 * EXT * d * asp, sx: x, lit: 0.520 + 0.620 * near }); });
+  L.sort((a, b) => b.d - a.d);
+  { cols = SEA; const u = use(pHall), nr = L.slice(-10), q = new Float32Array(40), k = new Float32Array(30); nr.forEach((c, j) => { q.set([c.X, -c.d, c.lit * (0.450 + 0.850 * c.near), 0], j * 4); k.set(mix3(TINT[c.i][1], TINT[c.i][2], 0.300), j * 3); }); gl.uniform4fv(u.uQ, q); gl.uniform3fv(u.uK, k);
+    gl.disable(gl.DEPTH_TEST); gl.disable(gl.BLEND); gl.bindVertexArray(empty); gl.drawArrays(gl.TRIANGLES, 0, 3); }
+  gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA); gl.enable(gl.CULL_FACE);
+  const col = (c, kind, y0, y1, r, mir = 0, ring = 0) => { cols = TINT[c.i]; const u = use(pCol); gl.uniform4f(u.uB, c.X, 0, -c.d, r); gl.uniform2f(u.uY, y0, y1); gl.uniform1i(u.uK2, kind); gl.uniform1f(u.uLit, c.lit); gl.uniform1f(u.uMir, mir); gl.uniform1f(u.uRing, ring); gl.uniform2f(u.uRes, W, H); gl.uniform1f(u.uCx, c.sx); gl.uniform1i(u.uScn, 1); gl.bindVertexArray(cylM.vao); gl.drawElements(gl.TRIANGLES, cylM.n, gl.UNSIGNED_INT, 0); };
+  gl.cullFace(gl.FRONT); for (const c of L) col(c, 0, -2.150 - 0.350, -2.150 - 4.200, RAD, 0.420); gl.cullFace(gl.BACK);
+  gl.enable(gl.DEPTH_TEST);
+  for (const c of L) { col(c, 2, 1.750, 3.500, RAD * 1.080, 0, 0); col(c, 2, -2.150, -1.750, RAD * 1.080, 0, 1); col(c, 0, -1.750, 1.750, RAD); }
+  gl.disable(gl.CULL_FACE);
+  // animals stand in front of the water body's own surface: draw them without its depth, far tanks first
+  gl.disable(gl.DEPTH_TEST);
+  for (const c of L) { if (c.sx < -0.120 || c.sx > 1.080) continue; const l = lifeOf(c.s.id); cols = TINT[c.i]; cu = use(pCrit); gl.enable(gl.DEPTH_TEST); gl.clear(gl.DEPTH_BUFFER_BIT); if (l[3]) gl.depthMask(false);
+    const n = l[7], w = l[8], sp = l[5];
+    for (let j = 0; j < n; j++) { const o = { kind: l[2], soft: l[3], ph: T * sp + j * 2.100 + c.i, amp: l[4], fog: 0, key: 0.620 + 0.550 * c.near, gloss: 0.250, fill: 0.360 + 0.120 * c.near }; let p = [0, 0, 0], yaw = 0, rol = 0, s = l[6], pit = 0;
+      if (w === 'swim') { const a = T * 0.420 * (1 + j * 0.070) + j * (TAU / n) + 1.300 + c.i, R = 0.300; p = [R * Math.cos(a), n > 1 ? lerp(-0.950, 1.150, j / (n - 1)) + 0.100 * Math.sin(T * 0.600 + j) : 0.150 + 0.250 * Math.sin(T * 0.300), 0.200 * Math.sin(a)]; yaw = Math.atan2(-0.160 * Math.cos(a), -R * Math.sin(a)); if (n > 1) s *= 1 - 0.140 * (j % 2); }
+      else if (w === 'swarm') { const f = SF[j], a = T * 0.900 + f[4], R = 0.420 + f[5] * 0.180; p = [R * Math.cos(a), f[1] * 0.620 + 0.080 * Math.sin(T + f[4]), R * Math.sin(a)]; yaw = Math.atan2(-Math.cos(a), -Math.sin(a)); pit = 0.150 * Math.sin(T * 0.500 + f[4]); rol = -0.200; }
+      else if (w === 'drift') { p = [0.140 * Math.sin(T * 0.230 + j * 2) * (n > 1 ? 1.900 : 1), (n > 1 ? lerp(-1.150, 1.050, j / (n - 1)) : 0) + l[9] + 0.130 * Math.sin(T * 0.310 + j * 1.700), 0.150 * Math.cos(T * 0.200 + j * 2)]; pit = 0.120 * Math.sin(T * 0.270 + j * 2.300) + (n > 2 ? (j % 2 ? 0.350 : -0.300) : 0); rol = 0.180; if (n > 1) s *= [1, 0.780, 1.050, 0.700, 0.900][j]; }
+      else if (w === 'stand') { p = [j ? 0.200 : -0.140, (j ? -0.750 : 0.450) + 0.080 * Math.sin(T * 0.500 + j * 2), j ? -0.200 : 0.150]; yaw = (j ? Math.PI : 0) + 0.250 * Math.sin(T * 0.250 + j); s *= j ? 0.780 : 1.100; pit = 0.050 * Math.sin(T * 0.700 + j); }
+      else if (w === 'glide') { const a = T * 0.350; p = [0.080 * Math.cos(a), 0.200 + 0.350 * Math.sin(T * 0.300), 0]; yaw = 0.500 * Math.sin(a * 0.700); pit = 0.850; rol = 0; yaw += Math.PI / 2; }
+      else p = [0, -0.720, 0];
+      critter(l.buf, [c.X + p[0], p[1], -c.d + p[2]], yaw, pit, rol, s, o); }
+    gl.depthMask(true); gl.disable(gl.DEPTH_TEST);
+    rects.push({ x: c.sx, y: HOR, w: RAD / (2 * EXT * c.d * asp), h: 1.750 / (2 * EXT * c.d), d: c.d, k: mod(c.i - sel + 3) - 3 });
+  }
+  resolve(fbA); gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, tA); gl.activeTexture(gl.TEXTURE0);
+  gl.enable(gl.CULL_FACE); for (const c of L) col(c, 1, -1.750, 1.750, RAD); gl.disable(gl.CULL_FACE);
+  cols = TINT[mod(Math.round(sSys.x))];
+};
+
+const start = () => { ready = true; $('logo').classList.remove('big'); show(); };
+if (PX.view === 'systems') { view = 'systems'; sysLabel(1); } else { label(1); levels(); if (PX.view === 'details') { sDet.set(1); sHall.set(0); details(); } }
+if (!PX.skipIntro) $('logo').classList.add('big'); else start();
+PX.clock($('clock')); show();
+
+PX.loop((dt) => {
+  T += dt * (PX.reduce ? 0.120 : 1); manT = T; intro = Math.min(intro + dt, 9); if (!ready && intro > 2.050) start();
+  home.forEach((r) => r.s.step(dt)); if (tank) tank.row.s.step(dt); [sLevel, sSys, sDet, sHall].forEach((s) => s.step(dt));
+  flood.a = PX.follow(flood.a, flood.to, flood.to ? 9 : 5.500, dt); if (flood.a < 0.002) flood.a = 0;
+  if (dive >= 0) { diveT += dt; $('diving').classList.toggle('off', diveT < 0.620 || diveT > 1.350); if (diveT > 1.950) { dive = -1; busy = false; show(); } }
+  gl.bindFramebuffer(gl.FRAMEBUFFER, fbM); gl.viewport(0, 0, W, H); gl.depthMask(true); gl.clear(gl.DEPTH_BUFFER_BIT);
+  const sys = view === 'systems'; let seam = 0, sA2 = 0, camI = 0;
+  if (sys) drawHall(dt); else { ({ seam, camI } = drawWindow(dt)); sA2 = clamp(sHall.x, 0, 1); }
+  resolve(fbB); gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.disable(gl.BLEND); gl.disable(gl.DEPTH_TEST);
+  gl.bindTexture(gl.TEXTURE_2D, tB); gl.generateMipmap(gl.TEXTURE_2D);
+  const u = use(pGlass), pa = sys ? 0 : clamp(sDet.x * 1.300 - 0.300, 0, 1) * (dive >= 0 ? (diveT < 1.450 ? 1 - smooth(0, 0.180, diveT) : smooth(1.600, 1.900, diveT)) : 1);
+  gl.uniform1i(u.uScn, 0); gl.uniform2f(u.uRes, W, H); gl.uniform1f(u.uSeam, seam); gl.uniform1f(u.uSeamA, sA2); gl.uniform1f(u.uHall, sys ? -1 : sHall.x); gl.uniform4f(u.uPan, 0.698 + (1 - Math.min(sDet.x, 1)) * 0.250, 0.460, 0.258, 0.400); gl.uniform1f(u.uPanA, pa);
+  gl.uniform1f(u.uPow, smooth(0.450, 2.300, intro)); gl.uniform1f(u.uHouse, 1 - smooth(0.250, 1.100, intro)); gl.uniform1f(u.uVig, sys ? 0.250 : 1);
+  gl.uniform1f(u.uDive, dive >= 0 ? clamp((diveT - 0.250) / 1.100, 0, 1) : 0); gl.uniform1f(u.uShift, flood.sh * flood.a * flood.a * 0.500);
+  const fl = dive >= 0 ? 0.850 * (diveT < 1.450 ? 1 : 1 - smooth(1.450, 1.950, diveT)) * smooth(1.200, 1.440, diveT) : 0;
+  if (fl) gl.uniform4f(u.uFlood, ...cols[1], fl); else gl.uniform4f(u.uFlood, ...flood.c, flood.a);
+  gl.bindVertexArray(empty); gl.drawArrays(gl.TRIANGLES, 0, 3);
+  // visitors stand at the glass, so they pass as fast as its seams
+  const vw = innerWidth; crowds.forEach((el, i) => { const p = (((STAND[i][1] - camI + 1) % 4) + 4) % 4 - 1, x = sys ? (i === 1 ? 0.358 : -9) : p * 0.620 + 0.325 + STAND[i][2]; el.style.transform = `translate3d(${x * vw}px,${sys ? -innerHeight * 0.105 : 0}px,0)`; });
+});
+</script>
+</body>
+</html>
