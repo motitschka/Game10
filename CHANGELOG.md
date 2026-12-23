@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.3.0-beta.2 (2026-12-23)
+
+Fixes for crashes with PS2 and Switch Games in 0.3.0-beta.1. Nothing new otherwise.
 
 ### New
 - **Wii U plays inside Panthalassa,** on the Cemu Core, with the Pause Menu, one way to quit and Playtime like
