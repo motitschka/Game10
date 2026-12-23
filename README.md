@@ -137,7 +137,7 @@ There are three ways to get it:
 ### What Panthalassa needs
 
 - **SDL3 and SDL3_ttf**, version 3.2 or newer.
-- **OpenGL**, which every desktop has.
+- **OpenGL**, which every desktop has, and **Vulkan** for Switch Games.
 - **fontconfig's `fc-match`**, to find the Adwaita Sans font (GNOME's interface font). fontconfig picks
   another font if Adwaita Sans is missing, but Panthalassa won't start without `fc-match`.
 - **Flatpak with Flathub**, for the Standalone Emulators of the three External Systems (Wii U, PS3

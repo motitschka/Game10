@@ -55,7 +55,8 @@ below; if the owner changes one, the milestones change with it.
 
 - **Embedded without Save States.** Cemu, RPCS3 and shadPS4 can't save a state, so these Systems play
   inside Panthalassa the way Switch does today: In-game Saves under `<Games Root>/saves/<system>/`, the
-  Pause Menu with Save state, Load state and Restart game greyed with a note, no Resume State.
+  Pause Menu with Save state and Load state greyed with a note, no Resume State. Restart game starts
+  the Core again where the Core has no working reset (M9).
 - **Replaced outright.** As in ADR 0016, each System's Standalone Emulator is removed once the System
   is Embedded, with no "open in standalone" fallback (ADR 0008).
 
