@@ -381,6 +381,26 @@ void main(){ if(vW.y<uClip) discard;
   c+=smoothstep(.86,.93,dot(R,normalize(vec3(-.55,.66,.51))))*.40*sh+pow(max(dot(N,normalize(L+V)),0.),90.)*.9*sh; c+=smoothstep(.0028,.0014,length(vec2(s-.1405,y-.0062)));
   vec3 w=(al*(am*.6+df*.6)+.03)*vec3(.42,.82,.92)*(.9+1.1*k*max(N.y,0.)); w=mix(w,vec3(.05,.46,.62),.12);
   o=vec4(mix(c,w,uWet),1);}`));
+// the red shark of redshark-dev, after the 3D shark on redshark.online: five gill slits, dark eyes, a mouth under the snout; it bends sideways
+const SV = DV.replace('uniform mat3 uR;', 'uniform mat3 uR; uniform float uSide;').replace('p.y,aP.z)*uL', 'p.y,aP.z+uSide*(.010+.13*s*s)*sin(s*4.6-uPhD))*uL');
+const pShk = samplers(mk(SV, FRAG + `in vec3 vN,vQ,vW; uniform float uWet,uDeep,uA;
+float wid(float s){return s<.3?pow(clamp(s/.3,0.,1.),.52):mix(1.,.07,smoothstep(.27,1.02,s));}
+float bar(float d,float r){float a=fwidth(d);return 1.-smoothstep(r-a,r+a,abs(d));}
+void main(){ if(vW.y<uClip) discard;
+  vec3 N=normalize(vN),V=normalize(uEye-vW); if(dot(N,V)<0.) N=-N; float s=vQ.x,h=vQ.y/.088,side=abs(vQ.z)/.088,wd=wid(s),body=step(side,wd*1.08)*step(abs(h),wd*.95);
+  vec3 al=mix(vec3(1.,.105,.11),vec3(.80,.045,.06),smoothstep(.15,.6,h/wd)*body); al=mix(al,vec3(1.,.30,.27),smoothstep(-.05,-.45,h/wd)*body);
+  vec3 ink=vec3(.07,.006,.012); float m=0.;
+  for(int i=0;i<5;i++){float g=s-(.165+float(i)*.015)-.018*(1.-side/wd); m=max(m,bar(g,.0022)*smoothstep(.50,.62,side/wd)*step(-.35,h));}
+  al=mix(al,vec3(.42,.012,.03),m*body);
+  float arc=s-.052-.085*pow(side/.62,2.); al=mix(al,ink,step(h,-.02)*step(side,.6)*smoothstep(-.0015,.0015,arc)*smoothstep(.0085,.0055,arc)*body);
+  float e=length(vec2(s-.072,(h-.20)*.088)); al=mix(al,ink,smoothstep(.0115,.0095,e)*step(.3,side));
+  float nv=max(dot(N,V),0.),sh=mix(shade(vW+N*.08),1.,uDeep),df=max(dot(N,L),0.)*sh,up=N.y*.5+.5;
+  vec3 am=mix(vec3(.34,.50,.56),vec3(.94,.96,1.),smoothstep(.1,.9,up)); vec3 c=al*(am*.76+vec3(1.,.98,.93)*df*.85);
+  float k=texture(uCaus,vW.xz*.45+vW.y*.2).r; c+=al*vec3(.8,.9,.9)*k*mix(max(-N.y,0.),max(N.y,0.)*1.6,uDeep)*.4;
+  c=mix(c,sky(reflect(-V,N)),(.03+.97*pow(1.-nv,4.6))*.55*(1.-uDeep)); c+=(pow(max(dot(N,normalize(L+V)),0.),70.)*.55*sh+smoothstep(.0035,.002,length(vec2(s-.070,(h-.235)*.088)))*step(.3,side))*(1.-.6*uDeep);
+  c=mix(c,c*vec3(.55,.85,.95),uWet); c=mix(c,vec3(.03,.36,.52),uDeep*.10); o=vec4(c*uA,uA);}`));
+const pShkS = mk(SV, `#version 300 es
+precision highp float; out vec4 o; void main(){float z=gl_FragCoord.z,e=exp(30.*(z+.004));o=vec4(e,e*e,0,1);}`);
 const pDolS = mk(DV, `#version 300 es
 precision highp float; out vec4 o; void main(){float z=gl_FragCoord.z,e=exp(30.*(z+.004));o=vec4(e,e*e,0,1);}`);
 const VQ = `#version 300 es
@@ -628,7 +648,7 @@ const bTop = spl([[0, .002], [.012, .013], [.04, .019], [.072, .024], [.086, .03
 const bBot = spl([[0, -.004], [.012, -.017], [.04, -.025], [.075, -.031], [.1, -.040], [.15, -.060], [.21, -.080], [.3, -.099], [.4, -.105], [.5, -.096], [.6, -.076], [.7, -.054], [.8, -.037], [.9, -.024], [1, -.007]]);
 const bWid = spl([[0, .004], [.012, .015], [.04, .022], [.075, .028], [.1, .046], [.135, .064], [.19, .082], [.27, .098], [.36, .105], [.46, .100], [.56, .083], [.66, .058], [.76, .035], [.86, .019], [.93, .012], [1, .005]]);
 const qb = (a, b, c) => (t) => a.map((v, i) => (1 - t) * (1 - t) * v + 2 * t * (1 - t) * b[i] + t * t * c[i]);
-function dolphinMesh() {
+function lofted(build) { // a body and its fins, as closed surfaces swept along a line
   const v = [], ix = [];
   const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]], cr = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
   const loft = (n, m, f, ref) => {
@@ -640,15 +660,31 @@ function dolphinMesh() {
       if (i < n && j < m) { const k = o + i * (m + 1) + j; ix.push(k, k + 1, k + m + 1, k + 1, k + m + 2, k + m + 1); }
     }
   };
-  loft(72, 32, (u, w) => { const s = Math.pow(u, 1.45), a = w * TAU, c = Math.cos(a), k = Math.sin(a); return [s, (c > 0 ? bTop(s) : -bBot(s)) * c, bWid(s) * Math.sign(k) * Math.pow(Math.abs(k), .9)]; }, (u) => [Math.pow(u, 1.45), 0, 0]);
   const fin = (le, te, th, nrm) => loft(18, 16, (s, w) => { const a = le(s), b = te(s), c = (1 - Math.cos(w * TAU)) / 2, o = Math.sin(w * TAU) * th * (1 - s * .8) * (1.25 - c * .6); return a.map((x, i) => lerp(x, b[i], c) + nrm[i] * o); }, (s) => { const a = le(s), b = te(s); return a.map((x, i) => lerp(x, b[i], .45)); });
+  build(loft, fin);
+  return { v: new Float32Array(v), i: new Uint16Array(ix) };
+}
+const dolphinMesh = () => lofted((loft, fin) => {
+  loft(72, 32, (u, w) => { const s = Math.pow(u, 1.45), a = w * TAU, c = Math.cos(a), k = Math.sin(a); return [s, (c > 0 ? bTop(s) : -bBot(s)) * c, bWid(s) * Math.sign(k) * Math.pow(Math.abs(k), .9)]; }, (u) => [Math.pow(u, 1.45), 0, 0]);
   fin(qb([.425, .095, 0], [.5, .182, 0], [.6, .207, 0]), qb([.585, .076, 0], [.55, .14, 0], [.606, .203, 0]), .013, [0, 0, 1]);
   for (const z of [-1, 1]) {
     fin(qb([.2, -.048, .066 * z], [.25, -.122, .118 * z], [.352, -.172, .15 * z]), qb([.285, -.062, .072 * z], [.29, -.112, .1 * z], [.358, -.168, .152 * z]), .010, [0, .55, .83 * z]);
     fin(qb([.9, 0, .004 * z], [.945, .002, .088 * z], [1.045, -.004, .142 * z]), qb([.985, 0, -.002 * z], [.975, .002, .06 * z], [1.05, -.004, .138 * z]), .009, [0, 1, 0]);
   }
-  return { v: new Float32Array(v), i: new Uint16Array(ix) };
-}
+});
+// the red shark, with the measurements of the one on redshark.online: nose 0, end of the body 1, widths in body widths of .088
+const sharkMesh = () => lofted((loft, fin) => {
+  const R = .088, OUT = spl([[0, 0], [.004, .1], [.012, .2], [.035, .39], [.08, .62], [.14, .82], [.22, .97], [.3, 1], [.42, .93], [.55, .73], [.68, .48], [.8, .27], [.9, .14], [.97, .09], [1.001, .07]]);
+  const bez = (a, b, c, d) => (t) => [0, 1].map((j) => { const q = 1 - t; return q * q * q * a[j] + 3 * q * q * t * b[j] + 3 * q * t * t * c[j] + t * t * t * d[j]; });
+  loft(80, 36, (u, w) => { const x = u * u, a = w * TAU, c = Math.cos(a), h = OUT(x) * R; return [x, h * (c > 0 ? .8 + .1 * Math.sin(Math.min(1, x * 2.2) * Math.PI) : .62) * c, h * Math.sin(a)]; }, (u) => [u * u, 0, 0]);
+  const wing = (s0, s1, out, back, th, put) => { // root from s0 to s1, reaching `out` sideways and `back` backwards
+    const gap = (s1 - s0) / R, a = OUT(s0) * .55, b = OUT(s1) * .45, lead = bez([a, -.1], [out * .42, .05], [out * .82, back * .42], [out, back]), trail = bez([b, gap], [out * .4, back * .04 + gap * .85], [out * .72, back * .86], [out - .05, back + .1]);
+    const at = (t, c, h) => { const l = lead(t), r = trail(t); return put(s0 + lerp(l[1], r[1], c) * R, lerp(l[0], r[0], c) * R, h); };
+    loft(22, 16, (t, w) => { const q = w * TAU, c = (1 - Math.cos(q)) / 2; return at(t, c, th * R * (1 - t * .85) * Math.sin(q) * (1 - c * .5)); }, (t) => at(t, .45, 0));
+  };
+  for (const k of [1, -1]) { wing(.25, .4, 3.7, 2.7, .13, (x, o, t) => [x, t - .1 * R - o * .16, k * o]); wing(.62, .7, 1.4, 1.2, .07, (x, o, t) => [x, t - .08 * R - o * .22, k * o]); }
+  for (const [a, b, o, k, t, d] of [[.36, .52, 2.15, 1.95, .12, 1], [.77, .81, .62, .7, .05, 1], [.79, .83, .6, .7, .05, -1], [.955, .995, 2.5, 2.3, .08, 1], [.955, .995, 1.7, 1.7, .08, -1]]) wing(a, b, o, k, t, (x, y, z) => [x, d * y, z]);
+});
 const spriteTex = (c) => { const t = gl.createTexture(); bind(6, t); gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false); gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, c); gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false); gl.generateMipmap(gl.TEXTURE_2D); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR); for (const a of [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T]) gl.texParameteri(gl.TEXTURE_2D, a, gl.CLAMP_TO_EDGE); return t; };
 const tReef = spriteTex(reefCanvas()), tFish = spriteTex(fishCanvas()), tGlyph = spriteTex(glyphCanvas()); bind(7, tGlyph);
 
@@ -822,7 +858,7 @@ function move(d) {
 }
 function level(d, n = shelf + d) {
   if (view !== 'home') { push(1, .3, -d); return; }
-  if (n < 0 || n >= shelves.length) { camY.v -= d * 5; push(1, .4, d); return; }
+  if (n < 0 || n >= shelves.length) { if (n < 0) redKnock(); camY.v -= d * 5; push(1, .4, d); return; }
   shelf = n; camY.to = -shelf * LV; if (PX.reduce) camY.set(camY.to);
   shelves[n].cards.forEach((c, k) => { if (!PX.reduce) c.o.v += (k - shelves[n].idx + .3) * 1.6; }); push(1, .7, -d); journey(d, camY.to); if (PX.reduce) text(); else swap = .08; chrome();
 }
@@ -868,6 +904,7 @@ addEventListener('mousemove', (e) => {
 });
 addEventListener('click', (e) => {
   if (!ready) return; if (introT < INTRO) return endIntro(); if (playT >= 0) return;
+  if (e.target.closest('.logo')) return redKnock();
   const n = e.target.closest('.nav button'), s = e.target.closest('#sh div'), b = e.target.closest('#btn button'), o = e.target.closest('#opt div');
   if (n) { if (n.dataset.v !== view) go(n.dataset.v); return; }
   if (s) { const d = +s.dataset.i - shelf; if (d) level(Math.sign(d), shelf + d); return; }
@@ -877,7 +914,7 @@ addEventListener('click', (e) => {
 });
 
 // ---- the dolphin: rides a ribbon from one current to the next, leaps out of it and dives in again ----
-const mDol = (() => { const m = dolphinMesh(); return mesh(m.v, m.i, [3, 3]); })();
+const [mDol, mShk] = [dolphinMesh(), sharkMesh()].map((m) => mesh(m.v, m.i, [3, 3]));
 const bsp = (P, u) => { // the same B-spline as in the ribbon's vertex shader
   const s = clamp(u, 0, 1) * 6.9999, i = s | 0, f = s - i, g = 1 - f, w = [g * g * g, 3 * f * f * f - 6 * f * f + 4, -3 * f * f * f + 3 * f * f + 3 * f + 1, f * f * f];
   return [0, 1, 2].map((a) => w.reduce((t, x, k) => t + x * P[(i + k) * 4 + a], 0) / 6);
@@ -900,8 +937,8 @@ function podAt(o, t) {
 const V3 = { sub: (a, b) => a.map((x, i) => x - b[i]), n: (a) => { const l = Math.hypot(...a) || 1; return a.map((x) => x / l); }, x: (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]] };
 function podPose(o) {
   const p = podAt(o, o.t), f = V3.n(V3.sub(podAt(o, o.t + .07), podAt(o, Math.max(0, o.t - .07)))), swim = o.P ? 1 - smooth(SWIM - .12, SWIM + .16, o.t) : 0;
-  const z = [0, -.38, .925], k = f[1] * z[1] + f[2] * z[2], s = V3.n(z.map((c, i) => c - f[i] * k)), u = V3.x(s, f);
-  return { uC: p, uL: o.L, uR: [...f, ...u, ...s], uPhD: o.ph + o.t * lerp(6, 13, swim), uAmp: lerp(.42, 1, swim), uArc: lerp(.62, .10, swim), uWet: swim };
+  const z = o.red ? [0, -.52, .854] : [0, -.38, .925], k = f[1] * z[1] + f[2] * z[2], s = V3.n(z.map((c, i) => c - f[i] * k)), u = V3.x(s, f);
+  return { uC: p, uL: o.L, uR: [...f, ...u, ...s], uPhD: o.ph + o.t * lerp(6, 13, swim), uAmp: lerp(.42, 1, swim), uArc: lerp(.62, .10, swim), uWet: swim, ...(o.red && { red: 1, uAmp: 0, uArc: .30, uSide: .55, uDeep: 0, uA: 1 }) };
 }
 // drops: thrown up where something breaks the surface
 const drops = Array.from({ length: 200 }, () => ({ l: 0 })), dropBuf = new Float32Array(800), vDrop = gl.createVertexArray(), bDrop = gl.createBuffer(); let dropI = 0;
@@ -919,7 +956,7 @@ function stepLife(dt) {
       if (o.t < out) for (const y of [o.y, o.y - LV]) if (q[1] < y && p[1] >= y) splash(p[0], y + .05, p[2] + .3, 24, 3.2, .3);
     }
     if (o.t > out + .4 && !o.in && p[1] < o.y + .25) { o.in = 1; splash(p[0], o.y + .15, p[2] + .1, 46, 4.6, .8); if (o.land) o.land(p); else packet(p[0], .16); }
-    if (o.t > out + FLY + .5) pods.splice(k, 1);
+    if (o.t > out + (o.T || FLY) + .5) pods.splice(k, 1);
   }
   for (const d of drops) if (d.l > 0) { d.vy -= 10.5 * dt; d.x += d.vx * dt; d.y += d.vy * dt; d.z += d.vz * dt; if (d.y < d.f - .05) d.l = 0; }
 }
@@ -927,15 +964,35 @@ function stepLife(dt) {
 const slosh = new Spring(0, .55, .22), packs = [0, 1, 2].map(() => ({ x: 0, a: 0, v: 0 })); let packI = 0;
 const packet = (x, a, v = 0) => { if (!PX.reduce) Object.assign(packs[packI++ % 3], { x, a, v }); };
 
+// ---- the red shark, a small secret: it crosses the deep now and then, and Up three times on the first Shelf (or three clicks on the logo) makes it leap ----
+const red = { x: 9, dir: 1, wait: /[?&]shark/.test(location.search) ? 1 : 45 + Math.random() * 45, n: 0, last: 0 };
+function redCross(dir) { red.dir = dir; red.x = dir > 0 ? -3.9 : 3.4; for (const f of swim) if (f.k && f.dir !== dir) { f.dir = dir; f.u = 1 - f.u; } }
+function redLeap() {
+  if (PX.reduce || view !== 'home' || pods.some((o) => o.red)) return;
+  const y = camY.to, E = [-3.0, y - .7, .7];
+  camY.v = 0; pods.push({ t: 0, y, E, V: [3.7, 9.0, -.1], G: 10.6, T: 1.70, L: 2.5, ph: 0, red: 1, land: (p) => { packet(p[0], .24); red.go = .25; } });
+  splash(E[0] + .3, y + .05, E[2], 60, 5.2, 1.4); packet(E[0], .2, 1.4); push(1, .5);
+}
+function redKnock() { const t = performance.now(); red.n = t - red.last < 900 ? red.n + 1 : 1; red.last = t; if (red.n === 3) { red.n = 0; redLeap(); } }
+function redStep(dt) {
+  if (red.go > 0 && (red.go -= dt) <= 0) redCross(-1);
+  if (Math.abs(red.x) < 4) { red.x += red.dir * dt * .95; return true; }
+  if (!PX.reduce && introT > INTRO && playT < 0 && view !== 'details' && !(red.go > 0) && (red.wait -= dt) < 0) { red.wait = 70 + Math.random() * 60; redCross(1); }
+  return false;
+}
 // fish keep to two places in the cut that are free of text: the pocket on the left and the lane along the bottom
-const swim = [[0, 0, .33], [0, 1.1, .28], [0, 2.3, .30], [0, 3.6, .25], [1, .05, .34], [1, .34, .30], [2, .62, .36], [3, .86, .31]].map(([k, u, s], i) => ({ k, u, s, i, face: 1, x: 0, y: 0 }));
+const swim = [[0, 0, .33], [0, 1.1, .28], [0, 2.3, .30], [0, 3.6, .25], [1, .05, .34], [1, .34, .30], [2, .62, .36], [3, .86, .31]].map(([k, u, s], i) => ({ k, u, s, i, dir: k === 2 ? -1 : 1, face: 1, x: 0, y: 0 }));
 function fish(dt, bot, sysv) {
-  const d = clamp(det.x, 0, 1), out = [];
+  const d = clamp(det.x, 0, 1), out = [], hunted = redStep(dt), rush = PX.follow(red.rush || 0, hunted ? 1 : 0, hunted ? 6 : 1.2, dt); red.rush = rush;
   for (const f of swim) {
     const pocket = f.k === 0, was = f.x; let a = 1;
-    if (pocket) { f.u += dt * (.42 + Math.abs(flowV) * .5) * FAR[0]; f.x = -1.86 + Math.sin(f.u) * .62 + Math.sin(f.i * 2.4) * .16; f.y = lerp(-.44 + Math.sin(f.u * 1.7 + f.i) * .10 + (f.i % 2) * .17, bot + .36 + (f.i % 2) * .13, d); f.face = PX.follow(f.face, Math.cos(f.u) > 0 ? 1 : -1, 5, dt); }
-    else { f.u = (f.u + dt * (.020 + f.i * .0012 + Math.abs(flowV) * .02) * FAR[0]) % 1; const dir = f.k === 2 ? -1 : 1, u = dir > 0 ? f.u : 1 - f.u; f.x = lerp(-3.4, 4.25, u); f.y = bot + .235 + Math.sin(T * .8 + f.i * 2) * .03 + (f.i % 2) * .06; f.face = dir; a = smooth(3.0, 2.2, f.x); }
-    out.push({ uC: [f.x, f.y, ZC], uE: [f.s * .5 * (Math.abs(f.face) < .15 ? .15 * Math.sign(f.face || 1) : f.face), f.s * .36], uUV: [f.k * .25, 0, .25, 1], uRo: Math.sin(T + f.i) * .06, uFl2: 1, uPh2: T * (7 + Math.abs(flowV) * 3) + f.i, uFogS: .10 + .22 * (f.i % 3) / 2, uA: a });
+    if (pocket) { f.u += dt * (.42 + Math.abs(flowV) * .5 + rush * 1.9) * FAR[0]; f.x = -1.86 + Math.sin(f.u) * .62 + Math.sin(f.i * 2.4) * .16; f.y = lerp(-.44 + Math.sin(f.u * 1.7 + f.i) * .10 + (f.i % 2) * .17, bot + .36 + (f.i % 2) * .13, d); f.face = PX.follow(f.face, Math.cos(f.u) > 0 ? 1 : -1, 5, dt); }
+    else { f.u += dt * (.020 + f.i * .0012 + Math.abs(flowV) * .02 + rush * .17) * FAR[0]; if (f.u >= 1) { f.u %= 1; if (!hunted) f.dir = f.k === 2 ? -1 : 1; } const dir = f.dir, u = dir > 0 ? f.u : 1 - f.u; f.x = lerp(-3.4, 4.25, u); f.y = bot + .235 + Math.sin(T * .8 + f.i * 2) * .03 + (f.i % 2) * .06; f.face = dir; a = smooth(3.0, 2.2, f.x); }
+    out.push({ uC: [f.x, f.y, ZC], uE: [f.s * .5 * (Math.abs(f.face) < .15 ? .15 * Math.sign(f.face || 1) : f.face), f.s * .36], uUV: [f.k * .25, 0, .25, 1], uRo: Math.sin(T + f.i) * .06, uFl2: 1, uPh2: (f.ph = (f.ph || f.i) + dt * (7 + rush * 14)), uFogS: .10 + .22 * (f.i % 3) / 2, uA: a });
+  }
+  if (hunted) { // the body of the leap again, small, a little turned towards you
+    const s = V3.n([0, -.17, .98]), f = V3.n([red.dir, Math.sin(T * 1.1) * .03, .20]), k = f[1] * s[1] + f[2] * s[2], z = V3.n(s.map((c, i) => c - f[i] * k));
+    out.push({ red: 1, uC: [red.x, bot + .27 + Math.sin(T * 1.3) * .015, ZC + .2], uL: .86, uR: [...f, ...(red.dir > 0 ? V3.x(z, f) : V3.x(f, z)), ...z], uPhD: T * 6.5, uAmp: 0, uArc: 0, uSide: .5, uWet: 0, uDeep: 1, uA: smooth(3.0, 2.1, red.x) });
   }
   return out;
 }
@@ -1051,7 +1108,7 @@ function frame(dt) {
     for (const u of riser) { put(pRibS, { uVP: LVP, ...u }); draw(mRib); }
     if (riseP) { put(pRibS, { uVP: LVP, ...heroU }); draw(mRib); }
     if (wrap && playT < 1.5) { put(pRibS, { uVP: LVP, ...wrap }); draw(mRib); }
-    for (const p of podP) { put(pDolS, { uVP: LVP, ...p }); draw(mDol); }
+    for (const p of podP) { put(p.red ? pShkS : pDolS, { uVP: LVP, ...p }); draw(p.red ? mShk : mDol); }
     for (const p of slabs) if (p.a > .5) { put(pObjS, { uVP: LVP, uM: p.M }); draw(mCard); }
     for (const r of ringPos) if (r.a > .5) { r.M = pose(r); put(pObjS, { uVP: LVP, uM: r.M }); draw(mRing); }
     gl.disable(gl.DEPTH_TEST);
@@ -1077,7 +1134,7 @@ function frame(dt) {
     put(pOrb, { ...g, uC: [r.x, r.y, r.z], uE: [rad, rad], uRo: 0, uCell: [r.i % 8, r.i >> 3], uCol: col, uA: r.a, uSeed: r.i + 1 }); gl.bindVertexArray(none); gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
     put(pRing, { ...g, uM: M, uA: r.a, uCol: col, uHair: 0 }); draw(mRing);
   } };
-  const dolphins = (g) => { for (const p of podP) { put(pDol, { ...g, ...p }); draw(mDol); } };
+  const dolphins = (g) => { for (const p of podP) { put(p.red ? pShk : pDol, { ...g, ...p }); draw(p.red ? mShk : mDol); } };
   const blend = (on) => { on ? gl.enable(gl.BLEND) : gl.disable(gl.BLEND); gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA); };
 
   // mirror pass: the scene as the nearest surface sees it, at half size
@@ -1124,7 +1181,8 @@ function frame(dt) {
     bind(6, tReef); const sway = { uRo: 0, uFl2: 0, uPh2: 0 };
     spr({ ...sway, uC: [-2.18, bot + .26 - up, 0], uE: [.72, .36], uUV: [0, 0, 1, .95], uFogS: .14, uA: 1 });
     spr({ ...sway, uC: [2.95, bot + .10 - up, 0], uE: [-.36, .17], uUV: [.02, 0, .76, .95], uFogS: .30, uA: 1 });
-    bind(6, tFish); for (const o of life) { o.uC[1] -= up; spr(o); }
+    bind(6, tFish); for (const o of life) { o.uC[1] -= up; if (!o.red) { spr(o); continue; }
+      gl.depthRange(0, .965); gl.depthMask(true); put(pShk, { ...g, ...o, uC: [o.uC[0], o.uC[1] + y, o.uC[2]] }); draw(mShk); gl.depthRange(0, .975); gl.depthMask(false); gl.bindVertexArray(none); }
     gl.depthRange(0, 1); gl.depthMask(true);
   }
   // drops
