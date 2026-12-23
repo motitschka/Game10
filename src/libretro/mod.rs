@@ -61,7 +61,8 @@ impl PortDevice {
 /// (`retro_get_system_av_info`), for a Core whose rates follow the Game without it ever announcing
 /// a change (`SET_SYSTEM_AV_INFO`). With `address_window`, the Core's library is loaded into an
 /// address window kept free for the maps it places within reach of its image when it loads a Game
-/// (LRPS2's, see `window`). With `boot_before_unload`, the Game has shown a picture before it is
+/// (LRPS2's, see `window`). With `clear_below`, nothing is ever mapped in the 5 GB below the library
+/// (swigino's, see `window::load_clear_below`). With `boot_before_unload`, the Game has shown a picture before it is
 /// unloaded, for a Core that can hang for good when a Game goes while it still boots
 /// ([`Core::finish_booting`]).
 #[derive(Debug, Clone, Copy)]
@@ -70,6 +71,7 @@ pub struct CoreSetup<'a> {
     pub device: PortDevice,
     pub reread_timing: bool,
     pub address_window: bool,
+    pub clear_below: bool,
     pub boot_before_unload: bool,
 }
 
@@ -81,6 +83,7 @@ impl Default for CoreSetup<'_> {
             device: PortDevice::RETROPAD,
             reread_timing: false,
             address_window: false,
+            clear_below: false,
             boot_before_unload: false,
         }
     }
@@ -98,6 +101,13 @@ const BOOT_TIME: std::time::Duration = std::time::Duration::from_secs(10);
 /// libretro.h requires Cores to cope with that.
 const DLOPEN_FLAGS: c_int = unix::RTLD_NOW | unix::RTLD_LOCAL | RTLD_NODELETE;
 const RTLD_NODELETE: c_int = 0x1000;
+const RTLD_NOLOAD: c_int = 0x4;
+
+/// Whether the library at `path` is mapped already, from an earlier load in this process.
+fn is_mapped(path: &Path) -> bool {
+    // SAFETY: `RTLD_NOLOAD` loads nothing and runs no initialisers.
+    unsafe { unix::Library::open(Some(path), unix::RTLD_LAZY | RTLD_NOLOAD) }.is_ok()
+}
 
 /// Set while a [`Core`] exists anywhere in the process.
 static LOADED: AtomicBool = AtomicBool::new(false);
@@ -441,6 +451,8 @@ impl Core {
         let open = || unsafe { unix::Library::open(Some(core_path), DLOPEN_FLAGS) };
         let lib: Library = match &claim.window {
             Some(window) => window.load(core_path, open),
+            // Once loaded, it stays where it is, and what is below it reserved.
+            None if setup.clear_below && !is_mapped(core_path) => window::load_clear_below(core_path, open),
             None => open(),
         }
         .map_err(|e| CoreError::Open(core_path.to_path_buf(), e))?

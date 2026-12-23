@@ -897,6 +897,13 @@ impl CoreInfo {
         std::ptr::eq(self, &LRPS2)
     }
 
+    /// Whether the space below this Core's image must stay empty
+    /// ([`crate::libretro::CoreSetup::clear_below`]): swigino, whose recompiler fails when the code
+    /// it writes lands 2 to 4 GB below its own functions.
+    pub fn needs_clear_below(&self) -> bool {
+        std::ptr::eq(self, &SWIGINO)
+    }
+
     /// Whether a Game on this Core must have shown a picture before it is unloaded
     /// ([`crate::libretro::CoreSetup::boot_before_unload`]): swigino, which can hang for good when
     /// a Game goes while suyu's emulated services still start.
@@ -984,8 +991,9 @@ pub fn has_required_bios(games_root: &Path, core: &CoreInfo) -> bool {
 }
 
 /// Copies the player's Switch keys ([`SWITCH_KEY_FILES`] in [`SWITCH_KEYS`]' folder) to where
-/// swigino reads them, `<system dir>/suyu/keys/` (the folder keeps suyu's name), before it loads a Game, replacing older copies so a
-/// new dump takes effect. Does nothing for any other Core, or for a key file that isn't there.
+/// swigino reads them, `<system dir>/suyu/keys/` (the folder keeps suyu's name), before it loads a
+/// Game, replacing older copies so a new dump takes effect. Does nothing for any other Core, or for a
+/// key file that isn't there.
 /// The files are copied, never read or logged.
 pub fn stage_keys(core: &CoreInfo, games_root: &Path, system_dir: &Path) -> io::Result<()> {
     if !std::ptr::eq(core, &SWIGINO) {
@@ -999,9 +1007,18 @@ pub fn stage_keys(core: &CoreInfo, games_root: &Path, system_dir: &Path) -> io::
             continue;
         }
         fs::create_dir_all(&to)?;
-        fs::copy(&source, to.join(name))?;
+        replace_with_copy(&source, &to.join(name))?;
     }
     Ok(())
+}
+
+/// Copies `from` to `to`, also over an older copy that can't be written: a copy is as read-only as
+/// the file it was made from.
+fn replace_with_copy(from: &Path, to: &Path) -> io::Result<()> {
+    match fs::remove_file(to) {
+        Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
+        _ => fs::copy(from, to).map(drop),
+    }
 }
 
 /// The file that satisfies `core`'s BIOS rule, named as it is on disk (see [`BiosRule::found`]).
@@ -1872,6 +1889,7 @@ mod tests {
             }
             assert_eq!(core.rereads_timing(), core.name == "Dolphin", "{}", system.id);
             assert_eq!(core.needs_address_window(), system.id == "ps2", "{}", system.id);
+            assert_eq!(core.needs_clear_below(), system.id == "switch", "{}", system.id);
             assert_eq!(core.boots_before_unload(), system.id == "switch", "{}", system.id);
         }
         assert_eq!(
@@ -3182,6 +3200,24 @@ mod tests {
         stage_keys(&SWIGINO, &root, &system).unwrap();
         assert_eq!(fs::read_to_string(staged.join("prod.keys")).unwrap(), "new");
         assert_eq!(fs::read_to_string(staged.join("title.keys")).unwrap(), "titles");
+    }
+
+    #[test]
+    fn stage_keys_replaces_the_copy_of_a_read_only_file() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let (root, system) = (dir.path().join("Games"), dir.path().join("system"));
+        let source = SWITCH_KEYS.dir(&root).join("prod.keys");
+        fs::create_dir_all(source.parent().unwrap()).unwrap();
+        fs::write(&source, "k").unwrap();
+        fs::set_permissions(&source, fs::Permissions::from_mode(0o444)).unwrap();
+        for start in ["first", "second"] {
+            stage_keys(&SWIGINO, &root, &system).unwrap_or_else(|e| panic!("{start} start: {e}"));
+        }
+        assert_eq!(
+            fs::read_to_string(system.join("suyu/keys/prod.keys")).unwrap(),
+            "k"
+        );
     }
 
     #[test]
