@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- The app has its final name, Panthalassa. The first start moves your settings and library to the new
+  folders and keeps a backup of the old Config and library database.
+
 ## 0.3.0-beta.2 (2026-12-23)
 
 Fixes for crashes with PS2 and Switch Games in 0.3.0-beta.1. Nothing new otherwise.

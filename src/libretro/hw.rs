@@ -274,7 +274,10 @@ impl Hw {
         match Fbo::new(&self.gl, &self.request, size) {
             Ok(fbo) => {
                 std::mem::replace(&mut self.fbo, fbo).delete(&self.gl);
-                eprintln!("panthalassa: the Core's framebuffer grew to {}×{}", size.0, size.1);
+                eprintln!(
+                    "panthalassa: the Core's framebuffer grew to {}×{}",
+                    size.0, size.1
+                );
             }
             Err(e) => eprintln!(
                 "panthalassa: can't grow the Core's framebuffer to {}×{}: {e}",

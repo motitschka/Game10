@@ -9,6 +9,7 @@ pub mod file_manager;
 pub mod launch;
 pub mod library;
 pub mod libretro;
+pub mod moved;
 pub mod screens;
 pub mod session;
 pub mod systems;

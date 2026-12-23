@@ -3675,7 +3675,12 @@ mod tests {
 
     #[test]
     fn a_glx_core_with_no_x_display_fails_with_the_system_name_in_the_message() {
-        match open_gl(&cores::PPSSPP, None, Some(c"/nonexistent/panthalassa-test:0"), "PSP") {
+        match open_gl(
+            &cores::PPSSPP,
+            None,
+            Some(c"/nonexistent/panthalassa-test:0"),
+            "PSP",
+        ) {
             Err(e) => assert_eq!(e.message, "PSP games need X11 (XWayland), which isn't available."),
             Ok(_) => panic!("expected an error"),
         }

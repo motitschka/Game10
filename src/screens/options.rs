@@ -986,7 +986,10 @@ fn in_game_save(
         }
         Ok(None) => kept(Kept::Unknown),
         Err(e) => {
-            eprintln!("panthalassa: can't tell which In-game Save is {}'s: {e}", game.title);
+            eprintln!(
+                "panthalassa: can't tell which In-game Save is {}'s: {e}",
+                game.title
+            );
             kept(Kept::Unknown)
         }
     }

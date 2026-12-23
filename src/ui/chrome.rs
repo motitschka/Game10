@@ -156,19 +156,17 @@ pub fn hintbar(
     hits
 }
 
+const NAME: &str = "Panthalassa";
+const NAME_STYLE: TextStyle = TextStyle::new(30, Weight::ExtraBold, TEXT);
+
+/// Draws the app's name at the top left.
 pub fn logo(gfx: &mut Gfx<'_>) {
-    let style = TextStyle::new(30, Weight::ExtraBold, TEXT);
-    let w = gfx.text(M, 72.0, "GAME", style, Align::Left);
-    gfx.text(
-        M + w + 1.0,
-        72.0,
-        "10",
-        TextStyle {
-            colour: ACCENT,
-            ..style
-        },
-        Align::Left,
-    );
+    gfx.text(M, 72.0, NAME, NAME_STYLE, Align::Left);
+}
+
+/// Where a label next to the name starts.
+pub fn after_logo(gfx: &mut Gfx<'_>) -> f32 {
+    M + gfx.measure(NAME, NAME_STYLE) + 32.0
 }
 
 /// What the top bar shows.
@@ -203,12 +201,13 @@ const TAB_SPACING: f32 = 164.0;
 pub fn topbar(gfx: &mut Gfx<'_>, bar: &TopBar<'_>) -> TopBarHits {
     let hovered = |r: Rect| bar.pointer.is_some_and(|(x, y)| r.contains(x, y));
     logo(gfx);
+    let back_x = after_logo(gfx);
 
     let back = bar.back.map(|title| {
         let style = TextStyle::new(20, Weight::Medium, MUTED);
         let label = format!("‹ {title}");
         let w = gfx.measure(&label, style);
-        let area = Rect::new(M + 150.0 - 12.0, 44.0, w + 24.0, 40.0);
+        let area = Rect::new(back_x - 12.0, 44.0, w + 24.0, 40.0);
         let style = if hovered(area) {
             TextStyle {
                 colour: TEXT,
@@ -217,7 +216,7 @@ pub fn topbar(gfx: &mut Gfx<'_>, bar: &TopBar<'_>) -> TopBarHits {
         } else {
             style
         };
-        gfx.text(M + 150.0, 70.0, &label, style, Align::Left);
+        gfx.text(back_x, 70.0, &label, style, Align::Left);
         area
     });
 

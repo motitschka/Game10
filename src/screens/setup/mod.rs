@@ -300,8 +300,9 @@ impl Screen for Setup {
     fn draw(&mut self, gfx: &mut Gfx<'_>, ctx: &Ctx) {
         self.kind = ctx.input_kind;
         let crumb = format!("Setup · step {} of {STEPS}", self.step());
+        let x = chrome::after_logo(gfx);
         gfx.text(
-            M + 150.0,
+            x,
             70.0,
             &crumb,
             TextStyle::new(20, Weight::Medium, MUTED),

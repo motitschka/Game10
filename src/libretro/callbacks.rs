@@ -222,7 +222,11 @@ unsafe fn message_command(cmd: c_uint, data: *mut c_void) -> Option<bool> {
             let Some(message) = (unsafe { parse_message(cmd, data) }) else {
                 return Some(false);
             };
-            eprintln!("panthalassa: Core message ({}): {}", message.describe(), message.text);
+            eprintln!(
+                "panthalassa: Core message ({}): {}",
+                message.describe(),
+                message.text
+            );
             if !message.log_only && !message.text.is_empty() {
                 *MESSAGE.lock().unwrap_or_else(PoisonError::into_inner) = Some(message.text);
             }

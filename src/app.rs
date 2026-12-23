@@ -22,6 +22,7 @@ use crate::emulators::Emulators;
 use crate::launch::{Launcher, NeverExits, Processes};
 use crate::library::db::{HomeShelves, Library};
 use crate::library::watch::LibraryWatcher;
+use crate::moved;
 use crate::screens;
 use crate::session::input::{self, Mouse, Ports};
 use crate::session::sdl;
@@ -48,8 +49,34 @@ fn name_app() -> Result<(), String> {
         .map_err(|e| e.to_string())
 }
 
+/// Moves the folders of the app's former name to the new ones (`moved`). A failure also shows in a
+/// window, since the app started from a menu has no terminal, and the app doesn't go on: it would
+/// open First-run Setup as if the library were gone.
+fn bring_old_folders_over() -> Result<(), String> {
+    let home_of = |dir: std::path::PathBuf| dir.parent().map(Path::to_owned).unwrap_or_default();
+    let (config_home, data_home) = (home_of(config::config_dir()), home_of(config::data_dir()));
+    match moved::move_old_folders(&config_home, &data_home, moved::old_app_runs()) {
+        Ok(Some(backup)) => {
+            eprintln!(
+                "panthalassa: your library moved over; a backup is in {}",
+                backup.display()
+            );
+            Ok(())
+        }
+        Ok(None) => Ok(()),
+        Err(e) => {
+            use sdl3::messagebox::{MessageBoxFlag, show_simple_message_box};
+            let _ = show_simple_message_box(MessageBoxFlag::ERROR, "Panthalassa", &e, None);
+            Err(e)
+        }
+    }
+}
+
 pub fn run(options: Options) -> Result<(), String> {
     name_app()?;
+    if options.config.is_none() && options.data_dir.is_none() && options.screenshot.is_none() {
+        bring_old_folders_over()?;
+    }
     let path = options.config.unwrap_or_else(config::config_path);
     let loaded = config::load(&path);
     let data_dir = options.data_dir.unwrap_or_else(config::data_dir);
@@ -268,7 +295,10 @@ fn interactive(
     let sdl = sdl3::init().map_err(|e| e.to_string())?;
     let video = sdl.video().map_err(|e| e.to_string())?;
     let gamepads = sdl.gamepad().map_err(|e| e.to_string())?;
-    let audio = sdl.audio().map_err(|e| eprintln!("panthalassa: no sound: {e}")).ok();
+    let audio = sdl
+        .audio()
+        .map_err(|e| eprintln!("panthalassa: no sound: {e}"))
+        .ok();
     let fonts = Fonts::new()?;
     // OpenGL, because Cores that need it are hosted beside this renderer. Without it the menus
     // and the Cores that draw in software still work; the others say OpenGL is missing (#43).
@@ -521,7 +551,10 @@ fn screenshot(mut nav: Nav, mut ctx: Ctx, mut launcher: Launcher, shot: Screensh
     sdl3::hint::set("SDL_AUDIO_DRIVER", "dummy");
     let sdl = sdl3::init().map_err(|e| e.to_string())?;
     let video = sdl.video().map_err(|e| e.to_string())?;
-    let audio = sdl.audio().map_err(|e| eprintln!("panthalassa: no sound: {e}")).ok();
+    let audio = sdl
+        .audio()
+        .map_err(|e| eprintln!("panthalassa: no sound: {e}"))
+        .ok();
     let fonts = Fonts::new()?;
     let (w, h) = shot.size;
     let canvas = canvas(&video, w, h, c"opengl").or_else(|e| {

@@ -10,7 +10,7 @@ and lettering. Open it with `python3 -m http.server 4625 --directory design/pant
 
 | Stage | What | Status |
 |---|---|---|
-| R1 | The name in code, texts and packages | Not started |
+| R1 | The name in code, texts and packages | Done 2026-12-23 |
 | R2 | Woodblock designs for the screens the prototype lacks | Not started |
 | R3 | The drawing toolkit: palette, font, key-lines, waves, paper grain | Not started |
 | R4 | Home, the Systems scroll and the Details Page | Not started |
@@ -36,7 +36,8 @@ and lettering. Open it with `python3 -m http.server 4625 --directory design/pant
 3. **Moving the player's folders.** When `~/.config/panthalassa` and `~/.local/share/panthalassa` don't
    exist and the old folders do, the first start copies the Config, the secrets and the library database
    to a backup folder, then moves both folders. If anything fails, nothing is moved and the app says why.
-   It never runs with `--config` or `--data-dir`, and tests use temp dirs only. This code is the one
+   It never runs with `--config` or `--data-dir`, and tests use temp dirs only. Until R8, start a build
+   of this branch only with both options, or it moves the owner's real library. This code is the one
    place that still names the old folders.
 
 **Finished when** all checks pass, and a search for the old name finds only item 2 and item 3.
