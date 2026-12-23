@@ -22,6 +22,7 @@ use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, PoisonError};
+use std::time::{Duration, SystemTime};
 
 use libloading::Library;
 use libloading::os::unix;
@@ -122,6 +123,12 @@ fn open_library(path: &Path) -> Result<unix::Library, libloading::Error> {
     unsafe { unix::Library::open(Some(path), DLOPEN_FLAGS) }
 }
 
+/// A [private copy](copy_core)'s file name is this, [`COPY_RANDOM`] letters and digits, and
+/// [`COPY_SUFFIX`].
+const COPY_PREFIX: &str = ".core-";
+const COPY_RANDOM: usize = 6;
+const COPY_SUFFIX: &str = ".so";
+
 /// Copies the Core at `core_path` into `dir` for [`CoreSetup::private_copy`]. As the mapping of a
 /// closed Core stays ([`DLOPEN_FLAGS`]), loading the same file again finds its statics as the last
 /// Game left them, a save folder it was first given among them. glibc tells libraries apart by path
@@ -132,11 +139,46 @@ fn open_library(path: &Path) -> Result<unix::Library, libloading::Error> {
 /// deleted when dropped, which its mapping survives.
 fn copy_core(core_path: &Path, dir: &Path) -> std::io::Result<tempfile::TempPath> {
     let mut copy = tempfile::Builder::new()
-        .prefix(".core-")
-        .suffix(".so")
+        .prefix(COPY_PREFIX)
+        .rand_bytes(COPY_RANDOM)
+        .suffix(COPY_SUFFIX)
         .tempfile_in(dir)?;
     std::io::copy(&mut std::fs::File::open(core_path)?, copy.as_file_mut())?;
     Ok(copy.into_temp_path())
+}
+
+/// How old a private copy must be to be a leftover: another Panthalassa may be loading a newer one.
+const LEFTOVER_AGE: Duration = Duration::from_secs(24 * 60 * 60);
+
+/// Deletes the [private copies](copy_core) in `dir` that a crash left there, as of `now`. One that
+/// can't be deleted is only logged.
+pub fn remove_leftover_copies(dir: &Path, now: SystemTime) {
+    // Without the folder, there are none.
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        if !entry.file_name().to_str().is_some_and(is_copy_name) {
+            continue;
+        }
+        // Of a link, this is the link's own.
+        let leftover = entry.metadata().is_ok_and(|file| {
+            let age = file.modified().ok().and_then(|at| now.duration_since(at).ok());
+            file.is_file() && age.is_some_and(|age| age > LEFTOVER_AGE)
+        });
+        if leftover && let Err(e) = std::fs::remove_file(entry.path()) {
+            eprintln!("panthalassa: can't delete {}: {e}", entry.path().display());
+        }
+    }
+}
+
+/// Whether [`copy_core`] gives its copies names like `name`.
+fn is_copy_name(name: &str) -> bool {
+    name.strip_prefix(COPY_PREFIX)
+        .and_then(|rest| rest.strip_suffix(COPY_SUFFIX))
+        .is_some_and(|random| {
+            random.len() == COPY_RANDOM && random.bytes().all(|b| b.is_ascii_alphanumeric())
+        })
 }
 
 /// The save folder each Core file was first loaded with in this process, other than from a

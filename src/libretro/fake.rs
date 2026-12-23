@@ -574,6 +574,51 @@ fn each_private_copy_of_a_core_has_its_own_name_and_none_is_left_behind() {
     assert_eq!(std::fs::read_dir(cores.path()).unwrap().count(), 1);
 }
 
+/// Copies a crash left behind go at the next start; one another Panthalassa may be using, and whatever
+/// else is in the data dir, stays.
+#[test]
+fn only_old_private_copies_are_removed_as_leftovers() {
+    use std::time::{Duration, SystemTime};
+
+    let dir = TempDir::new().unwrap();
+    let path = |name: &str| dir.path().join(name);
+    let installed = path("x_libretro.so");
+    std::fs::write(&installed, "a Core").unwrap();
+    let copy = || super::copy_core(&installed, dir.path()).unwrap().keep().unwrap();
+    let hour = Duration::from_secs(60 * 60);
+    // Everything here is two days old then, but for the fresh copy.
+    let now = SystemTime::now() + 48 * hour;
+    let (old, fresh) = (copy(), copy());
+    let file = std::fs::File::options().write(true).open(&fresh).unwrap();
+    file.set_modified(now - 23 * hour).unwrap();
+    let near_misses = [
+        ".core-abcde.so",
+        ".core-abcdefg.so",
+        ".core-abc_ef.so",
+        ".core-abcdef.so.1",
+        ".core-abcdef",
+        "x.core-abcdef.so",
+        "core-abcdef.so",
+    ];
+    for name in near_misses {
+        std::fs::write(path(name), "").unwrap();
+    }
+    std::os::unix::fs::symlink(&installed, path(".core-aLink0.so")).unwrap();
+    std::fs::create_dir(path(".core-Folder.so")).unwrap();
+    std::fs::write(path(".core-Folder.so/.core-inside.so"), "").unwrap();
+
+    super::remove_leftover_copies(dir.path(), now);
+    assert!(!old.exists());
+    assert!(fresh.exists(), "another Panthalassa may be using it");
+    for name in near_misses {
+        assert!(path(name).exists(), "{name}");
+    }
+    assert!(path(".core-aLink0.so").is_symlink() && installed.exists());
+    assert!(path(".core-Folder.so/.core-inside.so").exists());
+
+    super::remove_leftover_copies(&path("missing"), now);
+}
+
 /// A Core may go on using the save folder it was first given, so it needs a private copy, or a
 /// restart of Panthalassa, for every other one: the first load decides, and one from a copy doesn't count.
 #[test]

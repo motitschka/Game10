@@ -22,6 +22,7 @@ use crate::emulators::Emulators;
 use crate::launch::{Launcher, NeverExits, Processes};
 use crate::library::db::{HomeShelves, Library};
 use crate::library::watch::LibraryWatcher;
+use crate::libretro;
 use crate::screens;
 use crate::session::gl::KeepCurrent;
 use crate::session::input::{self, Mouse, Ports};
@@ -83,6 +84,7 @@ pub fn run(options: Options) -> Result<(), String> {
             screenshot(nav, ctx, launcher, shot)
         }
         None => {
+            libretro::remove_leftover_copies(&ctx.data_dir, SystemTime::now());
             // Full motion, unless the player asked for less (Settings → Display).
             ctx.animate = !ctx.library.reduced_motion().unwrap_or_else(|e| {
                 eprintln!("panthalassa: can't read the motion setting: {e}");
