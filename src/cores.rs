@@ -911,6 +911,13 @@ impl CoreInfo {
         std::ptr::eq(self, &SWIGINO)
     }
 
+    /// The name of a thread this Core can leave running once its Game is unloaded
+    /// ([`crate::libretro::CoreSetup::leftover_thread`]): swigino's `ButtonPoller`, which later crashes
+    /// Panthalassa, usually in the next Switch Game.
+    pub fn leftover_thread(&self) -> Option<&'static str> {
+        std::ptr::eq(self, &SWIGINO).then_some("ButtonPoller")
+    }
+
     /// The controller this Core is told sits in each port for a Game of `system`: a RetroPad, but
     /// on Wii the Dolphin device for the Game's `wii` controller.
     pub fn port_device(&self, system: &System, wii: WiiController) -> PortDevice {
@@ -1891,6 +1898,12 @@ mod tests {
             assert_eq!(core.needs_address_window(), system.id == "ps2", "{}", system.id);
             assert_eq!(core.needs_clear_below(), system.id == "switch", "{}", system.id);
             assert_eq!(core.boots_before_unload(), system.id == "switch", "{}", system.id);
+            assert_eq!(
+                core.leftover_thread().is_some(),
+                system.id == "switch",
+                "{}",
+                system.id
+            );
         }
         assert_eq!(
             DOLPHIN_WII_REMOTE_AND_NUNCHUK.id(),

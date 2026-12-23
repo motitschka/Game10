@@ -56,7 +56,8 @@ below; if the owner changes one, the milestones change with it.
 
 - **Embedded without Save States.** Cemu, RPCS3 and shadPS4 can't save a state, so these Systems play
   inside Panthalassa the way Switch does today: In-game Saves under `<Games Root>/saves/<system>/`, the
-  Pause Menu with Save state, Load state and Restart game greyed with a note, no Resume State.
+  Pause Menu with Save state and Load state greyed with a note, no Resume State. Restart game starts
+  the Core again where the Core has no working reset (M9).
 - **Replaced outright.** As in ADR 0016, each System's Standalone Emulator is removed once the System
   is Embedded, with no "open in standalone" fallback (ADR 0008).
 
@@ -118,6 +119,17 @@ those would need new code inside suyu, and Panthalassa is written in Rust only.
   runs on two CPU cores). Fixed on Panthalassa's side, since `swigino/` takes no new C++ (ADR 0023):
   `CoreSetup::boot_before_unload` runs the Game to its first picture, at most 10 s, before unloading
   it (`Core::finish_booting`); then 12 of 12 runs ended. If a suyu release fixes it, this can go.
+- **suyu can leave its `ButtonPoller` thread running after a stop (2026-12-23).** `CloseServices` waits
+  for `AM::LoopProcess`'s loop, not for its return, so the poller's owner can be dropped before it has
+  joined the thread, which then reads freed memory and crashes Panthalassa, usually in the next Switch Game
+  (7 left behind and 4 crashes in 129 stops on a busy machine). Worked around on Panthalassa's side (ADR
+  0023): `CoreSetup::leftover_thread` names it, and `libretro::park` stops it for good with a signal
+  between `retro_unload_game` and `retro_deinit`; then 28 were parked in 561 stops, with no crash. If a
+  suyu release fixes it, this can go.
+- **Open: suyu can also hang (2026-12-23),** with and without the parking: 3 times in 690 start and stop
+  cycles on a busy machine. The one looked at with a debugger hung inside `retro_unload_game`: a service
+  destroyed late (`~IAddOnContentManager`) waited in `KResourceLimit::Release` for a kernel lock that
+  nobody gave back.
 - **S2 done (2026-12-22).** `session::switch_saves` reads the application ID and finds its folders;
   `InGameSaves::PerApplication` is swigino's, and `states::InGameSave::Folders` is the only thing
   `states::delete` removes as folders. It never deletes through a symbolic link. When a save can't be
@@ -494,9 +506,10 @@ already takes one update path (`SUYU_LIBRETRO_UPDATE_PATH`). Proposed; default y
 - **Found on the way, not from M14:** `cargo test hw_swigino -- --ignored` sometimes aborts with "Rust
   cannot catch foreign exceptions", a C++ exception out of swigino, when several of its tests run in one
   process. The code before U2 does it too (1 of 2 runs). Fixed on `fix-ps2-window`, merged in here.
-- **Open (2026-12-23):** with that fix, `cargo test hw_swigino -- --ignored` still crashed in 5 of 10
-  runs, with a SIGSEGV on suyu's `ButtonPoller` thread (`KEvent::Signal`), while a Game played or shut
-  down. One crash came before any update was refused. The cause isn't known.
+- **Solved (2026-12-23):** with that fix, `cargo test hw_swigino -- --ignored` still crashed in 5 of 10
+  runs, on suyu's `ButtonPoller` thread. The cause is older than this milestone: suyu can leave that
+  thread behind when a Game stops (M9's notes, ADR 0022). With the leftover thread parked, no run
+  crashed any more.
 - **U3 done (2026-12-22).** FR-NEW-7, manual checks (section 10, after 1.0), README, CHANGELOG and the
   smoke shot `m14-switch-update`.
 - **Review fixes done (2026-12-23).** Only the watcher's worker reads Switch files. A Rescan or a new
