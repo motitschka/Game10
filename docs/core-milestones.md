@@ -118,6 +118,17 @@ those would need new code inside suyu, and Panthalassa is written in Rust only.
   runs on two CPU cores). Fixed on Panthalassa's side, since `swigino/` takes no new C++ (ADR 0023):
   `CoreSetup::boot_before_unload` runs the Game to its first picture, at most 10 s, before unloading
   it (`Core::finish_booting`); then 12 of 12 runs ended. If a suyu release fixes it, this can go.
+- **suyu can leave its `ButtonPoller` thread running after a stop (2026-12-23).** `CloseServices` waits
+  for `AM::LoopProcess`'s loop, not for its return, so the poller's owner can be dropped before it has
+  joined the thread, which then reads freed memory and crashes Panthalassa, usually in the next Switch Game
+  (7 left behind and 4 crashes in 129 stops on a busy machine). Worked around on Panthalassa's side (ADR
+  0023): `CoreSetup::leftover_thread` names it, and `libretro::park` stops it for good with a signal
+  between `retro_unload_game` and `retro_deinit`; then 28 were parked in 561 stops, with no crash. If a
+  suyu release fixes it, this can go.
+- **Open: suyu can also hang (2026-12-23),** with and without the parking: 3 times in 690 start and stop
+  cycles on a busy machine. The one looked at with a debugger hung inside `retro_unload_game`: a service
+  destroyed late (`~IAddOnContentManager`) waited in `KResourceLimit::Release` for a kernel lock that
+  nobody gave back.
 - **S2 done (2026-12-22).** `session::switch_saves` reads the application ID and finds its folders;
   `InGameSaves::PerApplication` is swigino's, and `states::InGameSave::Folders` is the only thing
   `states::delete` removes as folders. It never deletes through a symbolic link. When a save can't be

@@ -11,6 +11,7 @@ mod callbacks;
 mod fake;
 mod ffi;
 mod hw;
+mod park;
 #[cfg(test)]
 pub(crate) mod tests;
 mod window;
@@ -30,6 +31,8 @@ use ffi::{Api, RetroGameGeometry, RetroGameInfo, RetroSystemAvInfo, RetroSystemI
 pub use ffi::{HwGetProcAddressFn, ProcAddress};
 use hw::Hw;
 pub use hw::{GlHost, GlRequest};
+#[cfg(test)]
+pub(crate) use park::threads;
 
 /// Ports a Core can read input from.
 pub const MAX_PORTS: usize = 4;
@@ -64,7 +67,8 @@ impl PortDevice {
 /// (LRPS2's, see `window`). With `clear_below`, nothing is ever mapped in the 5 GB below the library
 /// (swigino's, see `window::load_clear_below`). With `boot_before_unload`, the Game has shown a picture before it is
 /// unloaded, for a Core that can hang for good when a Game goes while it still boots
-/// ([`Core::finish_booting`]).
+/// ([`Core::finish_booting`]). `leftover_thread` names a thread the Core can leave running over freed
+/// memory once the Game is unloaded; it is then stopped for good (swigino's, see `park`).
 #[derive(Debug, Clone, Copy)]
 pub struct CoreSetup<'a> {
     pub options: &'a [(&'a str, &'a str)],
@@ -73,6 +77,7 @@ pub struct CoreSetup<'a> {
     pub address_window: bool,
     pub clear_below: bool,
     pub boot_before_unload: bool,
+    pub leftover_thread: Option<&'static str>,
 }
 
 impl Default for CoreSetup<'_> {
@@ -85,6 +90,7 @@ impl Default for CoreSetup<'_> {
             address_window: false,
             clear_below: false,
             boot_before_unload: false,
+            leftover_thread: None,
         }
     }
 }
@@ -409,6 +415,8 @@ pub struct Core {
     reread_timing: bool,
     /// [`CoreSetup::boot_before_unload`].
     boot_before_unload: bool,
+    /// [`CoreSetup::leftover_thread`].
+    leftover_thread: Option<&'static str>,
     audio: Vec<i16>,
     game_path: CString,
     /// The Game's contents when the Core takes them from memory; it may read them until unload.
@@ -520,6 +528,7 @@ impl Core {
             duped: false,
             reread_timing: setup.reread_timing,
             boot_before_unload: setup.boot_before_unload,
+            leftover_thread: setup.leftover_thread,
             audio: Vec::new(),
             game_path: game_cpath,
             game_data: None,
@@ -768,6 +777,12 @@ impl Core {
         unsafe {
             if self.game_loaded {
                 (self.api.unload_game)();
+                // Not before: a Core stops and joins such a thread while it unloads the Game, and would
+                // wait forever for a parked one. Not after `retro_deinit`, which frees what it reads. (A
+                // Game that failed to load never got as far as starting it.)
+                if let Some(name) = self.leftover_thread {
+                    park::park(name);
+                }
             }
             (self.api.deinit)();
         }

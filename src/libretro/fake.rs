@@ -533,3 +533,54 @@ fn a_game_that_never_draws_is_unloaded_when_its_time_to_boot_is_up() {
     drop(core);
     assert_eq!(calls(), ["run", "run", "unload"]);
 }
+
+/// The thread the fake Core leaves behind; no other test's has its name.
+const LEFTOVER: &str = "fake-leftover";
+/// Where the leftover threads count.
+static COUNTED: AtomicU64 = AtomicU64::new(0);
+
+/// Notes whether a leftover thread counts now, as part of `call`.
+fn note_counting(call: &str) {
+    let from = COUNTED.load(Ordering::Relaxed);
+    std::thread::sleep(std::time::Duration::from_millis(100));
+    let counts = COUNTED.load(Ordering::Relaxed) != from;
+    note(format!("{call}, {}", if counts { "counting" } else { "still" }));
+}
+fn leave_a_thread() {
+    let (started, start) = std::sync::mpsc::channel();
+    let count = move || {
+        started.send(()).unwrap();
+        loop {
+            COUNTED.fetch_add(1, Ordering::Relaxed);
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+    };
+    std::thread::Builder::new()
+        .name(LEFTOVER.into())
+        .spawn(count)
+        .unwrap();
+    start.recv().unwrap();
+}
+unsafe extern "C" fn unload_while_counting() {
+    note_counting("unload");
+}
+unsafe extern "C" fn deinit_noted() {
+    note_counting("deinit");
+}
+
+/// swigino joins its `ButtonPoller` while it unloads the Game, or leaves it behind (`park`).
+#[test]
+fn a_thread_the_core_leaves_behind_is_parked_between_unload_and_deinit() {
+    let _serial = serial();
+    reset();
+    let mut core = start(Api {
+        unload_game: unload_while_counting,
+        deinit: deinit_noted,
+        ..api()
+    });
+    core.leftover_thread = Some(LEFTOVER);
+    lock(&CALLS).clear();
+    leave_a_thread();
+    drop(core);
+    assert_eq!(calls(), ["unload, counting", "deinit, still"]);
+}
