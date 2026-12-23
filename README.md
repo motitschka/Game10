@@ -612,6 +612,8 @@ Oldest release on screen, once per Game.
 - Switch: Delete save data removes that Game's In-game Save, for every user of the emulated Switch. It
   needs your `prod.keys` to tell which save is the Game's. Homebrew (`.nro`) keeps its files on the
   emulated SD card (`~/Games/saves/switch/`), where Panthalassa can't tell whose they are and deletes none.
+- Switch: updates of 32-bit Games don't work, because the swigino Core refuses them. Such a Game only
+  plays without its update.
 - Switch DLC isn't supported. With your `prod.keys`, a file that holds only DLC isn't listed, and
   Panthalassa shows nothing about it. Without keys, only the file name says what a file is, so a DLC file is
   listed like a Game.

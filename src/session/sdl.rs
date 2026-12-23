@@ -256,7 +256,7 @@ fn port_device(ctx: &Ctx, system: &System, core: &CoreInfo, game: &GameRow) -> P
     core.port_device(system, wii)
 }
 
-/// Why [`Session::start`] failed: the title to show it under, besides [`FAILED_TITLE`] for most
+/// Why [`Session::start`] or [`Session::restart`] failed: the title to show it under, besides [`FAILED_TITLE`] for most
 /// failures, and the message.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StartError {
@@ -297,7 +297,7 @@ struct LoadAgain {
     reread_timing: bool,
     address_window: bool,
     boot_before_unload: bool,
-    /// The Core's name and the Display Title, for the message when it can't load again.
+    /// The Core's name, for the message when it can't load.
     core_name: &'static str,
 }
 
@@ -317,6 +317,17 @@ impl LoadAgain {
         );
         switch_update::set(None);
         core
+    }
+
+    /// The failure `e` of [`load`](Self::load) when it comes from `game`'s update: shown under
+    /// `title`, it names the file, and the Game may start without it.
+    fn refused_update(&self, title: &'static str, game: &str, e: &CoreError) -> Option<StartError> {
+        let update = self.update.as_ref()?;
+        matches!(e, CoreError::LoadGame(..) | CoreError::BadPath(_)).then(|| StartError {
+            title,
+            message: refused_update(self.core_name, game, update, e),
+            refused_update: true,
+        })
     }
 
     fn setup(&self) -> CoreSetup<'_> {
@@ -401,18 +412,13 @@ impl Session {
         // When the Core says why (a missing BIOS, an encrypted dump), that is the reason shown
         // (FR-EMB-14).
         let mut core = load.load(gl).map_err(|e| {
-            if let Some(update) = &load.update
-                && matches!(e, CoreError::LoadGame(..) | CoreError::BadPath(_))
-            {
-                return StartError {
-                    refused_update: true,
-                    ..StartError::generic(refused_update(core_info.name, &game.title, update, &e))
-                };
-            }
-            StartError::generic(match e.core_message() {
-                Some(said) => format!("{} couldn't start {}.\n{said}", core_info.name, game.title),
-                None => fail(&e),
-            })
+            load.refused_update(FAILED_TITLE, &game.title, &e)
+                .unwrap_or_else(|| {
+                    StartError::generic(match e.core_message() {
+                        Some(said) => format!("{} couldn't start {}.\n{said}", core_info.name, game.title),
+                        None => fail(&e),
+                    })
+                })
         })?;
         let load_again = (core_info.restart() == cores::Restart::LoadAgain).then_some(load);
 
@@ -689,9 +695,8 @@ impl Session {
     /// restarted by [loading it again](cores::Restart::LoadAgain), shuts it down as quitting does
     /// and loads it again for the same Game, in this session. Nothing on disk changes beyond what
     /// the Core writes itself as it shuts down (swigino its NAND, with the In-game Saves). `Err` is
-    /// the message to show when the Core couldn't load again; the session has no Core then and
-    /// must end.
-    fn restart(&mut self) -> Result<(), String> {
+    /// what to show when the Core couldn't load again; the session has no Core then and must end.
+    fn restart(&mut self) -> Result<(), StartError> {
         let Some(again) = &self.load_again else {
             self.core_mut().reset();
             return Ok(());
@@ -704,8 +709,18 @@ impl Session {
         // Only one Core may be loaded at a time, so this one goes first.
         drop(self.core.take());
         let core = again.load(None).map_err(|e| {
-            let why = e.core_message().map_or_else(|| e.to_string(), str::to_owned);
-            format!("{} couldn't start {} again: {why}", again.core_name, self.title)
+            again
+                .refused_update(RESTART_FAILED_TITLE, &self.title, &e)
+                .unwrap_or_else(|| {
+                    let why = e.core_message().map_or_else(|| e.to_string(), str::to_owned);
+                    StartError {
+                        title: RESTART_FAILED_TITLE,
+                        ..StartError::generic(format!(
+                            "{} couldn't start {} again: {why}",
+                            again.core_name, self.title
+                        ))
+                    }
+                })
         })?;
         self.core = Some(core);
         self.follow_av_info();
@@ -921,9 +936,17 @@ pub fn start(
                 nav.push(Box::new(Message::new(SLOT_FAILED_TITLE, text)));
             }
         }
-        Err(e) if e.refused_update => {
+        Err(e) => show_failure(nav, e, Some(play.game.clone())),
+    }
+}
+
+/// Pushes the message saying why `game` couldn't start or restart. When its Core refused its update,
+/// it offers to play without (M14).
+fn show_failure(nav: &mut Nav, e: StartError, game: Option<GameRow>) {
+    match game {
+        Some(game) if e.refused_update => {
             let play = Play {
-                game: play.game.clone(),
+                game,
                 start: Start::WithoutUpdate,
             };
             nav.push(Box::new(Confirm::new(
@@ -933,7 +956,7 @@ pub fn start(
                 move |ctx| ctx.play = Some(play),
             )));
         }
-        Err(e) => nav.push(Box::new(Message::new(e.title, e.message))),
+        _ => nav.push(Box::new(Message::new(e.title, e.message))),
     }
 }
 
@@ -943,8 +966,8 @@ fn refused_update(core: &str, title: &str, update: &Path, e: &CoreError) -> Stri
     let file = update.file_name().unwrap_or_default().to_string_lossy();
     let said = e.core_message().map_or_else(String::new, |s| format!("\n{s}"));
     format!(
-        "{core} couldn't start {title} with its update:\n{file}\nThe file may be damaged, or not the \
-         right one for this game.{said}"
+        "{core} couldn't start {title} with its update:\n{file}\nIt may be missing, damaged or \
+         not the right one for this game, or {core} can't use it.{said}"
     )
 }
 
@@ -997,14 +1020,23 @@ pub fn tick(
                 }
             }
         },
-        Some(Request::Restart) => match running(nav).expect("found above").restart() {
-            Ok(()) => nav.pop(),
-            Err(message) => {
-                eprintln!("panthalassa: {message}");
-                end(nav, ctx);
-                nav.push(Box::new(Message::new(RESTART_FAILED_TITLE, message)));
+        Some(Request::Restart) => {
+            let session = running(nav).expect("found above");
+            let id = session.game_id;
+            match session.restart() {
+                Ok(()) => nav.pop(),
+                Err(e) => {
+                    eprintln!("panthalassa: {e}");
+                    end(nav, ctx);
+                    // Read after the session's Playtime was recorded.
+                    let game = ctx.library.game(id).unwrap_or_else(|e| {
+                        eprintln!("panthalassa: can't read the Game to play it again: {e}");
+                        None
+                    });
+                    show_failure(nav, e, game);
+                }
             }
-        },
+        }
         Some(Request::Quit) => end(nav, ctx),
         None if resume => nav.pop(),
         None => {}
@@ -1968,6 +2000,59 @@ mod tests {
         assert!(running(&mut nav).is_some());
         let update = update.to_str().unwrap();
         assert_eq!(loads("Game"), [update, update, ""]);
+    }
+
+    /// M14: the update is deleted while the Game runs, so Restart game can't load it again. The player
+    /// reads which file it was, and may play without it.
+    #[test]
+    fn a_restart_without_its_update_file_offers_to_play_without_it() {
+        use crate::screens::Stub;
+        use crate::ui::input::Action;
+        use crate::ui::nav::Hits;
+
+        let _serial = serial();
+        let (_dir, mut ctx, [game, _], loads) = update_world();
+        let update = ctx.games_root.join("switch/U.nsp");
+        let play = Play::resume(game.clone());
+        let mut session = Session::start(&play, &ctx, None, None, None).unwrap_or_else(|e| panic!("{e}"));
+        fs::remove_file(&update).unwrap();
+        let e = session.restart().expect_err("the update is gone");
+        assert!(e.message.contains("Game with its update:\nU.nsp\n"), "{e}");
+        drop(session);
+
+        fs::write(&update, "").unwrap();
+        let mut nav = Nav::single(Box::new(Stub::new("Home")));
+        start(&play, &mut nav, &ctx, None, None, None);
+        assert!(running(&mut nav).is_some());
+        fs::remove_file(&update).unwrap();
+
+        on_pause(&mut nav);
+        // Save state and Load state are greyed. Right moves the confirmation from Cancel to Restart.
+        for action in [Action::Down, Action::Confirm, Action::Right, Action::Confirm] {
+            nav.handle(Input::Action(action), &Hits::default(), &mut ctx);
+        }
+        let none = |_: Scancode| false;
+        tick(
+            &mut nav,
+            &mut ctx,
+            &mut NoPicture,
+            0.0,
+            &[],
+            Mouse::default(),
+            none,
+        );
+        assert!(running(&mut nav).is_none(), "the session ended");
+        assert_eq!(nav.top().title(), RESTART_FAILED_TITLE);
+
+        for action in [Action::Right, Action::Confirm] {
+            nav.handle(Input::Action(action), &Hits::default(), &mut ctx);
+        }
+        let again = ctx.play.take().expect("Play without update asks to play");
+        assert_eq!((again.game.id, again.start), (game.id, Start::WithoutUpdate));
+        start(&again, &mut nav, &ctx, None, None, None);
+        assert!(running(&mut nav).is_some());
+        let update = update.to_str().unwrap();
+        assert_eq!(loads("Game"), [update, update, update, update, ""]);
     }
 
     /// Replaces the file at `path` with a link to itself: it is there, but nobody can open it.

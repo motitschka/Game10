@@ -496,5 +496,11 @@ already takes one update path (`SUYU_LIBRETRO_UPDATE_PATH`). Proposed; default y
   process. The code before U2 does it too (1 of 2 runs). Not looked into.
 - **U3 done (2026-12-22).** FR-NEW-6, manual checks (section 10, after 1.0), README, CHANGELOG and the
   smoke shot `m14-switch-update`.
+- **Review fixes done (2026-12-23).** Only the watcher's worker reads Switch files. A Rescan or a new
+  Games Root on the UI thread goes by what is known and by the names, and has the worker read the rest,
+  or all of them after the keys changed. Quitting waits for the one file being read at most. What is
+  known about a file stands while its size and time stay the same, also when it or the keys can't be read
+  once, or `switch/` is missing. An update that is gone doesn't go to the Core, and Restart game without
+  its update file offers "Play without update" too. swigino refuses updates of 32-bit Games (README).
 - **Left:** the manual checks. Only the owner can confirm that real updates carry the 0x800 bit in their
   Program NCA headers, and that real DLC holds only Meta and PublicData NCAs.
