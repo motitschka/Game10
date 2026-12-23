@@ -1,0 +1,373 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Panthalassa: Medusa</title>
+<!-- Medusa: every Shelf is one enormous jellyfish in milky dawn water; its Games hang on its arms and sway on real ropes.
+     Compass jelly, moon jelly, lion's mane, crystal jelly; the Systems are a fleet of by-the-wind sailors at the surface.
+     Cream #FBF1E6, apricot #F4C9A8, rose #E7AFB4, lilac-grey #CFC8DC, rust #B9472A, ink-plum #3A1F3D.
+     Fonts: Elsie (names), Ysabeau (reading text).
+     SDL3: one soft water shader; the animals are translucent polygons and lines, ropes are plain verlet on the CPU. -->
+<script src="shared/core.js"></script>
+<style>
+@font-face{font-family:"Elsie";font-weight:400;src:url("fonts/elsie-400-latin.woff2") format("woff2")}
+@font-face{font-family:"Ysabeau";font-weight:300 700;src:url("fonts/ysabeau-latin.woff2") format("woff2")}
+:root{--ink:#3A1F3D;--rust:#A63C22}
+*{box-sizing:border-box;margin:0}
+html,body{height:100%;overflow:hidden;background:#E9DDE0;color:var(--ink);font-family:"Ysabeau",sans-serif;font-size:2.7rem;font-weight:500;line-height:1.3}
+canvas{position:fixed;inset:0;width:100%;height:100%}
+button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
+h1{font-family:"Elsie",serif;font-weight:400;text-wrap:balance}
+.logo{position:fixed;left:7rem;top:4.6rem;display:flex;align-items:center;gap:1.8rem;font-family:"Elsie",serif;font-size:4.6rem;line-height:1;transform-origin:0 0;transition:transform 1.1s cubic-bezier(.5,0,.1,1),opacity .7s}
+.logo svg{width:7.4rem;height:8.6rem;overflow:visible}
+.nav{position:fixed;right:17rem;top:4.4rem;padding:1.2rem 2rem;background:rgba(253,244,234,.88);border-radius:46% 54% 48% 52%/60% 56% 44% 40%;display:flex;gap:2.6rem;align-items:center;font-size:2.9rem}
+.nav button{padding:0 .2rem .5rem;position:relative}
+.nav button svg{position:absolute;left:0;bottom:-.7rem;width:100%;height:1.2rem;opacity:0}
+.nav button.on{font-weight:700}.nav button.on svg{opacity:1}
+.clock{position:fixed;right:7rem;top:5.6rem;font-size:2.9rem;font-variant-numeric:tabular-nums}
+.key{display:inline-grid;place-items:center;height:3.8rem;min-width:3.8rem;padding:0 .9rem .1rem;border-radius:50% 50% 46% 46%/62% 62% 38% 38%;background:var(--ink);color:#FBF1E6;font-weight:700;font-size:2rem;line-height:1}
+.legend{position:fixed;left:7rem;bottom:5.4rem;display:flex;gap:1.2rem;align-items:center;font-size:2.7rem}
+.legend .key:not(:first-child){margin-left:2rem}
+.tale{position:fixed;left:7rem;top:50vh;width:51rem;transform:translateY(-42%);transition:opacity .35s}
+.tale .in{font-size:3.1rem}
+.tale h1{font-size:7.6rem;line-height:1.02;margin:.6rem 0 2rem}
+.tale p{font-size:3rem}
+.tale b{font-weight:700}
+.sail{position:fixed;left:0;right:0;bottom:11rem;text-align:center;opacity:0;transition:opacity .4s}
+.sail h1{font-size:9.6rem;line-height:1.05}
+.sail p{font-size:3.2rem;margin-top:.8rem}
+.det{position:fixed;left:101rem;right:7rem;top:16rem;opacity:0;visibility:hidden;transition:opacity .4s,visibility .4s}
+.det h1{font-size:9.4rem;line-height:1}
+.det .in{font-size:3.3rem;margin-top:1.4rem}
+.acts{display:flex;gap:1.4rem;margin-top:3.2rem}
+.acts button,.opts button{padding:1.3rem 4.4rem 1.6rem;font-size:3.4rem;font-weight:600;line-height:1.2;border-radius:48% 52% 44% 56%/62% 58% 42% 38%;border:.22rem solid var(--ink)}
+.acts button.on,.opts button.on{background:var(--rust);border-color:var(--rust);color:#FFF6EA}
+.opts{display:none;flex-wrap:wrap;gap:1.4rem;margin-top:4rem}
+.opts button{font-size:2.8rem;padding:1rem 3rem 1.3rem}
+.det.o .opts{display:flex}
+body[data-v=details] .det{opacity:1;visibility:visible}
+body[data-v=details] .tale,body[data-v=systems] .tale{opacity:0}
+body[data-v=systems] .sail{opacity:1}
+.nav,.legend,.clock{transition:opacity .5s}
+body.intro :is(.nav,.legend,.clock,.tale,.sail),body.dive :is(.det,.legend,.nav,.clock,.logo){opacity:0!important}
+body.intro .logo{transform:translate(0,calc(50vh - 11rem)) scale(1.62)}
+body.intro0 .logo{opacity:0}
+</style>
+</head>
+<body class="intro intro0">
+<canvas id="water"></canvas><canvas id="life"></canvas>
+<div class="logo"><svg viewBox="0 0 74 86" fill="none" stroke="#3A1F3D" stroke-width="3.4" stroke-linecap="round"><path d="M4 40C4 16 19 3 37 3s33 13 33 37c-4 5-9 5-12 0-4 6-10 6-14 0-4 6-10 6-14 0-4 6-10 6-14 0-3 5-8 5-12 0Z" fill="#F4C9A8"/><path d="M24 27c-5-8 3-15 9-10M50 27c5-8-3-15-9-10M31 31c1-6 11-6 12 0" stroke="#A63C22"/><path d="M15 46c-6 12 6 18 0 34M59 46c6 12-6 18 0 34"/><path d="M37 46c-7 9 7 14 0 23-6 8 1 14 6 10 4-4 0-9-4-6"/></svg>Panthalassa</div>
+<div class="nav"><span class="key">L1</span><button data-n="l1">Home<svg viewBox="0 0 100 12" preserveAspectRatio="none"><path d="M1 6q12-9 24 0t24 0 24 0 25 0" fill="none" stroke="#A63C22" stroke-width="3"/></svg></button><button data-n="r1">Systems<svg viewBox="0 0 100 12" preserveAspectRatio="none"><path d="M1 6q12-9 24 0t24 0 24 0 25 0" fill="none" stroke="#A63C22" stroke-width="3"/></svg></button><span class="key">R1</span></div>
+<div class="clock"></div>
+<div class="tale"><div class="in"></div><h1></h1><p></p></div>
+<div class="sail"><h1></h1><p></p></div>
+<section class="det"><h1></h1><div class="in"></div><div class="acts"><button>Play</button><button>Options</button></div><div class="opts"></div></section>
+<div class="legend"><span class="key">A</span><span id="la">Open</span><span class="key">B</span>Back</div>
+<script>
+const $ = (s) => document.querySelector(s), { lerp, clamp, follow, rng } = PX, INK = '#3A1F3D', RUST = '#B9472A', TAU = Math.PI * 2;
+const mix = (a, b, t) => { const p = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16)), x = p(a), y = p(b); return '#' + x.map((v, i) => Math.round(lerp(v, y[i], t)).toString(16).padStart(2, '0')).join(''); };
+const rgba = (h, a) => h + Math.round(clamp(a, 0, 1) * 255).toString(16).padStart(2, '0');
+
+// ---- the water: milky light below, dawn sky above; `m` moves the waterline over the picture ---------
+const wEl = $('#water'), gl = wEl.getContext('webgl', { alpha: false, antialias: false });
+const FS = `precision highp float; uniform vec2 r; uniform float t,m,s;
+float h(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}
+float n(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);return mix(mix(h(i),h(i+vec2(1,0)),f.x),mix(h(i+vec2(0,1)),h(i+vec2(1,1)),f.x),f.y);}
+float fb(vec2 p){return n(p)*.55+n(p*2.1+3.)*.29+n(p*4.3+7.)*.16;}
+void main(){ vec2 p=vec2(gl_FragCoord.x,r.y-gl_FragCoord.y)/r.y; float a=r.x/r.y;
+  vec3 cream=vec3(.988,.95,.905),apr=vec3(.965,.815,.69),rose=vec3(.925,.745,.75),lil=vec3(.80,.77,.865);
+  float y=p.y+s*.25;
+  vec2 q=vec2(p.x*1.3,p.y*1.1+s*.6); float f=fb(q+vec2(t*.02,-t*.03)+fb(q*1.7-t*.025)*1.1);
+  vec3 u=mix(cream,mix(apr,rose,smoothstep(.1,.75,y)),smoothstep(-.1,.55,y)*.75); u=mix(u,lil,smoothstep(.35,1.25,y+f*.35-.1)*.95);
+  u+=(f-.5)*.14; float ray=n(vec2((p.x-a*.62)/(p.y+.55)*5.+t*.05,t*.07))*n(vec2((p.x-a*.62)/(p.y+.55)*11.-t*.04,3.)); u=mix(u,cream,ray*.75*smoothstep(1.05,0.,p.y));
+  float hz=.30; vec3 k=mix(vec3(.80,.77,.87),apr,smoothstep(-.05,hz,p.y+.05*fb(vec2(p.x*2.+t*.01,p.y*9.)))); k=mix(k,cream,smoothstep(.45,.0,length((p-vec2(a*.5,hz))*vec2(.5,1.6)))*.85); k=mix(k,rose,smoothstep(.55,.8,fb(vec2(p.x*1.6-t*.012,p.y*8.)))*.5*smoothstep(hz,.0,p.y));
+  float d=max(p.y-hz,1e-3); vec2 w=vec2((p.x-a*.5)/(d+.06),1./(d+.09)); float rp=fb(vec2(w.x*2.2,w.y*3.2+t*.28)+fb(w*1.5+t*.1));
+  vec3 g=mix(mix(cream,apr,.35),mix(lil,rose,.35),smoothstep(0.,.55,d)); g+=(rp-.5)*mix(.05,.3,smoothstep(0.,.3,d)); g=mix(g,cream,smoothstep(.62,.74,rp)*.5*smoothstep(.55,.0,abs(p.x-a*.5)/(d*1.6+.25)));
+  vec3 up=mix(k,g,smoothstep(hz-.002,hz+.002,p.y));
+  float line=mix(-.12,1.12,m)+.022*sin(p.x*5.+t*1.6)+.012*sin(p.x*11.-t*2.3);
+  vec3 c=mix(up,u,smoothstep(line-.002,line+.002,p.y)); float e=p.y-line; c=mix(c,cream,smoothstep(.035,0.,e)*step(0.,e)*.9); c=mix(c,vec3(.45,.33,.47),smoothstep(.004,0.,abs(e))*.6);
+  gl_FragColor=vec4(c+(h(gl_FragCoord.xy)-.5)*.012,1.); }`;
+const shd = (ty, s) => { const x = gl.createShader(ty); gl.shaderSource(x, s); gl.compileShader(x); if (!gl.getShaderParameter(x, gl.COMPILE_STATUS)) console.error(gl.getShaderInfoLog(x)); return x; };
+const pr = gl.createProgram(); gl.attachShader(pr, shd(gl.VERTEX_SHADER, 'attribute vec2 a;void main(){gl_Position=vec4(a,0,1);}')); gl.attachShader(pr, shd(gl.FRAGMENT_SHADER, FS)); gl.linkProgram(pr); gl.useProgram(pr);
+gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer()); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW); gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+const loc = (n) => gl.getUniformLocation(pr, n), ur = loc('r'), ut = loc('t'), um = loc('m'), us = loc('s');
+const wsize = () => { wEl.width = innerWidth * .6; wEl.height = innerHeight * .6; }; wsize(); addEventListener('resize', wsize);
+
+const art = {};
+for (const g of PX.games) { const im = new Image(); im.onload = () => { const k = document.createElement('canvas'); k.width = 480; k.height = 720; k.getContext('2d').drawImage(im, 0, 0, 480, 720); art[g.id] = k; }; im.src = g.cover; }
+
+// ---- anatomy --------------------------------------------------------------------------------------
+// W, H: half width and height of the bell; n: marginal tentacles; body, line, arm: colours.
+const KIND = {
+  compass: { W: 540, H: 330, tilt: .2, n: 24, len: 900, body: '#FBE3C4', line: '#A2512B', arm: '#F3C49A', ten: '#A8583A' },
+  moon: { W: 590, H: 175, tilt: .5, n: 90, len: 120, body: '#EFE6F3', line: '#8F6AA0', arm: '#F0DCEB', ten: '#A58BB5' },
+  mane: { W: 550, H: 285, tilt: .24, n: 72, len: 980, body: '#EBA287', line: '#9C3A2A', arm: '#DE7C5E', ten: '#B14A33' },
+  crystal: { W: 560, H: 300, tilt: .25, n: 56, len: 640, body: '#F1F6F2', line: '#6F8F96', arm: '#E3EFEC', ten: '#7C9AA2' },
+  sailor: { W: 470, H: 80, tilt: .16, n: 60, len: 170, body: '#CBD6EE', line: '#4D5E9A', arm: '#D9DDF2', ten: '#5E6FAE' },
+};
+// A slow swimmer: the bell closes in a third of a second and opens again over three.
+const PER = 3.8, beat = (t) => { const p = ((t % PER) + PER) % PER; return p < .42 ? (1 - Math.cos(p / .42 * Math.PI)) / 2 : Math.exp(-(p - .42) * 1.15) * (1 - Math.max(0, p - 3.2) / .6); };
+const jelly = (kind, games, seed) => {
+  const k = KIND[kind], R = rng(seed), j = { kind, k, x: 0, y: 0, a: 0, ph: R() * PER, games, ropes: [], lines: Math.min(5, Math.max(games.length, 1)) };
+  const rope = (o) => { o.p = Array.from({ length: o.n + 1 }, (_, i) => ({ x: 0, y: i * 2, px: 0, py: i * 2 })); o.s = R() * 9; j.ropes.push(o); return o; };
+  for (let i = 0; i < k.n; i++) { const th = (i + .5) / k.n * TAU; rope({ th, n: k.len < 200 ? 4 : 11, len: k.len * (.72 + R() * .4), w: kind === 'mane' ? 2 + R() * 2.4 : kind === 'compass' ? 4 : 1.8, spread: Math.cos(th) * (kind === 'mane' ? 150 : 40) }); }
+  j.arms = Array.from({ length: j.lines }, (_, i) => rope({ arm: i, n: 14, len: 0, w: 30 }));
+  return j;
+};
+const STEP = 255, L1 = 208, L2 = 305;
+const point = (j, u, th) => {
+  const k = j.k, c = j.c, rr = Math.sin(Math.min(u, 1) * Math.PI / 2) ** .86 * (1 - .17 * c * u * u) * (u > 1 ? 1 - (u - 1) * .9 : 1) * (j.kind === 'mane' ? 1 + .055 * Math.cos(th * 8) * u * u : 1);
+  const h = Math.cos(Math.min(u, 1) * Math.PI / 2) * (1 + .2 * c), s = Math.sin(th);
+  return [rr * Math.cos(th) * k.W, -h * k.H + rr * s * k.tilt * k.W * .8 + (u > 1 ? (u - 1) * 190 : 0)];
+};
+const stepRopes = (j, dt, t) => {
+  const pt = ((t + j.ph) % PER + PER) % PER, n = 2, h = dt / n, soft = PX.reduce ? .15 : 1;
+  for (const r of j.ropes) {
+    const fresh = !r.ok; r.ok = true; const isArm = r.arm !== undefined, rx = isArm ? (r.arm - (j.lines - 1) / 2) * STEP : 0, [ax, ay] = isArm ? [rx * .8, point(j, .9, Math.PI / 2)[1] - 60] : point(j, 1.06, r.th);
+    const len = isArm ? (j.games.length > 5 ? 760 : 440) : r.len, seg = len / r.n, P = r.p;
+    for (let q = 0; q < n; q++) {
+      P[0].x = j.x + ax; P[0].y = j.y + ay;
+      for (let i = 1; i <= r.n; i++) {
+        const p = P[i], f = i / r.n, d = Math.exp(-3.1 * h), vx = (p.x - p.px) * d, vy = (p.y - p.py) * d;
+        const tx = j.x + ax + (isArm ? (rx - ax) * Math.min(1, f * 3) : r.spread * f) + Math.sin(t * .55 + r.s + f * 2.4) * (isArm ? 16 : 34) * f * soft, ty = P[0].y + seg * i;
+        if (fresh) { p.x = p.px = tx; p.y = p.py = ty; }
+        const wave = Math.exp(-(((pt - .3 - f * 1.1) / .2) ** 2)) * soft;   // the beat runs down the tentacles
+        const fx = (tx - p.x) * (isArm ? 14 : 5) - Math.sign(ax || 1) * wave * (isArm ? 260 : 700), fy = (ty - p.y) * (isArm ? 14 : 5) - wave * 520;
+        p.px = p.x; p.py = p.y; p.x += vx + fx * h * h; p.y += vy + fy * h * h;
+      }
+      for (let i = 1; i <= r.n; i++) { const a = P[i - 1], b = P[i], dx = b.x - a.x, dy = b.y - a.y, l = Math.hypot(dx, dy) || 1, e = (l - seg) / l; if (e > 0) { if (i > 1) { a.x += dx * e * .3; a.y += dy * e * .3; b.x -= dx * e * .7; b.y -= dy * e * .7; } else { b.x -= dx * e; b.y -= dy * e; } } }
+    }
+  }
+};
+const hang = (r, y) => { const n = r.p.length - 1, f = clamp(y, 0, n - .001), i = f | 0, a = r.p[i], b = r.p[i + 1]; return { x: lerp(a.x, b.x, f - i), y: lerp(a.y, b.y, f - i), a: Math.atan2(a.x - b.x, b.y - a.y) }; };
+
+// ---- state ------------------------------------------------------------------------------------------
+const SPEC = ['compass', 'moon', 'mane', 'crystal'], shelves = PX.shelves.map((s, i) => Object.assign(jelly(SPEC[i], s.games, i + 3), { x: i * 2300, y: 0, name: s.name }));
+const S = { v: PX.view, s: 0, idx: [0, 0, 0, 0], p: 0, hg: 0, from: 'home', act: 0, opt: -1, play: 0 };
+let sail = null;
+const J = () => (S.v === 'system' || (S.v === 'details' && S.from === 'system') ? sail : shelves[S.s]);
+const I = () => (J() === sail ? S.hg : S.idx[S.s]), game = () => J().games[I()];
+const OPT = ['Add to Favorites', 'Load save state', 'Choose Core', 'Show in Systems'];
+const openSys = () => { const y = PX.systems[S.p]; sail = Object.assign(jelly('sailor', PX.gamesOf(y.id), 40 + S.p), { sys: y, y: 0 }); sail.k = { ...sail.k, body: mix('#F4EEF2', y.color, .42), line: mix(y.color, INK, .25), ten: mix(y.color, INK, .2), arm: mix('#F4EEF2', y.color, .25) }; S.hg = 0; sail.sway = 900; };
+const show = () => {
+  document.body.dataset.v = S.v; const sy = S.v === 'systems' || S.v === 'system' || (S.v === 'details' && S.from === 'system');
+  document.querySelectorAll('.nav button').forEach((b, i) => (b.className = (i === 1) === sy ? 'on' : ''));
+  $('#la').textContent = S.v === 'details' ? 'Choose' : S.v === 'system' && !game() ? 'No covers' : S.v === 'systems' ? 'Dive under' : 'Open';
+  const g = S.v !== 'systems' && game();
+  if (g) {
+    $('.tale .in').textContent = J().sys ? `${J().sys.name}, ${J().sys.count} Games` : J().name; $('.tale h1').textContent = g.title;
+    $('.tale p').innerHTML = `${g.system.name}<br><b>${g.playtime}</b> played<br>${g.last}`;
+    $('.det h1').textContent = g.title; $('.det .in').textContent = `${g.system.name}, ${g.year}`;
+  } else if (S.v === 'system') { const y = J().sys; $('.tale .in').textContent = `${y.maker}, ${y.year}`; $('.tale h1').textContent = y.name; $('.tale p').textContent = `${y.count} ${y.count === 1 ? 'Game' : 'Games'}. No covers in this sample.`; }
+  const y = PX.systems[S.p]; $('.sail h1').textContent = y.name; $('.sail p').innerHTML = `${y.maker}, ${y.year}, <b>${y.count} ${y.count === 1 ? 'Game' : 'Games'}</b>`;
+  document.querySelectorAll('.acts button').forEach((b, i) => (b.className = S.opt < 0 && S.act === i ? 'on' : ''));
+  $('.det').classList.toggle('o', S.opt >= 0); $('.opts').innerHTML = OPT.map((o, i) => `<button class="${i === S.opt ? 'on' : ''}">${o}</button>`).join('');
+};
+const go = (v) => { S.v = v; S.act = 0; S.opt = -1; show(); };
+const act = (a) => {
+  if (intro.on) return intro.end(); if (S.play) return;
+  const dx = a === 'left' ? -1 : a === 'right' ? 1 : 0, dy = a === 'up' ? -1 : a === 'down' ? 1 : 0;
+  if (a === 'l1') return go('home'); if (a === 'r1') return go('systems');
+  if (S.v === 'home') {
+    const n = shelves[S.s].games.length; let i = S.idx[S.s]; const col = i % 5, row = (i / 5) | 0;
+    const swim = (d, i) => { if (!shelves[S.s + d]) return; S.s += d; S.idx[S.s] = Math.min(i, shelves[S.s].games.length - 1); };
+    if (dx) { if (col + dx < 0) swim(-1, 4); else if (col + dx > 4 || i + dx >= n) swim(1, 0); else S.idx[S.s] = i + dx; }
+    if (dy) { if (i + dy * 5 < 0) swim(-1, 5 + col); else if (i + dy * 5 >= n) swim(1, col); else S.idx[S.s] = i + dy * 5; }
+    if (a === 'a') { S.from = 'home'; return go('details'); }
+  } else if (S.v === 'systems') {
+    if (dx || dy) S.p = clamp(S.p + (dx || dy * 5), 0, 18);
+    if (a === 'a') { openSys(); return go('system'); } if (a === 'b') return go('home');
+  } else if (S.v === 'system') {
+    if (dx) S.hg = clamp(S.hg + dx, 0, Math.max(0, sail.games.length - 1));
+    if (a === 'a' && game()) { S.from = 'system'; return go('details'); } if (a === 'b' || a === 'up') return go('systems');
+  } else if (S.opt >= 0) {
+    if (dx || dy) S.opt = clamp(S.opt + dx + dy * 2, 0, 3);
+    if (a === 'a' || a === 'b') { const o = S.opt; S.opt = -1; if (a === 'a' && o === 3) { S.p = PX.systems.indexOf(game().system); return go('systems'); } }
+  } else {
+    if (dx) S.act = clamp(S.act + dx, 0, 1);
+    if (a === 'a') { if (S.act) S.opt = 0; else { S.play = .001; document.body.classList.add('dive'); } } if (a === 'b') return go(S.from);
+  }
+  show();
+};
+
+// ---- drawing ----------------------------------------------------------------------------------------
+const cv = PX.canvas($('#life'), 1.5), c = cv.ctx;
+const loop = (f, n = 64, a = 0, b = TAU) => { c.beginPath(); for (let i = 0; i <= n; i++) { const p = f(lerp(a, b, i / n)); c[i ? 'lineTo' : 'moveTo'](p[0], p[1]); } };
+const trace = (P) => { c.beginPath(); c.moveTo(P[0].x, P[0].y); for (let i = 1; i < P.length - 1; i++) c.quadraticCurveTo(P[i].x, P[i].y, (P[i].x + P[i + 1].x) / 2, (P[i].y + P[i + 1].y) / 2); c.lineTo(P[P.length - 1].x, P[P.length - 1].y); };
+// Frilled ribbon along a rope: an oral arm.
+const ribbon = (P, w, t, col, a, s) => {
+  for (const m of [1, .55]) {
+    const A = [], B = []; const N = (P.length - 1) * 3;
+    for (let i = 0; i <= N; i++) { const f = i / N * (P.length - 1), k = Math.min(P.length - 2, f | 0), p = P[k], q = P[k + 1], x = lerp(p.x, q.x, f - k), y = lerp(p.y, q.y, f - k), l = Math.hypot(q.x - p.x, q.y - p.y) || 1, nx = -(q.y - p.y) / l, ny = (q.x - p.x) / l, e = w * m * (1 - i / N * .75) * Math.min(1, .4 + i / 6);
+      const u = e * (.55 + .5 * Math.sin(i * 1.9 + t * 1.1 + s)), v = e * (.55 + .5 * Math.sin(i * 2.3 - t * .9 + s * 2)); A.push({ x: x + nx * u, y: y + ny * u }); B.push({ x: x - nx * v, y: y - ny * v }); }
+    trace(A.concat(B.reverse())); c.fillStyle = rgba(col, a * m * .62); c.fill();
+  }
+};
+const bell = (j, back) => {
+  const k = j.k, P = (u, th) => point(j, u, th), kind = j.kind, clear = kind === 'crystal' || kind === 'bell';
+  if (back) { loop((a) => P(1, a)); c.fillStyle = rgba(mix(k.body, k.line, .45), clear ? .14 : .4); c.fill(); return; }
+  // Dome: outline first, then shells of thin colour that add up towards the crown.
+  const rings = Array.from({ length: 26 }, (_, i) => { const u = i / 25; return [P(u, 0)[0], P(u, 0)[1], P(u, 0)[1] - P(u, -Math.PI / 2)[1]]; }), wide = rings[25][0];
+  c.beginPath(); for (let i = 0; i <= 80; i++) { const x = -Math.cos(i / 80 * Math.PI) * wide; let y = 1e4; for (const [a, m, b] of rings) if (a >= Math.abs(x) - .01) y = Math.min(y, m - b * Math.sqrt(Math.max(0, 1 - (x / a) ** 2))); c[i ? 'lineTo' : 'moveTo'](x, y); } for (let i = 0; i <= 40; i++) { const p = P(1, i / 40 * Math.PI); c.lineTo(p[0], p[1]); } c.closePath();
+  const g = c.createLinearGradient(0, -k.H * 1.2, 0, k.H * .3); g.addColorStop(0, rgba(mix(k.body, '#FFFFFF', .35), clear ? .42 : .86)); g.addColorStop(1, rgba(k.body, clear ? .3 : .74)); c.fillStyle = g; c.fill();
+  c.strokeStyle = rgba(mix(k.body, k.line, .7), .8); c.lineWidth = 2.5; c.stroke();
+  for (let i = 9; i > 0; i--) { loop((a) => P(i / 10, a), 40); c.fillStyle = rgba(i % 2 ? '#FFFFFF' : k.body, clear ? .05 : .085); c.fill(); }
+  c.lineCap = c.lineJoin = 'round';
+  if (kind === 'compass') {
+    for (let i = 0; i < 16; i++) { const a = (i + .5) / 16 * TAU, s = Math.sin(a) > -.45 ? 1 : .35, d = .135; c.beginPath(); c.moveTo(...P(.3, a)); for (let q = 1; q <= 6; q++) c.lineTo(...P(.3 + q * .108, a - d * q / 6)); c.lineTo(...P(.88, a)); for (let q = 6; q > 0; q--) c.lineTo(...P(.3 + q * .108, a + d * q / 6)); c.closePath(); c.fillStyle = rgba(k.line, .5 * s); c.fill();
+      c.strokeStyle = rgba('#7E3417', .75 * s); c.lineWidth = 3.5; c.beginPath(); for (let q = 6; q >= -6; q--) { const p = P(.3 + Math.abs(q) * .108, a + d * q / 6); c[q === 6 ? 'moveTo' : 'lineTo'](...p); } c.stroke(); }
+    loop((a) => P(.17, a)); c.fillStyle = rgba(k.line, .55); c.fill();
+    for (let i = 0; i < 32; i++) { const a = i / 32 * TAU; if (Math.sin(a) < -.1) continue; c.beginPath(); for (let q = 0; q <= 8; q++) { const b = a + (q / 8) * TAU / 32, p = P(1 + Math.sin(q / 8 * Math.PI) * .13, b); c[q ? 'lineTo' : 'moveTo'](...p); } c.fillStyle = rgba(k.line, .82); c.fill(); }
+  } else if (kind === 'moon') {
+    c.strokeStyle = rgba(k.line, .3); c.lineWidth = 1.6; for (let i = 0; i < 48; i++) { const a = i / 48 * TAU; c.beginPath(); c.moveTo(...P(.5, a)); c.lineTo(...P(.74, a + .02)); for (const s of [-.05, .05]) { c.moveTo(...P(.74, a + .02)); c.lineTo(...P(.98, a + s)); } c.stroke(); }
+    for (let i = 0; i < 4; i++) { const a = i / 4 * TAU + .785, q = (e, m) => { const x = Math.cos(a) * .36 + Math.cos(a + e) * .155 * m, y = Math.sin(a) * .36 + Math.sin(a + e) * .155 * m; return P(Math.hypot(x, y), Math.atan2(y, x)); };
+      loop((e) => q(e, 1), 30); c.fillStyle = rgba('#C98BB4', .2); c.fill();
+      for (const [w, col, al] of [[34, '#C77FA9', .4], [17, '#A6507F', .8], [5, '#F4D4E4', .8]]) { loop((e) => q(e, 1), 30, -2.35, 2.35); c.strokeStyle = rgba(col, al); c.lineWidth = w; c.stroke(); } }
+  } else if (kind === 'mane') {
+    for (let i = 0; i < 16; i++) { const a = i / 16 * TAU, w = i % 2 ? .08 : .15; c.beginPath(); for (let q = 0; q <= 6; q++) c[q ? 'lineTo' : 'moveTo'](...P(.34 + q * .1, a - w * Math.sin(q / 6 * 2.4 + .5))); for (let q = 6; q >= 0; q--) c.lineTo(...P(.34 + q * .1, a + w * Math.sin(q / 6 * 2.4 + .5))); c.fillStyle = rgba(k.line, i % 2 ? .22 : .32); c.fill(); }
+    c.strokeStyle = rgba(k.line, .26); c.lineWidth = 2; for (let i = 0; i < 7; i++) { loop((a) => P(.42 + i * .055 + .008 * Math.sin(a * 16), a), 80); c.stroke(); }
+    loop((a) => P(.3 + .03 * Math.cos(a * 8), a)); c.fillStyle = rgba('#7E2A22', .42); c.fill();
+    loop((a) => P(1.02, a), 90, 0, Math.PI); c.strokeStyle = rgba('#FBE0CC', .75); c.lineWidth = 7; c.stroke();
+  } else if (kind === 'crystal' || kind === 'bell') {
+    c.lineWidth = 1.7; for (let i = 0; i < 72; i++) { const a = i / 72 * TAU; c.strokeStyle = rgba(k.line, Math.sin(a) > 0 ? .5 : .2); c.beginPath(); for (let q = 0; q <= 8; q++) c[q ? 'lineTo' : 'moveTo'](...P(.4 + q * .072, a)); c.stroke(); }
+    for (const u of [.4, .36]) { loop((a) => P(u, a)); c.strokeStyle = rgba(k.line, .55); c.lineWidth = 3; c.stroke(); }
+    loop((a) => P(1, a)); c.strokeStyle = rgba('#FFFFFF', .85); c.lineWidth = 6; c.stroke();
+    for (let i = 0; i < 56; i++) { const [x, y] = P(1.02, i / 56 * TAU); c.fillStyle = rgba('#3FA08C', .35 + .5 * Math.max(0, Math.sin(j.t * 1.3 + i * .7))); c.beginPath(); c.arc(x, y, 4.2, 0, 7); c.fill(); }
+  } else {
+    for (let i = 1; i < 9; i++) { loop((a) => P(i / 9, a)); c.strokeStyle = rgba(k.line, .5); c.lineWidth = 2; c.stroke(); }
+    vela(0, -20, 1, .62, j.t, k.body, k.line, k.W * .8);
+  }
+  // A soft light from above, two crescents
+  loop((a) => P(.62, a), 24, Math.PI * 1.08, Math.PI * 1.5); c.strokeStyle = 'rgba(255,255,255,.5)'; c.lineWidth = 16; c.stroke();
+};
+// The sail of a by-the-wind sailor: a stiff clear plate with growth lines.
+const vela = (x, y, s, up, t, body, line, w) => {
+  const h = w * .92 * up, b = Math.sin(t * .8) * w * .05;
+  const edge = (f, m) => [x + (f - .5) * w * 1.5 * m + b * Math.sin(f * Math.PI), y - (Math.sin(f * Math.PI) ** .8 * (1 + .25 * Math.sin(f * 4.2 + .6)) * h * .8) * m];
+  for (const [m, a] of [[1, .5], [.8, .22], [.6, .2], [.4, .2]]) { loop((f) => edge(f, m), 34, 0, 1); c.closePath(); c.fillStyle = rgba(m === 1 ? mix(body, '#FFFFFF', .5) : body, a + (m === 1 ? .12 : 0)); c.fill(); c.strokeStyle = rgba(line, m === 1 ? .95 : .4); c.lineWidth = (m === 1 ? 4 : 2) * s; c.stroke(); }
+  c.beginPath(); for (let i = 1; i < 8; i++) { const p = edge(i / 8, .98); c.moveTo(x + (i / 8 - .5) * w * .5, y); c.quadraticCurveTo(x + (i / 8 - .5) * w * .8, (y + p[1]) / 2, p[0], p[1]); } c.strokeStyle = rgba(line, .28); c.lineWidth = 1.6 * s; c.stroke();
+};
+const frameOf = (w, h, g, t, s) => { c.beginPath(); const N = 44; const pts = []; for (let i = 0; i < N; i++) { const a = i / N * TAU, cs = Math.cos(a), sn = Math.sin(a), e = .34, q = g * (1 + .3 * Math.sin(a * 3 + t * 1.2 + s) + .2 * Math.sin(a * 5 - t + s)); pts.push([(Math.sign(cs) * Math.abs(cs) ** e) * (w / 2 + q), (Math.sign(sn) * Math.abs(sn) ** e) * (h / 2 + q)]); } for (let i = 0; i <= N; i++) { const a = pts[i % N], b = pts[(i + 1) % N]; c[i ? 'quadraticCurveTo' : 'moveTo'](...(i ? [a[0], a[1], (a[0] + b[0]) / 2, (a[1] + b[1]) / 2] : [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2])); } };
+const cover = (g, x, y, w, rot, f, t, s) => {
+  const h = w * 1.5; c.save(); c.translate(x, y); c.rotate(rot);
+  frameOf(w, h, 15 + f * 9, t, s); c.fillStyle = `rgba(253,244,234,${.72 + f * .28})`; c.fill(); c.strokeStyle = f > .5 ? RUST : 'rgba(58,31,61,.55)'; c.lineWidth = 2.5 + f * 6; c.stroke();
+  c.beginPath(); c.roundRect(-w / 2, -h / 2, w, h, w * .07); c.save(); c.clip(); if (art[g.id]) c.drawImage(art[g.id], -w / 2, -h / 2, w, h); c.restore();
+  c.restore();
+};
+// The arms take hold: two ribbons run down the sides and curl over the lower corners.
+const curl = (x, y, w, rot, f, t, col, line, front) => {
+  if (f < .02) return; const h = w * 1.5; c.save(); c.translate(x, y); c.rotate(rot); c.lineCap = 'round';
+  for (const d of [-1, 1]) { const P = [], n = 26; for (let i = 0; i <= n * f; i++) { const q = i / n; let px, py; if (q < .62) { const e = q / .62; px = d * (w / 2 + 34) * Math.sin(Math.min(1, e * 2.6) * Math.PI / 2) + d * Math.sin(e * 9 + t * 1.4) * 9; py = -h / 2 - 70 + e * (h + 60); } else { const a = (q - .62) / .38 * 5.2, r = 62 * (1 - (q - .62) / .38 * .72); px = d * (w / 2 + 34 - 62 + Math.cos(a) * r); py = h / 2 - 10 + Math.sin(a) * r; } P.push({ x: px, y: py }); }
+    if (w < 60) continue; const cut = Math.floor(n * .58), Q = front ? P.slice(cut) : P.slice(0, cut + 2); if (Q.length < 3) continue; ribbon(Q, front ? 21 : 26, t, col, 1.25, d); trace(Q); c.strokeStyle = line; c.lineWidth = front ? 6 : 5; c.stroke(); }
+  c.restore();
+};
+const motes = Array.from({ length: 46 }, () => ({ x: Math.random(), y: Math.random(), z: .3 + Math.random() * .9, k: Math.random() }));
+const W0 = () => cv.w / PX.u, H0 = () => cv.h / PX.u;
+const cam = { x: 0, y: 0 }, A = { m: PX.view === 'systems' ? 1 : 0, d: 0, p: 0, foc: new Map() }; let clear = null, pos = null, det = { ropes: [] };
+const cj = Object.assign(jelly('crystal', [], 77), { kind: 'bell' }); cj.k = { ...KIND.crystal, W: 430, H: 490, tilt: .22 };
+const FACT = (g) => [['Playtime', g.playtime], ['Last played', g.last], ['Save states', g.states], ['Size', g.size], ['Released', g.year], ['Core', g.core]];
+
+const drawJelly = (j, dt, t) => {
+  j.t = t; j.c = beat(t + j.ph) * (PX.reduce ? .25 : 1); const by = -j.c * 26;
+  const y0 = j.y; j.y += by; stepRopes(j, dt || .001, t);
+  const al = 1 - A.d; c.globalAlpha = al;
+  c.save(); c.translate(j.x, j.y); bell(j, true); c.restore();
+  const k = j.k, rs = j.ropes, dr = (r) => { trace(r.p); c.strokeStyle = rgba(k.ten, j.kind === 'mane' ? .5 : .62); c.lineWidth = r.w; c.stroke(); };
+  c.lineCap = 'round'; for (const r of rs) if (r.arm === undefined && Math.sin(r.th) <= 0) dr(r);
+  j.arms.forEach((r, i) => { ribbon(r.p, 40, t, k.arm, 1.15, i * 2); trace(r.p); c.strokeStyle = rgba(k.line, .55); c.lineWidth = 3; c.stroke(); });
+  for (const r of rs) if (r.arm === undefined && Math.sin(r.th) > 0 && j.kind !== 'mane' && j.kind !== 'compass') dr(r);
+  c.save(); c.translate(j.x, j.y); bell(j, false); c.restore();
+  for (const r of rs) if (r.arm === undefined && Math.sin(r.th) > 0 && (j.kind === 'mane' || j.kind === 'compass')) { c.globalAlpha = al * .55; dr(r); } c.globalAlpha = al;
+  // Covers, the focused one last
+  const list = j.games.map((g, i) => ({ g, i, r: j.arms[i % 5], row: (i / 5) | 0 })), me = J() === j ? I() : -1;
+  list.sort((a, b) => (a.i === me) - (b.i === me));
+  for (const o of list) {
+    const key = j.name + j.sys?.id + o.i, f0 = A.foc.get(key) || 0, f = follow(f0, o.i === me ? 1 : 0, 7, dt); A.foc.set(key, f);
+    const len = j.games.length > 5 ? 760 : 440, top = point(j, .9, Math.PI / 2)[1] - 60, h = hang(o.r, (L1 + o.row * L2 - top) / (len / 14)), w = 150 * (1 + .6 * f) * intro.c, sw = Math.sin(t * 1.3 + o.i) * .022 * (PX.reduce ? 0 : 1), rot = h.a * .28 + sw + f * Math.sin(t * 1.1) * .012;
+    o.x = h.x; o.y = h.y + f * 10; if (o.i === me) pos = { x: o.x, y: o.y, w, rot };
+    if ((o.i === me && A.d > .01) || w < 50) continue;
+    curl(o.x, o.y, w, rot, f, t, k.arm, rgba(RUST, .85), false); cover(o.g, o.x, o.y, w, rot, f, t, o.i); curl(o.x, o.y, w, rot, f, t, mix(k.arm, RUST, .25), RUST, true);
+    j.hit = list;
+  }
+  j.y = y0; c.globalAlpha = 1;
+};
+const sailors = (dt, t) => {
+  const W = W0(), hz = .3 * H0(); A.p = follow(A.p, S.p, 5.5, dt);
+  const o = PX.systems.map((y, i) => ({ y, i, d: i - A.p })).sort((a, b) => Math.abs(b.d) - Math.abs(a.d)); A.sh = [];
+  for (const { y, i, d } of o) {
+    const q = Math.abs(d), s = 1 / (1 + q * .5), x = W / 2 + Math.sign(d) * (1 - Math.exp(-q * .48)) * W * .475, py = hz + (H0() * .53 - hz) * s ** 1.15 + Math.sin(t * .9 + i * 1.3) * 9 * s, f = Math.max(0, 1 - q);
+    const w = 330 * s, body = mix('#F6EFF1', y.color, .4 + f * .12), line = mix(y.color, INK, .3); A.sh.push({ i, x, y: py, w });
+    c.save(); c.translate(x, py); c.rotate(Math.sin(t * .7 + i) * .035);
+    // reflection, float with its rings, tentacle fringe
+    c.fillStyle = rgba(line, .16); c.beginPath(); c.ellipse(0, w * .16, w * .78, w * .15, 0, 0, 7); c.fill();
+    c.strokeStyle = rgba(line, .7); c.lineWidth = 3.2 * s; c.beginPath(); for (let a = 0; a < 34; a++) { const e = a / 33 * Math.PI, bx = Math.cos(e) * w * .66, yy = Math.sin(e) * w * .13; c.moveTo(bx, yy); c.quadraticCurveTo(bx * 1.03, yy + w * .06, bx * 1.06 + Math.sin(t * 1.4 + a) * 7 * s, yy + w * (.09 + .04 * Math.sin(a * 2.1)) * (1 + f * .5)); } c.stroke();
+    for (let r = 7; r > 0; r--) { c.beginPath(); c.ellipse(0, 0, w * .7 * r / 7, w * .15 * r / 7, 0, 0, 7); c.fillStyle = r === 7 ? mix(y.color, '#FFFFFF', .2) : rgba(body, .5); c.fill(); c.strokeStyle = rgba(line, .6); c.lineWidth = 2 * s; c.stroke(); }
+    vela(0, -w * .01, s, .5 + .5 * f, t + i, body, line, w * .92);
+    c.restore();
+    if (f < .5 && q < 1.7) { c.globalAlpha = clamp((1.7 - q) * 2, 0, 1) * (1 - f * 2); c.font = `600 ${25}px Ysabeau`; c.textAlign = 'center'; c.fillStyle = INK; c.fillText(y.name, x, py + w * .3 + 30); c.globalAlpha = 1; }
+  }
+};
+const water = (t) => { gl.viewport(0, 0, wEl.width, wEl.height); gl.uniform2f(ur, wEl.width, wEl.height); gl.uniform1f(ut, t); gl.uniform1f(um, A.m); gl.uniform1f(us, cam.y / 1080 + S.s * .12); gl.drawArrays(gl.TRIANGLES, 0, 3); };
+
+PX.loop((dt, time) => {
+  const t = time * (PX.reduce ? .25 : 1), u = PX.u, W = W0(), H = H0(); intro.step(dt);
+  A.m = follow(A.m, S.v === 'systems' ? 1 : 0, PX.reduce ? 20 : 3.4, dt); if (S.v !== 'systems' && A.m < .002) A.m = 0; A.d = follow(A.d, S.v === 'details' ? 1 : 0, PX.reduce ? 20 : 5, dt);
+  const j = J(), row = (I() / 5) | 0;
+  cam.x = follow(cam.x, j === sail ? -10000 : j.x, PX.reduce ? 20 : 3.2, dt); cam.y = follow(cam.y, row * 205, 4, dt);
+  if (j === sail) cam.x = -10000; else if (cam.x < -5000) cam.x = j.x;
+  water(t);
+  c.setTransform(1, 0, 0, 1, 0, 0); c.clearRect(0, 0, cv.el.width, cv.el.height); const R = cv.el.width / W; c.setTransform(R, 0, 0, R, 0, 0);
+  const wl = (x) => (lerp(-.12, 1.12, A.m) + .022 * Math.sin(x / H * 5 + t * 1.6) + .012 * Math.sin(x / H * 11 - t * 2.3)) * H;
+  const clipTo = (e) => { c.beginPath(); c.moveTo(-9, e); for (let i = 0; i <= 40; i++) c.lineTo(W * i / 40, wl(W * i / 40)); c.lineTo(W + 9, e); c.closePath(); c.clip(); };
+  if (A.m < .985) {
+    c.save(); if (A.m > .001) clipTo(H + 50);
+    for (const m of motes) { m.y -= dt * .008 * m.z; m.x += Math.sin(t * .3 + m.k * 9) * dt * .004; if (m.y < -.05) { m.y = 1.05; m.x = Math.random(); } const x = (((m.x - cam.x / W * .12 * m.z) % 1) + 1) % 1 * W, y = m.y * H - cam.y * .3 * m.z, r = 2 + m.z * 5; c.strokeStyle = `rgba(255,255,255,${.35 + m.k * .45})`; c.fillStyle = 'rgba(255,255,255,.35)'; c.lineWidth = 1.5; c.beginPath(); if (m.k < .25) { c.ellipse(x, y, r * 2.2, r, t * .2 + m.k * 20, 0, 7); c.stroke(); } else { c.arc(x, y, r * .5, 0, 7); c.fill(); } }
+    const cx = W * .655, cy = H * .375 + intro.y;
+    c.translate(cx - cam.x, cy - cam.y - (A.m * 260)); 
+    if (j === sail) { sail.x = -10000; sail.y = -20; drawJelly(sail, dt, t); } else for (const q of shelves) if (Math.abs(q.x - cam.x) < 1700) drawJelly(q, dt, t);
+    c.restore();
+    if (A.d > .01 && game()) detail(dt, t, cx, cy, W, H);
+  }
+  if (A.m > .015) { c.save(); clipTo(-50); sailors(dt, t); c.restore(); }
+  if (S.play) {
+    S.play += dt / 1.5; const k = Math.sin(Math.PI * clamp(S.play, 0, 1)) ** 1.4, g = game(), w = lerp(330, W * 1.1, k), a = Math.min(1, k * 4);
+    c.globalAlpha = a; c.save(); c.translate(lerp(520, W / 2, k), lerp(H * .4, H / 2, k)); frameOf(w, w * 1.5, 40, t * 3, 1); c.fillStyle = '#FDF4EA'; c.fill(); if (art[g.id]) c.drawImage(art[g.id], -w / 2, -w * .75, w, w * 1.5); c.restore(); c.globalAlpha = 1;
+    if (S.play >= 1) { S.play = 0; document.body.classList.remove('dive'); }
+  }
+});
+// Details: the Game floats inside a clear bell, whose tentacles stream to the right and carry the data.
+function detail(dt, t, cx, cy, W, H) {
+  const g = game(), e = A.d, j = cj, y = H * .6; j.t = t; j.c = beat(t) * (PX.reduce ? .2 : .75);
+  c.save(); c.globalAlpha = clamp(e * 1.6 - .5, 0, 1); c.translate(520, y - j.c * 14); c.rotate(-.05); c.scale(lerp(.5, 1, e), lerp(.5, 1, e)); bell(j, true); c.restore();
+  // tentacles that carry nothing
+  c.save(); c.globalAlpha = clamp(e * 2 - 1, 0, 1); c.lineCap = 'round';
+  for (let i = 0; i < 26; i++) { const f = i / 25, x0 = 520 + (f - .5) * 780, y0 = y + 40 + Math.sin(f * Math.PI) * 55, P = []; for (let q = 0; q <= 10; q++) P.push({ x: x0 + q * (6 + f * 9) + Math.sin(t * .8 - q * .5 + i) * q * 2.4, y: y0 + q * 40 - f * q * 4 }); trace(P); c.strokeStyle = 'rgba(111,143,150,.5)'; c.lineWidth = 2; c.stroke(); }
+  c.textBaseline = 'alphabetic'; c.textAlign = 'left';
+  if (S.opt < 0) FACT(g).forEach(([k, v], i) => {
+    const col = i % 2, r = (i / 2) | 0, yy = H * .655 + r * 112, x1 = 1010 + col * 425, P = [], amp = (x) => Math.sin(x / 150 - t * 1.1 + i) * 7 * (PX.reduce ? 0 : 1);
+    if (!col) { for (let q = 0; q <= 40; q++) { const x = lerp(870, W + 20, q / 40), b = clamp((x - 870) / 150, 0, 1); P.push({ x, y: lerp(y + 24 - r * 6, yy + amp(x), b * b * (3 - 2 * b)) }); } ribbon(P, 11, t, '#CFE0DE', 1.3, i); trace(P); c.strokeStyle = 'rgba(63,110,118,.85)'; c.lineWidth = 3; c.stroke(); }
+    const by = yy + amp(x1 + 60) - 17; c.fillStyle = INK; c.font = '500 26px Ysabeau'; c.fillText(k, x1, by); const w = 158; c.font = '700 34px Ysabeau'; c.fillText(String(v), x1 + w, by);
+  });
+  c.restore();
+  const a = pos || { x: 0, y: 0, w: 240, rot: 0 }, w = lerp(a.w, 300, e), x = lerp(a.x + cx - cam.x, 520, e), yy = lerp(a.y + cy - cam.y, y - 222, e) + Math.sin(t * 1.1) * 7 * e;
+  if (!S.play) cover(g, x, yy, w, lerp(a.rot, Math.sin(t * .8) * .02, e), 1, t, 3);
+  c.save(); c.globalAlpha = clamp(e * 1.6 - .5, 0, 1) * .34; c.translate(520, y - j.c * 14); c.rotate(-.05); bell(j, false); c.restore();
+}
+
+// ---- opening: the jelly rises out of the milk, beats once, the name takes its corner --------------------
+const intro = { on: !PX.skipIntro, t: 0, y: 0, c: PX.skipIntro ? 1 : 0, end() { this.on = false; document.body.classList.remove('intro', 'intro0'); },
+  step(dt) { this.c = follow(this.c, this.on && this.t < 1.7 ? 0 : 1, 5, dt); if (this.on) { this.t += dt; const k = clamp(this.t / 2.1, 0, 1); this.y = 1150 * (1 - k) ** 2.4; if (this.t > .5) document.body.classList.remove('intro0'); if (this.t > 2.2) this.end(); } else this.y = follow(this.y, 0, 6, dt); } };
+if (intro.on) intro.y = 1150; else intro.end();
+
+let hold = 0;
+const hit = (e) => { const x = e.clientX / PX.u, y = e.clientY / PX.u; if (S.v === 'systems') return (A.sh || []).slice().reverse().find((o) => Math.abs(x - o.x) < o.w * .6 && y > o.y - o.w * .8 && y < o.y + o.w * .3); if (S.v === 'details') return; const j = J(), X = x - W0() * .655 + cam.x, Y = y - H0() * .375 + cam.y; return (j.hit || []).slice().reverse().find((o) => Math.abs(X - o.x) < 95 && Math.abs(Y - o.y) < 135); };
+const pick = (o) => { if (S.v === 'systems') S.p = o.i; else if (J() === sail) S.hg = o.i; else S.idx[S.s] = o.i; show(); };
+cv.el.addEventListener('mousemove', (e) => { if (intro.on || performance.now() < hold || !(e.movementX || e.movementY)) return; const o = hit(e); if (o && o.i !== (S.v === 'systems' ? S.p : I())) { hold = performance.now() + 450; pick(o); } });
+cv.el.addEventListener('click', (e) => { if (intro.on) return intro.end(); const o = hit(e); if (o) { pick(o); act('a'); } });
+document.querySelectorAll('.nav button').forEach((b) => (b.onclick = () => act(b.dataset.n)));
+$('.det').addEventListener('mousemove', (e) => { const b = e.target.closest('button'); if (!b || !(e.movementX || e.movementY)) return; const o = [...$('.opts').children].indexOf(b), a = [...$('.acts').children].indexOf(b); if (o >= 0 && o !== S.opt) { S.opt = o; show(); } if (a >= 0 && S.opt < 0 && a !== S.act) { S.act = a; show(); } });
+$('.det').addEventListener('click', (e) => { const b = e.target.closest('button'); if (!b) return; const a = [...$('.acts').children].indexOf(b), o = [...$('.opts').children].indexOf(b); if (a >= 0) { S.opt = -1; S.act = a; } else S.opt = o; act('a'); });
+document.fonts.load('600 20px Ysabeau'); PX.clock($('.clock')); PX.input(act); show();
+</script>
+</body>
+</html>
