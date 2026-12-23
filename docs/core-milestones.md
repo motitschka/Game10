@@ -134,16 +134,16 @@ those would need new code inside suyu, and Panthalassa is written in Rust only.
   `states::delete` removes as folders. It never deletes through a symbolic link. When a save can't be
   told apart, the greyed Options Menu item says why. Two files of one Game (a base and its update, or
   an `.nsp` and an `.xci`) have one ID and so one save, which the confirmation says. Checked with made-up Games and keys only; a real one is the owner's check.
-- **The hang looked into (2026-12-23), cause not proven.** It didn't come back in 268 more stops, which
-  at the earlier rate happens about one time in three, so it is still open. From suyu's source: the
-  suspended Game isn't the likely holder, as `KLightLock` lets a suspended owner run on when someone
-  waits. Two candidates are left: the lock was handed to a service thread that never gets emulated core 3,
-  or the waiter list was wiped with a freed `KThread` (`Destroy`: `Free`, then `PostDestroy`). In a hung
-  process the lock's `m_tag` tells them apart: a service thread's pointer for the first, 0 for the second.
-  No libretro call prevents either: `retro_unload_game` undoes a pause before it shuts down, and the
-  services run on threads of their own, so more `retro_run` calls don't quiet them. Next: catch one hang
-  with stacks (gdb needs `prctl(PR_SET_PTRACER, PR_SET_PTRACER_ANY)` in the test, as `ptrace_scope` is 1).
-  If suyu isn't fixed, the sure way out is the Core in a process of its own, which needs an ADR.
+- **The hang's cause is proven (2026-12-23).** One was caught with stacks (4 hangs in about 1,200 stops so
+  far), and the crash worked around above has the same cause. `ServerManager` reports `m_stopped` when its
+  loop ends, but in `AM::LoopProcess` the service thread still has to destroy its `EventObserver`,
+  `ButtonPoller` and `WindowSystem`. suyu's shutdown goes on after `m_stopped`, and `ShutdownCores` ends the
+  emulated CPU's threads. If that service thread isn't finished, it never runs again: the `ButtonPoller`
+  stays behind (the crash), or the thread is handed a `KLightLock` it can never give back, and
+  `~ServiceManager` waits for it for ever (the hang). No libretro call comes between the two steps, so Rust
+  can't prevent it. The fix is suyu's: wait for the service threads to end before `ShutdownCores`. suyu's
+  code of 2026-12-21 doesn't have it yet. Once a suyu release does, take it in, then drop `park` too.
+  Until then the only sure way out is the Core in a process of its own, which needs an ADR.
 - **S3 done (2026-12-22).** FR-NEW-5, FR-EMB-15, ADR 0019, README, CHANGELOG and manual checks. The
   README had still called Switch an External System in five places.
 - **Reviewed (2026-12-22)** by a fresh reviewer; fixed: a file with two applications could have had the
