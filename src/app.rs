@@ -135,6 +135,7 @@ fn open_library(ctx: &mut Ctx, config: &Config) -> Result<(), String> {
 /// Screenshot mode's start with a library: every System scanned in the foreground, so the
 /// screenshot shows every Game, and Artwork only with `--artwork`. The emulators stay simulated.
 fn start_shot_library(ctx: &mut Ctx, with_artwork: bool) -> Result<(), String> {
+    ctx.read_switch_files().map_err(|e| e.to_string())?;
     ctx.scan_all(ctx::now()).map_err(|e| e.to_string())?;
     if with_artwork {
         ctx.artwork = artwork(&ctx.config_path, &ctx.data_dir);
@@ -430,6 +431,9 @@ fn background(
         return Flow::Quit;
     }
     if let Some(watcher) = watcher {
+        if std::mem::take(&mut ctx.switch_files_due) {
+            watcher.rescan_switch();
+        }
         match watcher.poll(&mut ctx.library, ctx::now()) {
             Ok(changed) => {
                 *sync_failing = false;
@@ -1125,6 +1129,63 @@ mod tests {
         assert_eq!(nav.tab_labels(), Some(vec!["Home", "Consoles"]));
         assert_eq!(nav.top().title(), "Home");
         assert!(nav.has_library(), "with Search and Settings");
+    }
+
+    /// A Games Root with a Switch Game and its update, which only their headers tell apart.
+    fn switch_world() -> (tempfile::TempDir, Ctx) {
+        use crate::session::switch_saves::tests::nsp;
+
+        let dir = tempfile::tempdir().unwrap();
+        let mut ctx = Ctx::empty();
+        ctx.games_root = dir.path().join("Games");
+        let switch = ctx.games_root.join("switch");
+        std::fs::create_dir_all(&switch).unwrap();
+        std::fs::write(switch.join("Game.nsp"), nsp(0x0100_ABCD_0001_0000)).unwrap();
+        std::fs::write(switch.join("Patch.nsp"), nsp(0x0100_ABCD_0001_0800)).unwrap();
+        (dir, ctx)
+    }
+
+    fn add_switch_keys(ctx: &Ctx) {
+        let keys = crate::cores::SWITCH_KEYS.dir(&ctx.games_root);
+        std::fs::create_dir_all(&keys).unwrap();
+        crate::session::switch_saves::tests::good_keys(&keys);
+    }
+
+    fn switch_games(ctx: &Ctx) -> Vec<String> {
+        let games = ctx.library.system_games("switch", Default::default()).unwrap();
+        games.into_iter().map(|g| g.rel_path).collect()
+    }
+
+    /// Screenshot mode has no watcher, so its start reads the Switch files itself.
+    #[test]
+    fn a_screenshot_shows_no_switch_update_as_a_game() {
+        let (_dir, mut ctx) = switch_world();
+        add_switch_keys(&ctx);
+        start_shot_library(&mut ctx, false).unwrap();
+        assert_eq!(switch_games(&ctx), ["switch/Game.nsp"]);
+    }
+
+    /// Rescan library after the player added their keys: the scan itself opens no file, and the
+    /// watcher reads them right after.
+    #[test]
+    fn new_switch_keys_count_shortly_after_a_rescan() {
+        let (dir, mut ctx) = switch_world();
+        let mut nav = Nav::single(Box::new(crate::screens::Stub::new("Home")));
+        let mut launcher = Launcher::new(Box::new(NeverExits::default()), dir.path().join("logs"));
+        let mut watcher = watch(&ctx);
+        let mut frames_until = |ctx: &mut Ctx, games: &[&str]| {
+            let deadline = Instant::now() + Duration::from_secs(5);
+            while switch_games(ctx) != games {
+                assert!(Instant::now() < deadline, "timed out: {:?}", switch_games(ctx));
+                let watcher = Some(&mut watcher);
+                background(&[], &mut nav, ctx, watcher, &mut false, &mut launcher, || {});
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        };
+        frames_until(&mut ctx, &["switch/Game.nsp", "switch/Patch.nsp"]);
+        add_switch_keys(&ctx);
+        ctx.scan_all(0).unwrap();
+        frames_until(&mut ctx, &["switch/Game.nsp"]);
     }
 
     /// Enter on Rename, then F in the same frame (FR-UI-1): the rename field is open by the time

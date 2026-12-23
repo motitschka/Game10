@@ -383,7 +383,7 @@ impl Session {
             .map_err(|e| StartError::generic(fail(&format!("Can't write its memory card: {e}"))))?;
         let game_path = root.join(&game.rel_path);
         let update = (system.id == "switch" && play.start != Start::WithoutUpdate)
-            .then(|| Some(root.join(ctx.switch_files().newest_update(&game.rel_path)?)))
+            .then(|| Some(root.join(ctx.switch_files().newest_update(root, &game.rel_path)?)))
             .flatten();
         // This load and a restart's take the same values, so that a restarted Game plays the same.
         let load = LoadAgain {
@@ -1943,7 +1943,7 @@ mod tests {
         let _serial = serial();
         let (_dir, mut ctx, [game, _], loads) = update_world();
         let update = ctx.games_root.join("switch/U.nsp");
-        fs::remove_file(&update).unwrap();
+        cant_be_opened(&update);
         let play = Play::resume(game.clone());
         let Err(e) = Session::start(&play, &ctx, None, None, None) else {
             panic!("the fake Core can't open the update");
@@ -1968,6 +1968,12 @@ mod tests {
         assert!(running(&mut nav).is_some());
         let update = update.to_str().unwrap();
         assert_eq!(loads("Game"), [update, update, ""]);
+    }
+
+    /// Replaces the file at `path` with a link to itself: it is there, but nobody can open it.
+    fn cant_be_opened(path: &Path) {
+        fs::remove_file(path).unwrap();
+        std::os::unix::fs::symlink(path, path).unwrap();
     }
 
     /// M14: a path too long to pass on is refused like an update that doesn't fit, never cut.

@@ -381,6 +381,12 @@ pub(crate) mod tests {
         path
     }
 
+    /// Makes a named pipe at `path`: opening it to read blocks until someone opens it to write.
+    pub(crate) fn fifo(path: &Path) {
+        let made = std::process::Command::new("mkfifo").arg(path).status().unwrap();
+        assert!(made.success());
+    }
+
     /// Writes a made-up `prod.keys` into `dir`.
     pub(crate) fn good_keys(dir: &Path) -> PathBuf {
         let text = format!(

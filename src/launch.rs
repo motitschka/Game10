@@ -48,7 +48,7 @@ pub fn confirm_play(play: Play, ctx: &mut Ctx) -> Transition {
     let Some(system) = systems::by_id(&play.game.system) else {
         return Transition::None;
     };
-    if system.id == "switch" && ctx.switch_files().is_update(&play.game.rel_path) {
+    if system.id == "switch" && ctx.switch_files().is_update(&ctx.games_root, &play.game.rel_path) {
         let folder = tilde(&ctx.games_root.join("switch"), dirs::home_dir().as_deref());
         let body = format!("Put the game it belongs to in {folder}. It then starts with this update.");
         return Transition::Push(Box::new(Message::new(LONE_UPDATE, body)));

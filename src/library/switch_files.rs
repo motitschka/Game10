@@ -8,6 +8,7 @@
 
 use std::fs;
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::UNIX_EPOCH;
 
 use super::FoundGame;
@@ -32,57 +33,88 @@ pub struct SwitchFile {
     pub contents: Contents,
 }
 
-/// Every `.nsp` and `.xci` the last scan of `switch/` found, sorted by `rel_path`.
+/// Every `.nsp` and `.xci` the last scan that found `switch/` found there, sorted by `rel_path`.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SwitchFiles(pub Vec<SwitchFile>);
 
 impl SwitchFiles {
-    /// Looks at the Switch files among `games`, reading only those that are new or changed since
-    /// `self` was made, and takes the updates and add-ons out of `games`.
-    pub fn sort_out(&mut self, root: &Path, games: &mut Vec<FoundGame>) {
+    /// Looks at the Switch files among `games`, as [`scan_system`](super::scan::scan_system) found
+    /// them under `root`, reading only those that are new or changed since `self` was made, and takes
+    /// the updates and add-ons out of `games`. `false`, with both as they were, when `stop` was set
+    /// meanwhile.
+    pub fn sort_out(&mut self, root: &Path, games: &mut Vec<FoundGame>, stop: &AtomicBool) -> bool {
         let prod_keys = cores::SWITCH_KEYS.dir(root).join("prod.keys");
         let keys = Keys::read(&prod_keys).ok();
         let stamp = match (&keys, size_and_time(&prod_keys)) {
             (Some(_), Some((size, time))) => format!("{size}-{time}"),
             _ => BY_NAME.to_owned(),
         };
-        let files = games.iter().filter_map(|game| {
+        let mut files = Vec::new();
+        for (mut file, known) in self.look(root, games) {
+            if stop.load(Ordering::Relaxed) {
+                return false;
+            }
+            // Without keys, what is known stands too, so keys that can't be read once undo nothing.
+            if let Some(keys) = &keys
+                && file.keys != stamp
+            {
+                match switch_saves::contents(&root.join(&file.rel_path), keys) {
+                    Ok(contents) => (file.contents, file.keys) = (contents, stamp.clone()),
+                    Err(e) => {
+                        eprintln!("panthalassa: can't tell what this Switch file holds: {e}");
+                        file.keys = UNREAD.to_owned();
+                        if !known {
+                            file.contents = Contents::Game(None);
+                        }
+                    }
+                }
+            }
+            files.push(file);
+        }
+        let files = SwitchFiles(files);
+        files.take_out(games);
+        // Without the folder, as when its drive isn't mounted, nothing was found and nothing is
+        // forgotten, or every file would be read again once it is back.
+        if root.join("switch").is_dir() {
+            *self = files;
+        }
+        true
+    }
+
+    /// Takes the updates and add-ons out of `games` as [`sort_out`](Self::sort_out) does, but opens no
+    /// file, so the UI thread may call it: a new or changed file goes by its name until it is read.
+    pub fn leave_out(&self, root: &Path, games: &mut Vec<FoundGame>) {
+        SwitchFiles(self.look(root, games).map(|(file, _)| file).collect()).take_out(games);
+    }
+
+    /// The Switch files among `games` as they are on the disk now, without opening any, and whether
+    /// what each holds is known: it is while the file's size and time stay the same. Else its name
+    /// says it.
+    fn look(&self, root: &Path, games: &[FoundGame]) -> impl Iterator<Item = (SwitchFile, bool)> {
+        games.iter().filter_map(move |game| {
             let path = root.join(&game.rel_path);
             let extension = path.extension()?.to_str()?.to_ascii_lowercase();
             if !matches!(extension.as_str(), "nsp" | "xci") {
                 return None;
             }
             let (size, modified) = size_and_time(&path)?;
-            let known = self
-                .0
-                .binary_search_by(|f| f.rel_path.as_str().cmp(&game.rel_path));
-            if let Ok(i) = known
-                && let file = &self.0[i]
-                && (file.size, file.modified, &file.keys) == (size, modified, &stamp)
-            {
-                return Some(file.clone());
+            let known = self.file(&game.rel_path);
+            if let Some(file) = known.filter(|f| (f.size, f.modified) == (size, modified)) {
+                return Some((file.clone(), true));
             }
-            let (contents, keys) = match &keys {
-                None => (by_name(&game.rel_path), stamp.clone()),
-                Some(keys) => match switch_saves::contents(&path, keys) {
-                    Ok(contents) => (contents, stamp.clone()),
-                    Err(e) => {
-                        eprintln!("panthalassa: can't tell what this Switch file holds: {e}");
-                        (Contents::Game(None), UNREAD.to_owned())
-                    }
-                },
-            };
-            Some(SwitchFile {
+            let file = SwitchFile {
                 rel_path: game.rel_path.clone(),
                 size,
                 modified,
-                keys,
-                contents,
-            })
-        });
-        let mut files: Vec<SwitchFile> = files.collect();
-        files.sort_by(|a, b| a.rel_path.cmp(&b.rel_path));
-        self.0 = files;
+                keys: BY_NAME.to_owned(),
+                contents: by_name(&game.rel_path),
+            };
+            Some((file, false))
+        })
+    }
+
+    /// Takes the updates whose Game is there and the add-ons out of `games`.
+    fn take_out(&self, games: &mut Vec<FoundGame>) {
         games.retain(|game| match self.contents(&game.rel_path) {
             Some(Contents::Update(id)) => !self.0.iter().any(|f| f.contents == Contents::Game(Some(id))),
             Some(Contents::AddOn) => false,
@@ -90,29 +122,43 @@ impl SwitchFiles {
         });
     }
 
-    /// The newest update of the Game at `rel_path`: the one with the highest `[v…]` in its name, and
-    /// among those without one or with the same, the last changed.
-    pub fn newest_update(&self, rel_path: &str) -> Option<&str> {
+    /// The newest update of the Game at `rel_path` that is still under `root`: the one with the
+    /// highest `[v…]` in its name, and among those without one or with the same, the last changed.
+    pub fn newest_update(&self, root: &Path, rel_path: &str) -> Option<&str> {
         let Some(Contents::Game(Some(id))) = self.contents(rel_path) else {
             return None;
         };
-        let updates = self.0.iter().filter(|f| f.contents == Contents::Update(id));
+        let updates = self
+            .0
+            .iter()
+            .filter(|f| f.contents == Contents::Update(id) && is_there(root, &f.rel_path));
         let newest = updates.max_by_key(|f| (version(&f.rel_path), f.modified))?;
         Some(&newest.rel_path)
     }
 
-    /// Whether `rel_path` is an update. One that is still in the library has no Game to go with.
-    pub fn is_update(&self, rel_path: &str) -> bool {
-        matches!(self.contents(rel_path), Some(Contents::Update(_)))
+    /// Whether `rel_path` is an update, and still under `root`. One that is still in the library has
+    /// no Game to go with.
+    pub fn is_update(&self, root: &Path, rel_path: &str) -> bool {
+        matches!(self.contents(rel_path), Some(Contents::Update(_))) && is_there(root, rel_path)
     }
 
     fn contents(&self, rel_path: &str) -> Option<Contents> {
+        Some(self.file(rel_path)?.contents)
+    }
+
+    fn file(&self, rel_path: &str) -> Option<&SwitchFile> {
         let i = self
             .0
             .binary_search_by(|f| f.rel_path.as_str().cmp(rel_path))
             .ok()?;
-        Some(self.0[i].contents)
+        Some(&self.0[i])
     }
+}
+
+/// Whether a file known from an earlier scan is still there. One that can't be looked at counts as
+/// there, so that starting the Game says what is wrong with it.
+fn is_there(root: &Path, rel_path: &str) -> bool {
+    !matches!(root.join(rel_path).try_exists(), Ok(false))
 }
 
 fn size_and_time(path: &Path) -> Option<(i64, i64)> {
@@ -203,7 +249,7 @@ mod tests {
             let system = systems::by_id("switch").unwrap();
             let mut games = scan_system(self.root.path(), system);
             let mut files = self.library.switch_files().unwrap();
-            files.sort_out(self.root.path(), &mut games);
+            assert!(files.sort_out(self.root.path(), &mut games, &AtomicBool::new(false)));
             self.library.sync_system("switch", &games, 0).unwrap();
             self.library.set_switch_files(&files).unwrap();
             assert!(!self.library.set_switch_files(&files).unwrap(), "kept as it is");
@@ -216,7 +262,8 @@ mod tests {
 
         fn update_of(&self, name: &str) -> Option<String> {
             let files = self.library.switch_files().unwrap();
-            files.newest_update(&format!("switch/{name}")).map(str::to_owned)
+            let update = files.newest_update(self.root.path(), &format!("switch/{name}"));
+            update.map(str::to_owned)
         }
     }
 
@@ -299,7 +346,8 @@ mod tests {
         let mut w = World::new(true);
         w.file("Patch.nsp", &nsp(UPDATE), 0);
         assert_eq!(w.scan(), ["Patch.nsp"]);
-        assert!(w.library.switch_files().unwrap().is_update("switch/Patch.nsp"));
+        let files = w.library.switch_files().unwrap();
+        assert!(files.is_update(w.root.path(), "switch/Patch.nsp"));
         let game = w.file("Game.nsp", &nsp(ID), 0);
         assert_eq!(w.scan(), ["Game.nsp"]);
         fs::remove_file(game).unwrap();
@@ -319,6 +367,86 @@ mod tests {
         assert_eq!(w.scan(), ["Game.nsp"]);
         w.file("Patch.nsp", &nsp(ID), 1);
         assert_eq!(w.scan(), ["Game.nsp", "Patch.nsp"]);
+    }
+
+    /// The drive `switch/` is on isn't mounted: nothing is found, but what was read before stands.
+    #[test]
+    fn a_missing_folder_forgets_nothing() {
+        let mut w = World::new(true);
+        w.file("Game.nsp", &nsp(ID), 0);
+        w.file("Patch.nsp", &nsp(UPDATE), 0);
+        assert_eq!(w.scan(), ["Game.nsp"]);
+        let (folder, away) = (w.root.path().join("switch"), w.root.path().join("away"));
+        fs::rename(&folder, &away).unwrap();
+        assert!(w.scan().is_empty());
+        assert_eq!(w.update_of("Game.nsp"), None, "it isn't there");
+        fs::rename(&away, &folder).unwrap();
+        // The same size and time, so only a file read again would now be a Game.
+        w.file("Patch.nsp", &nsp(ID), 0);
+        assert_eq!(w.scan(), ["Game.nsp"]);
+        assert_eq!(w.update_of("Game.nsp").as_deref(), Some("switch/Patch.nsp"));
+    }
+
+    #[test]
+    fn an_update_deleted_since_the_scan_is_none() {
+        let mut w = World::new(true);
+        w.file("Game.nsp", &nsp(ID), 0);
+        w.file("U [v1].nsp", &nsp(UPDATE), 0);
+        let newest = w.file("U [v2].nsp", &nsp(UPDATE), 0);
+        w.scan();
+        assert_eq!(w.update_of("Game.nsp").as_deref(), Some("switch/U [v2].nsp"));
+        fs::remove_file(newest).unwrap();
+        assert_eq!(w.update_of("Game.nsp").as_deref(), Some("switch/U [v1].nsp"));
+        let files = w.library.switch_files().unwrap();
+        assert!(files.is_update(w.root.path(), "switch/U [v1].nsp"));
+        assert!(!files.is_update(w.root.path(), "switch/U [v2].nsp"));
+    }
+
+    /// New keys have every file read again. One that can't be read then is still what it was.
+    #[test]
+    fn a_file_that_cant_be_read_again_stays_what_it_was() {
+        let mut w = World::new(true);
+        w.file("Game.nsp", &nsp(ID), 0);
+        w.file("Patch.nsp", &nsp(UPDATE), 0);
+        assert_eq!(w.scan(), ["Game.nsp"]);
+        let new_keys = |w: &World, age: u64| {
+            let keys = cores::SWITCH_KEYS.dir(w.root.path()).join("prod.keys");
+            let time = SystemTime::UNIX_EPOCH + Duration::from_secs(1_700_000_000 + age);
+            let file = fs::File::options().write(true).open(keys).unwrap();
+            file.set_modified(time).unwrap();
+        };
+        new_keys(&w, 1);
+        w.file("Game.nsp", &vec![0; nsp(ID).len()], 0);
+        for _ in 0..2 {
+            assert_eq!(w.scan(), ["Game.nsp"]);
+            assert_eq!(w.update_of("Game.nsp").as_deref(), Some("switch/Patch.nsp"));
+        }
+        // It is tried again at every scan, without the keys changing.
+        w.file("Game.nsp", &nsp(ID | 0x2_0000), 0);
+        assert_eq!(w.scan(), ["Game.nsp", "Patch.nsp"]);
+        assert_eq!(w.update_of("Game.nsp"), None);
+    }
+
+    #[test]
+    fn without_the_keys_a_file_read_before_stays_what_it_was() {
+        let mut w = World::new(true);
+        w.file("Game.nsp", &nsp(ID), 0);
+        w.file("Patch.nsp", &nsp(UPDATE), 0);
+        assert_eq!(w.scan(), ["Game.nsp"]);
+        fs::remove_file(cores::SWITCH_KEYS.dir(w.root.path()).join("prod.keys")).unwrap();
+        assert_eq!(w.scan(), ["Game.nsp"]);
+        assert_eq!(w.update_of("Game.nsp").as_deref(), Some("switch/Patch.nsp"));
+    }
+
+    #[test]
+    fn a_scan_told_to_stop_reads_and_changes_nothing() {
+        let w = World::new(true);
+        w.file("Game.nsp", &nsp(ID), 0);
+        w.file("Patch.nsp", &nsp(UPDATE), 0);
+        let mut games = scan_system(w.root.path(), systems::by_id("switch").unwrap());
+        let (before, mut files) = (games.clone(), SwitchFiles::default());
+        assert!(!files.sort_out(w.root.path(), &mut games, &AtomicBool::new(true)));
+        assert_eq!((games, files), (before, SwitchFiles::default()));
     }
 
     #[test]

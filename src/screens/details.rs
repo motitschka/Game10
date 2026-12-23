@@ -194,10 +194,10 @@ fn update_line(ctx: &Ctx, game: &GameRow) -> Option<String> {
         return None;
     }
     let files = ctx.switch_files();
-    if files.is_update(&game.rel_path) {
+    if files.is_update(&ctx.games_root, &game.rel_path) {
         return Some(launch::LONE_UPDATE.to_owned());
     }
-    let update = Path::new(files.newest_update(&game.rel_path)?).file_name()?;
+    let update = Path::new(files.newest_update(&ctx.games_root, &game.rel_path)?).file_name()?;
     Some(format!("Update: {}", update.to_string_lossy()))
 }
 
@@ -668,6 +668,7 @@ mod tests {
         use crate::session::switch_saves::Contents;
 
         let (_dir, mut ctx, game) = world("switch", "switch/Zelda.nsp");
+        touch(&ctx.games_root.join("switch/U [v65536].nsp"));
         let file = |rel_path: &str, contents| SwitchFile {
             rel_path: rel_path.into(),
             size: 0,

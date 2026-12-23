@@ -2,6 +2,7 @@
 
 use std::collections::HashMap;
 use std::path::PathBuf;
+use std::sync::atomic::AtomicBool;
 
 use crate::artwork::Artwork;
 use crate::config::Config;
@@ -11,7 +12,7 @@ use crate::library::db::{DbError, GameRow, HomeShelves, Library};
 use crate::library::scan;
 use crate::library::switch_files::SwitchFiles;
 use crate::session::input::PadState;
-use crate::systems::{SYSTEMS, System};
+use crate::systems::{self, SYSTEMS, System};
 use crate::ui::cover::ShowPlaytime;
 use crate::ui::gfx::WindowMode;
 use crate::ui::grid;
@@ -126,6 +127,9 @@ pub struct Ctx {
     /// Settings moved the Games Root to `games_root` and rescanned there; `app.rs` takes it and
     /// restarts the watcher on the new root.
     pub games_root_changed: bool,
+    /// [`Ctx::scan_all`] opened no Switch file; `app.rs` takes it and has the watcher read the new
+    /// ones, and all of them after the player's keys changed.
+    pub switch_files_due: bool,
     /// Starts downloading a Core (FR-EMB-2): `Download::start` in production; tests and
     /// screenshot mode's offline cases swap it so they never hit the network.
     pub start_download: Box<dyn Fn(&'static CoreInfo, PathBuf) -> Download>,
@@ -174,6 +178,7 @@ impl Ctx {
             setup_finished: None,
             repeat: false,
             games_root_changed: false,
+            switch_files_due: false,
             start_download: Box::new(Download::start),
             start_assets_download: Box::new(Download::start_assets),
             artwork: Artwork::off(),
@@ -290,15 +295,29 @@ impl Ctx {
         })
     }
 
-    /// Scans every System folder and brings the library up to date (FR-LIB-1).
+    /// Reads what the files in `switch/` are, for the next [`Ctx::scan_all`]. Only for screenshot
+    /// mode, which has no watcher to do it in the background: it may take long.
+    pub fn read_switch_files(&mut self) -> Result<(), DbError> {
+        let switch = systems::by_id("switch").expect("Switch is a System");
+        let mut found = scan::scan_system(&self.games_root, switch);
+        let mut files = self.library.switch_files()?;
+        files.sort_out(&self.games_root, &mut found, &AtomicBool::new(false));
+        self.library.set_switch_files(&files)?;
+        Ok(())
+    }
+
+    /// Scans every System folder and brings the library up to date (FR-LIB-1). It runs on the UI
+    /// thread, so it opens no Switch file: what the watcher found out about them stands, and what is
+    /// new it reads a moment later.
     pub fn scan_all(&mut self, now: i64) -> Result<(), DbError> {
         let mut changed = false;
         for system in &SYSTEMS {
             let mut found = scan::scan_system(&self.games_root, system);
             if system.id == "switch" {
-                let mut files = self.library.switch_files()?;
-                files.sort_out(&self.games_root, &mut found);
-                changed |= self.library.set_switch_files(&files)?;
+                self.library
+                    .switch_files()?
+                    .leave_out(&self.games_root, &mut found);
+                self.switch_files_due = true;
             }
             changed |= self.library.sync_system(system.id, &found, now)?;
         }
@@ -319,6 +338,61 @@ pub fn now() -> i64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::session::switch_saves::tests::{fifo, good_keys, nsp};
+
+    fn switch_games(ctx: &Ctx) -> Vec<String> {
+        let games = ctx.library.system_games("switch", Default::default()).unwrap();
+        games.into_iter().map(|g| g.rel_path).collect()
+    }
+
+    /// A scan on the UI thread leaves out the updates known so far, and by its name a new one.
+    #[test]
+    fn a_scan_leaves_out_switch_updates() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut ctx = Ctx::empty();
+        ctx.games_root = dir.path().to_owned();
+        let (keys, switch) = (cores::SWITCH_KEYS.dir(dir.path()), dir.path().join("switch"));
+        std::fs::create_dir_all(&keys).unwrap();
+        std::fs::create_dir_all(&switch).unwrap();
+        good_keys(&keys);
+        std::fs::write(switch.join("Game.nsp"), nsp(0x0100_ABCD_0001_0000)).unwrap();
+        std::fs::write(switch.join("Patch.nsp"), nsp(0x0100_ABCD_0001_0800)).unwrap();
+        ctx.scan_all(0).unwrap();
+        assert_eq!(
+            switch_games(&ctx),
+            ["switch/Game.nsp", "switch/Patch.nsp"],
+            "not read"
+        );
+        ctx.read_switch_files().unwrap();
+        std::fs::write(switch.join("New [0100ABCD00010800].nsp"), b"").unwrap();
+        ctx.scan_all(0).unwrap();
+        assert_eq!(switch_games(&ctx), ["switch/Game.nsp"]);
+    }
+
+    /// Reading a Switch file starts with the keys. Here they are a pipe nobody writes to, so opening it
+    /// blocks, as a slow drive does.
+    #[test]
+    fn a_scan_on_the_ui_thread_opens_no_switch_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().to_owned();
+        let keys = cores::SWITCH_KEYS.dir(&root);
+        std::fs::create_dir_all(&keys).unwrap();
+        std::fs::create_dir_all(root.join("switch")).unwrap();
+        fifo(&keys.join("prod.keys"));
+        std::fs::write(root.join("switch/Game.nsp"), "").unwrap();
+        let (scanned, done) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let mut ctx = Ctx::empty();
+            ctx.games_root = root;
+            ctx.scan_all(0).unwrap();
+            scanned.send((switch_games(&ctx), ctx.switch_files_due)).unwrap();
+        });
+        let (games, due) = done
+            .recv_timeout(std::time::Duration::from_secs(5))
+            .expect("the scan opened a file");
+        assert_eq!(games, ["switch/Game.nsp"]);
+        assert!(due, "the watcher is to read it");
+    }
 
     #[test]
     fn the_setters_switch_and_save() {

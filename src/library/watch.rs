@@ -6,6 +6,8 @@
 
 use std::collections::HashMap;
 use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender, TryRecvError};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
@@ -33,6 +35,8 @@ pub struct LibraryWatcher {
     results: Receiver<Scanned>,
     /// A scan that failed to apply, tried again before any newer one.
     retry: Option<Scanned>,
+    /// Set to have a scan reading Switch files stop at the next one.
+    stop: Arc<AtomicBool>,
     worker: Option<JoinHandle<()>>,
 }
 
@@ -44,9 +48,10 @@ struct Scanned {
     switch_files: Option<SwitchFiles>,
 }
 
-/// What the worker thread receives: changes from the folder watcher, or the order to stop.
+/// What the worker thread receives: changes from the folder watcher, or an order.
 enum Msg {
     Changed(notify::Result<Event>),
+    RescanSwitch,
     Stop,
 }
 
@@ -59,6 +64,8 @@ impl LibraryWatcher {
         let (inbox, messages) = mpsc::channel();
         let (finished, results) = mpsc::channel();
         let changes = inbox.clone();
+        let stop = Arc::new(AtomicBool::new(false));
+        let stopped = Arc::clone(&stop);
         let worker = thread::Builder::new()
             .name("library-watch".into())
             .spawn(move || {
@@ -69,6 +76,7 @@ impl LibraryWatcher {
                     changes,
                     messages,
                     finished,
+                    stop: stopped,
                     pending: HashMap::new(),
                     switch_files,
                     warned: false,
@@ -81,8 +89,15 @@ impl LibraryWatcher {
             inbox,
             results,
             retry: None,
+            stop,
             worker: Some(worker),
         }
+    }
+
+    /// Has `switch/` scanned again shortly, though nothing in it changed: `bios/`, where the player's
+    /// keys are, isn't watched.
+    pub fn rescan_switch(&self) {
+        let _ = self.inbox.send(Msg::RescanSwitch);
     }
 
     /// Applies every scan finished since the last call, without blocking. Call once per frame on
@@ -116,6 +131,7 @@ impl LibraryWatcher {
 
 impl Drop for LibraryWatcher {
     fn drop(&mut self) {
+        self.stop.store(true, Ordering::Relaxed);
         let _ = self.inbox.send(Msg::Stop);
         if let Some(worker) = self.worker.take() {
             let _ = worker.join();
@@ -137,6 +153,8 @@ struct Worker {
     changes: Sender<Msg>,
     messages: Receiver<Msg>,
     finished: Sender<Scanned>,
+    /// The [`LibraryWatcher`] is being dropped.
+    stop: Arc<AtomicBool>,
     /// Systems waiting for a rescan, by id, with the time of their latest change.
     pending: HashMap<&'static str, Instant>,
     switch_files: SwitchFiles,
@@ -156,7 +174,7 @@ impl Worker {
         for system in &SYSTEMS {
             self.drain()?;
             self.watch_system(system);
-            self.scan(system);
+            self.scan(system)?;
         }
 
         let mut next_check = Instant::now() + ROOT_CHECK;
@@ -167,6 +185,7 @@ impl Worker {
                 .recv_timeout(wake.saturating_duration_since(Instant::now()))
             {
                 Ok(Msg::Changed(change)) => self.on_change(change),
+                Ok(Msg::RescanSwitch) => self.rescan_switch(),
                 Ok(Msg::Stop) | Err(RecvTimeoutError::Disconnected) => return Err(Stopped),
                 Err(RecvTimeoutError::Timeout) => {}
             }
@@ -222,12 +241,18 @@ impl Worker {
         self.pending.extend(SYSTEMS.iter().map(|system| (system.id, now)));
     }
 
+    fn rescan_switch(&mut self) {
+        self.pending.insert("switch", Instant::now());
+    }
+
     /// Handles the messages already waiting, without blocking. Every loop over Systems calls it
-    /// between Systems, so dropping the [`LibraryWatcher`] never waits for more than one scan.
+    /// between Systems, so dropping the [`LibraryWatcher`] never waits for more than one scan, and of
+    /// `switch/`, whose files are read, for no more than one file.
     fn drain(&mut self) -> Result<(), Stopped> {
         loop {
             match self.messages.try_recv() {
                 Ok(Msg::Changed(change)) => self.on_change(change),
+                Ok(Msg::RescanSwitch) => self.rescan_switch(),
                 Ok(Msg::Stop) | Err(TryRecvError::Disconnected) => return Err(Stopped),
                 Err(TryRecvError::Empty) => return Ok(()),
             }
@@ -322,25 +347,29 @@ impl Worker {
                 .is_some_and(|&last| now >= last + DEBOUNCE)
             {
                 self.pending.remove(system.id);
-                self.scan(system);
+                self.scan(system)?;
                 self.drain()?;
             }
         }
         Ok(())
     }
 
-    fn scan(&mut self, system: &'static System) {
+    fn scan(&mut self, system: &'static System) -> Result<(), Stopped> {
         let mut games = scan_system(&self.root, system);
-        let switch_files = (system.id == "switch").then(|| {
-            self.switch_files.sort_out(&self.root, &mut games);
-            self.switch_files.clone()
-        });
+        let mut switch_files = None;
+        if system.id == "switch" {
+            if !self.switch_files.sort_out(&self.root, &mut games, &self.stop) {
+                return Err(Stopped);
+            }
+            switch_files = Some(self.switch_files.clone());
+        }
         // A send only fails once the LibraryWatcher is gone, and then a Stop is on its way.
         let _ = self.finished.send(Scanned {
             system: system.id,
             games,
             switch_files,
         });
+        Ok(())
     }
 }
 
@@ -372,7 +401,9 @@ mod tests {
     use tempfile::TempDir;
 
     use super::*;
+    use crate::cores;
     use crate::library::db::SortOrder;
+    use crate::session::switch_saves::tests::{fifo, good_keys, nsp};
 
     /// Generous, so a loaded machine doesn't fail the tests; they finish as soon as the
     /// condition holds.
@@ -618,6 +649,76 @@ mod tests {
         });
         done.recv_timeout(Duration::from_secs(2))
             .expect("dropping the watcher took longer than 2 s");
+    }
+
+    /// A `switch/` and made-up keys in `root`.
+    fn switch_with_keys(root: &Path) -> PathBuf {
+        let keys = cores::SWITCH_KEYS.dir(root);
+        fs::create_dir_all(&keys).unwrap();
+        good_keys(&keys);
+        let switch = root.join("switch");
+        fs::create_dir(&switch).unwrap();
+        switch
+    }
+
+    /// Reading Switch files takes long on a slow drive. Here the keys, read before them, come out of a
+    /// pipe, which holds the worker in the middle of the scan until the test writes them.
+    #[test]
+    fn dropping_the_watcher_stops_a_scan_between_two_switch_files() {
+        use std::io::Write;
+        use std::os::unix::fs::OpenOptionsExt;
+        const O_NONBLOCK: i32 = 0o4000;
+
+        let root = TempDir::new().unwrap();
+        let switch = switch_with_keys(root.path());
+        fs::write(switch.join("Game.nsp"), nsp(0x0100_ABCD_0001_0000)).unwrap();
+        let keys = cores::SWITCH_KEYS.dir(root.path()).join("prod.keys");
+        let text = fs::read(&keys).unwrap();
+        fs::remove_file(&keys).unwrap();
+        fifo(&keys);
+
+        let mut watcher = LibraryWatcher::start(root.path().to_owned(), SwitchFiles::default());
+        let results = std::mem::replace(&mut watcher.results, mpsc::channel().1);
+        let deadline = Instant::now() + DEADLINE;
+        let mut pipe = loop {
+            // Fails while the worker doesn't have it open to read.
+            let mut options = fs::File::options();
+            match options.write(true).custom_flags(O_NONBLOCK).open(&keys) {
+                Ok(pipe) => break pipe,
+                Err(_) => assert!(Instant::now() < deadline, "the worker never read the keys"),
+            }
+            thread::sleep(Duration::from_millis(1));
+        };
+        let stop = Arc::clone(&watcher.stop);
+        let dropping = thread::spawn(move || drop(watcher));
+        while !stop.load(Ordering::Relaxed) {
+            assert!(Instant::now() < deadline, "the worker isn't told to stop");
+            thread::sleep(Duration::from_millis(1));
+        }
+        pipe.write_all(&text).unwrap();
+        drop(pipe);
+        dropping.join().unwrap();
+        assert!(
+            results.iter().all(|scanned| scanned.system != "switch"),
+            "the worker read every Switch file first"
+        );
+    }
+
+    #[test]
+    fn a_switch_update_leaves_the_library_and_is_known_for_its_game() {
+        let root = TempDir::new().unwrap();
+        let switch = switch_with_keys(root.path());
+        fs::write(switch.join("Game.nsp"), nsp(0x0100_ABCD_0001_0000)).unwrap();
+        fs::write(switch.join("Patch.nsp"), nsp(0x0100_ABCD_0001_0800)).unwrap();
+        let mut watcher = LibraryWatcher::start(root.path().to_owned(), SwitchFiles::default());
+        let mut library = Library::open_in_memory().unwrap();
+        poll_until(&mut watcher, &mut library, |l| !paths(l, "switch").is_empty());
+        assert_eq!(paths(&library, "switch"), ["switch/Game.nsp"]);
+        let files = library.switch_files().unwrap();
+        assert_eq!(
+            files.newest_update(root.path(), "switch/Game.nsp"),
+            Some("switch/Patch.nsp")
+        );
     }
 
     #[test]
