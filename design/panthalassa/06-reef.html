@@ -1,0 +1,481 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Panthalassa: Reef</title>
+<!-- A coral reef at noon. The reef climbs to the right, so the upper left is always calm open water: that is where the words
+     stand. Covers sit in anemones between the corals; the focused anemone opens around its cover and its clownfish come along.
+     Down dives to the next ledge, the Systems grow on the crest just below the surface (the taller the sponge, the more Games).
+     Palette: turquoise #86EEDD to #1CBBD2, sand #FFF3DA, coral #FF5E86, orange #FF8B2E, sun #FFC62E, violet #8A55E6, ink #1B1464.
+     Fonts: Caprasimo (display), Gabarito (text).
+     SDL3: corals are bitmaps drawn once; tentacles, fish and turtle are filled polygons (SDL_RenderGeometry). Two small
+     shaders: water with light shafts, and the caustics, which are blended over the reef. -->
+<script src="shared/core.js"></script>
+<style>
+@font-face{font-family:Caprasimo;src:url("fonts/caprasimo-400-latin.woff2") format("woff2")}
+@font-face{font-family:Gabarito;font-weight:400 900;src:url("fonts/gabarito-latin.woff2") format("woff2")}
+:root{--ink:#1B1464;--sand:#FFF3DA}
+*{box-sizing:border-box;margin:0}
+html,body{height:100%;overflow:hidden;background:#4fd6d8;color:var(--ink);font:500 2.4rem/1.25 Gabarito,sans-serif;cursor:default;user-select:none}
+canvas{position:absolute;inset:0;width:100%;height:100%;display:block}
+h1,.cap{font-family:Caprasimo,serif;font-weight:400}
+#lock{position:absolute;left:0;top:0;transform-origin:0 0;white-space:nowrap;font:400 13rem/1.3 Caprasimo,serif;padding-left:20.5rem;letter-spacing:-.01em}
+#lock span{display:inline-block}
+.intro #lock span{animation:rise .75s cubic-bezier(.2,1.5,.4,1) both;animation-delay:calc(.25s + var(--i)*.055s)}
+@keyframes rise{from{transform:translateY(7rem) rotate(14deg);opacity:0}}
+#txt{position:absolute;left:9rem;top:calc(15.5rem + var(--ex));width:80rem;transition:opacity .22s,transform .45s cubic-bezier(.2,1.3,.4,1)}
+#txt.out{opacity:0;transform:translateY(1.6rem);transition:opacity .12s,transform .12s}
+#txt h1{font-size:9.2rem;line-height:.98;letter-spacing:-.015em;text-wrap:balance}
+#txt .meta{font-size:3rem;margin-top:1.8rem}
+#txt b{font-weight:700}
+#txt .meta b{margin-right:2.2rem}
+#txt .way{display:flex;align-items:center;gap:3rem;margin-top:1.6rem;font-size:2.6rem}
+#txt .way span{display:flex;align-items:center;gap:1rem;cursor:pointer}
+#txt .way svg{width:2.2rem;height:2.2rem}
+#txt.det{top:auto;bottom:calc(100% - 45.5rem - var(--ex));width:90rem}
+#txt.det h1{font-size:10.4rem}
+#keys{position:absolute;right:9rem;top:4.4rem;display:flex;align-items:center;gap:3rem;font-size:2.3rem;font-weight:700}
+#keys span{display:flex;align-items:center;gap:.9rem;cursor:pointer}
+#keys i{font-style:normal;display:grid;place-items:center;min-width:3.9rem;height:3.9rem;padding:0 .8rem;background:var(--ink);color:var(--sand);border-radius:48% 52% 50% 50%/54% 50% 50% 46%;font-size:2.1rem;line-height:1}
+#keys time{font:400 3.6rem/1 Caprasimo,serif;margin-left:1.4rem}
+.panel{position:absolute;left:9rem;top:calc(66.5rem + var(--ex)*1.5);opacity:0;transform:translateY(2.4rem);transition:opacity .15s,transform .15s;pointer-events:none}
+.panel.on{opacity:1;transform:none;transition:opacity .35s .25s,transform .6s .25s cubic-bezier(.2,1.3,.4,1)}
+#facts{display:grid;grid-template-columns:repeat(3,27rem);gap:2.6rem 2.5rem}
+#facts dt{font-size:2.3rem}
+#facts dd{margin:0;font-size:3.6rem;font-weight:700;line-height:1.15;white-space:nowrap}
+#opts div{height:7.8rem;line-height:5.8rem;padding-left:3.4rem;font-size:2.9rem;font-weight:700}
+#acts{top:calc(49.5rem + var(--ex))}
+#acts span{position:absolute;top:0;height:10.4rem;width:26rem;display:flex;align-items:center;justify-content:center;gap:1.4rem;font:400 4.3rem/1 Caprasimo,serif;padding-bottom:.3rem}
+#acts span+span{left:32rem}
+#acts svg{width:3.2rem;height:3.6rem}
+.intro #txt,.intro #keys,.dive #txt,.dive #keys,.dive .panel,.dive #lock{opacity:0!important;transition:opacity .2s}
+#txt,#keys,#lock{transition:opacity .4s}
+</style>
+</head>
+<body>
+<canvas id="water"></canvas><canvas id="reef"></canvas>
+<div id="lock" aria-label="Panthalassa"></div>
+<div id="txt"></div>
+<div id="acts" class="panel"><span><svg viewBox="0 0 32 36"><path d="M4 4.5Q4 .5 8 2.6L29 15.2Q32.5 18 29 20.8L8 33.4Q4 35.5 4 31.5Z" fill="#1B1464"/></svg>Play</span><span>Options</span></div>
+<dl id="facts" class="panel"></dl><div id="opts" class="panel"></div>
+<div id="keys"></div>
+<script>
+'use strict';
+const $ = (q) => document.querySelector(q), { sin, cos, PI, abs, min, max, hypot } = Math, TAU = PI * 2, { lerp, clamp } = PX;
+const ease = (v) => { v = clamp(v, 0, 1); return v * v * (3 - 2 * v); };
+const rgb = (c) => [1, 3, 5].map((i) => parseInt(c.slice(i, i + 2), 16));
+const mix = (a, b, t) => { const A = rgb(a), B = rgb(b); return '#' + A.map((v, i) => Math.round(v + (B[i] - v) * t).toString(16).padStart(2, '0')).join(''); };
+const INK = '#1B1464', SAND = '#FFF3DA', dk = (c, t = .34) => mix(c, '#43127A', t), lt = (c, t = .42) => mix(c, '#FFF2C4', t);
+
+// ---- colours: three corals, one rock and one anemone per ledge -------------------------------
+const WATER = [['#B4F7E8', '#35CFD8'], ['#8FF0E0', '#1CBBD2'], ['#86E6EE', '#1FA9DC'], ['#7FD9F6', '#2497E2'], ['#92CEFB', '#3F8BEA']]; // Systems, then the ledges
+const LEDGE = [
+  { c: ['#FFB04D', '#FF8FA8', '#FFD45C'], rock: '#3C93BC', an: ['#7B3FD0', '#A565F0', '#D9A6FF', '#FFE45C'] },
+  { c: ['#FF5E86', '#FF8B2E', '#FFC62E'], rock: '#5A4CC0', an: ['#7434CC', '#A25CF0', '#DBA9FF', '#FFE75C'] },
+  { c: ['#8A55E6', '#FFC62E', '#FF79AC'], rock: '#2B6FB4', an: ['#D92A5C', '#FF567C', '#FFA4AE', '#FFF3DA'] },
+  { c: ['#FF6A3D', '#17B890', '#FFD34A'], rock: '#7B46AE', an: ['#E39400', '#FFC01A', '#FFE884', '#FF4F8B'] },
+  { c: ['#E8479F', '#FF9A3D', '#7F6BF5'], rock: '#3350B8', an: ['#E24C14', '#FF7B2C', '#FFC084', '#FFFFFF'] },
+];
+
+// ---- drawing the reef once, into sprites ------------------------------------------------------
+const Q = 1.35; // sprite pixels per design pixel
+const canvas = (w, h) => { const c = document.createElement('canvas'); c.width = Math.ceil(w); c.height = Math.ceil(h); return c; };
+const sprite = (w, h, draw, q = Q) => { const el = canvas(w * q, h * q), c = el.getContext('2d'); c.scale(q, q); c.lineCap = c.lineJoin = 'round'; draw(c); return { el, w, h }; };
+const smooth = (p, closed = true, n = 5) => { // Catmull-Rom through [x, y] points
+  const o = [], L = p.length, at = (i) => (closed ? p[(i + L) % L] : p[clamp(i, 0, L - 1)]);
+  for (let i = 0; i < (closed ? L : L - 1); i++) { const [a, b, c, d] = [at(i - 1), at(i), at(i + 1), at(i + 2)];
+    for (let k = 0; k < n; k++) { const t = k / n, f = (j) => .5 * (2 * b[j] + (c[j] - a[j]) * t + (2 * a[j] - 5 * b[j] + 4 * c[j] - d[j]) * t * t + (3 * b[j] - a[j] - 3 * c[j] + d[j]) * t * t * t); o.push([f(0), f(1)]); } }
+  if (!closed) o.push(p[L - 1]); return o; };
+const poly = (c, p) => { p.forEach((q, i) => (i ? c.lineTo(q[0], q[1]) : c.moveTo(q[0], q[1]))); c.closePath(); };
+const fill = (c, col, p) => { c.fillStyle = col; c.beginPath(); poly(c, p); c.fill(); };
+const dot = (c, x, y, r) => { c.moveTo(x + r, y); c.arc(x, y, r, 0, TAU); };
+const limb = (c, x0, y0, r0, x1, y1, r1) => { const l = hypot(x1 - x0, y1 - y0) || 1, nx = -(y1 - y0) / l, ny = (x1 - x0) / l; dot(c, x0, y0, r0); dot(c, x1, y1, r1);
+  c.moveTo(x0 - nx * r0, y0 - ny * r0); c.lineTo(x1 - nx * r1, y1 - ny * r1); c.lineTo(x1 + nx * r1, y1 + ny * r1); c.lineTo(x0 + nx * r0, y0 + ny * r0); c.closePath(); };
+const mound = (c, w, h, col, seed) => { const r = PX.rng(seed), p = [[w * .03, h + 9]]; for (let i = 0; i <= 6; i++) p.push([w * (.1 + i * .133), h - 6 - sin(i / 6 * PI) * 15 - r() * 7]); p.push([w * .97, h + 9]); fill(c, col, smooth(p)); };
+
+// A labyrinth pattern (activator minus inhibitor, repeated): the meanders of the brain corals.
+const N = 128, MAZE = (() => {
+  const r = PX.rng(9); let v = Float32Array.from({ length: N * N }, () => r() * 2 - 1);
+  const box = (s, R) => { for (const step of [1, N]) { const o = new Float32Array(N * N); for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) { let a = 0; for (let k = -R; k <= R; k++) a += step === 1 ? s[y * N + ((x + k + N) % N)] : s[((y + k + N) % N) * N + x]; o[y * N + x] = a / (2 * R + 1); } s = o; } return s; };
+  for (let i = 0; i < 16; i++) { const a = box(box(v, 1), 1), b = box(box(a, 2), 2); v = a.map((q, j) => Math.tanh((q - b[j]) * 7)); }
+  return box(v, 1); })();
+const maze = (u, v) => { u = ((u % N) + N) % N; v = ((v % N) + N) % N; const x = u | 0, y = v | 0, a = u - x, b = v - y, X = (x + 1) % N, Y = (y + 1) % N; return lerp(lerp(MAZE[y * N + x], MAZE[y * N + X], a), lerp(MAZE[Y * N + x], MAZE[Y * N + X], a), b); };
+
+const coral = {
+  brain: (w, h, col, seed, base) => sprite(w, h + 10, (c) => {
+    const W = (w * Q) | 0, H = (h * Q) | 0, im = c.createImageData(W, H), d = im.data, T = [lt(col, .34), col, dk(col, .16), dk(col, .46)].map(rgb), dens = 26 + w * .035;
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+      const nx = (x / W * 2 - 1) * 1.03, ny = y / H * 1.42 - 1.02, th = Math.atan2(ny, nx), R = hypot(nx, ny) / (1 + .03 * sin(th * 5 + seed) + .018 * sin(th * 9 + seed * 2)); if (R >= 1) continue;
+      const z = Math.sqrt(1 - R * R), f = maze(Math.atan2(nx, z + .2) * dens + seed * 31, Math.asin(clamp(ny, -1, 1)) * dens + seed * 17), rid = clamp(f * 3.6 + .95, 0, 1), lit = clamp((-nx * .5 - ny * .62 + z * .3 - .13 + f * .05) * 26 + .5, 0, 1), i = (y * W + x) * 4;
+      for (let k = 0; k < 3; k++) d[i + k] = lerp(lerp(T[3][k], T[1][k] * .72 + T[3][k] * .28, rid), lerp(T[2][k], T[0][k], rid), lit);
+      d[i + 3] = clamp((1 - R) * w * .5 * Q, 0, 1) * 255;
+    }
+    c.putImageData(im, 0, 0); if (base) mound(c, w, h, base, seed);
+  }),
+  stag: (w, h, col, seed, base) => sprite(w, h + 10, (c) => {
+    const r = PX.rng(seed), S = [], tips = [];
+    const grow = (x, y, a, len, rad, d) => { const bend = (r() - .5) * .5; let r0 = rad; for (let i = 0; i < 5; i++) { a = a * .93 + bend / 5; const X = x + sin(a) * len / 5, Y = y - cos(a) * len / 5, r1 = rad * (1 - .4 * (i + 1) / 5); S.push([x, y, r0, X, Y, r1]); x = X; y = Y; r0 = r1; if (i > 0 && i < 4 && d < 4 && r() < .42) grow(x, y, a + (r() < .5 ? -1 : 1) * (.65 + r() * .4), len * (.5 + r() * .25), r0 * .82, d + 1); }
+      if (d < 3) { grow(x, y, a - .3 - r() * .25, len * .7, r0, d + 1); grow(x, y, a + .3 + r() * .25, len * .66, r0, d + 1); } else tips.push([x, y, r0]); };
+    for (let i = 0; i < 4; i++) grow(i * 12 - 18, 0, (i - 1.5) * .52 + (r() - .5) * .2, 74 + r() * 24, 15, 1);
+    let x0 = 0, x1 = 0, y0 = 0; for (const s of S) { x0 = min(x0, s[3] - 12); x1 = max(x1, s[3] + 12); y0 = min(y0, s[4] - 14); }
+    c.save(); c.translate(w / 2, h); c.scale(w / (x1 - x0), h / -y0); c.translate(-(x0 + x1) / 2, 0);
+    const pass = (color, k, ox, oy, list = S) => { c.fillStyle = color; c.beginPath(); for (const s of list) limb(c, s[0] + ox * s[2], s[1] + oy * s[2], s[2] * k, s[3] + ox * s[5], s[4] + oy * s[5], s[5] * k); c.fill(); };
+    pass(dk(col, .42), 1, .34, .12); pass(col, .92, 0, 0); pass(lt(col, .3), .34, -.4, -.12);
+    c.fillStyle = lt(col, .78); c.beginPath(); for (const [x, y, q] of tips) dot(c, x, y - 1, q * 1.12); c.fill();
+    c.restore(); if (base) mound(c, w, h, base, seed);
+  }),
+  tubes: (w, h, col, seed, base) => sprite(w, h + 10, (c) => {
+    const r = PX.rng(seed), n = 5, t = Array.from({ length: n }, (_, i) => ({ x: w * (.2 + .6 * i / (n - 1)), k: [.62, .94, .74, 1, .5][(i + seed) % 5] })).sort((a, b) => b.k - a.k);
+    t.forEach((q, i) => { const R = w * (.09 + .025 * r()); tube(c, lerp(w / 2, q.x, .55), h, clamp(lerp(w / 2, q.x, 1.25), R + 3, w - R - 3), h - (h - R) * q.k, R * .72, R, i % 2 ? col : lt(col, .16)); });
+    if (base) mound(c, w, h, base, seed);
+  }),
+  fan: (w, h, col, seed, base) => sprite(w, h + 10, (c) => { // a sea fan: tips grow, fork and stop where they meet another branch
+    const r = PX.rng(seed), g = 5.5, grid = new Map(), key = (x, y) => ((x / g) | 0) + ((y / g) | 0) * 999, nodes = [{ x: w / 2, y: h, p: -1, n: 0 }]; let tips = [];
+    const inside = (x, y) => { const a = (x - w / 2) / (w * .49), b = (y - h * .46) / (h * .46), th = Math.atan2(b, a); return hypot(a, b) < .93 + .06 * sin(th * 7 + seed) || (abs(x - w / 2) < 16 && y > h * .5); };
+    for (const a of [-.62, -.22, .2, .6]) tips.push({ i: 0, a, s: seed });
+    for (let k = 0; k < 150 && tips.length; k++) { const next = []; for (const t of tips) { const o = nodes[t.i]; t.a += (r() - .5) * .34 + (k < 6 ? 0 : (Math.atan2(o.x - w / 2, h * 1.02 - o.y) - t.a) * .05); const x = o.x + sin(t.a) * 6.4, y = o.y - cos(t.a) * 6.4, q = key(x, y);
+        if (!inside(x, y)) continue; const hit = grid.get(q); nodes.push({ x, y, p: t.i, n: 0 }); const i = nodes.length - 1; if (hit !== undefined && hit !== t.i && nodes[hit].p !== t.i && k > 5) continue; grid.set(q, i); t.i = i; next.push(t);
+        if (r() < .17) next.push({ i, a: t.a + (r() < .5 ? -1 : 1) * (.5 + r() * .35) }); } tips = next; }
+    for (let i = nodes.length - 1; i > 0; i--) nodes[nodes[i].p].n += nodes[i].n + 1;
+    const pass = (color, k, o) => { for (let b = 0; b < 6; b++) { c.strokeStyle = color; c.lineWidth = [2.3, 3, 4.2, 6, 9, 13][b] * k; c.beginPath(); for (const q of nodes) if (q.p >= 0) { const s = min(5, (Math.log2(q.n + 1) * .62) | 0); if (s === b) { const p = nodes[q.p]; c.moveTo(p.x + o, p.y + o); c.lineTo(q.x + o, q.y + o); } } c.stroke(); } };
+    pass(dk(col, .42), 1.1, 2.2); pass(col, 1, 0); if (base) mound(c, w, h, base, seed);
+  }),
+  table: (w, h, col, seed, base) => sprite(w, h + 10, (c) => {
+    const r = PX.rng(seed), plate = (cx, y, R, th) => {
+      fill(c, dk(col, .46), smooth([[cx - R, y], [cx - R * .6, y + th * .9], [cx - R * .16, y + th * 2], [cx + R * .16, y + th * 2], [cx + R * .6, y + th * .9], [cx + R, y]]));
+      c.fillStyle = dk(col, .12); c.beginPath(); for (let i = 0; i <= 26; i++) { const a = i / 26 * PI; dot(c, cx - cos(a) * R, y + sin(a) * th * .7, 6 + r() * 4); } c.fill();
+      c.fillStyle = col; c.beginPath(); c.ellipse(cx, y, R, th * .8, 0, 0, TAU); c.fill();
+      c.fillStyle = lt(col, .5); c.beginPath(); for (let i = 0; i < R * .5; i++) { const a = r() * TAU, q = Math.sqrt(r()) * .93; const x = cx + cos(a) * R * q, Y = y + sin(a) * th * .7 * q; c.moveTo(x + 4, Y); c.ellipse(x, Y - 3, 3.6, 5.6, 0, 0, TAU); } c.fill(); };
+    fill(c, dk(col, .55), smooth([[w * .4, h * .3], [w * .44, h * .7], [w * .36, h + 6], [w * .64, h + 6], [w * .56, h * .7], [w * .62, h * .3]]));
+    plate(w * .62, h * .58, w * .36, h * .09); plate(w * .46, h * .2, w * .44, h * .12); if (base) mound(c, w, h, base, seed);
+  }),
+  knob: (w, h, col, seed, base) => sprite(w, h + 10, (c) => {
+    const r = PX.rng(seed), L = []; for (let row = 0; row < 5; row++) for (let i = 0; i < 9 - row; i++) { const a = PI * (i + .5 + (r() - .5) * .4) / (9 - row), q = 1 - row * .2; L.push([w / 2 - cos(a) * w * .42 * q, h - 6 - sin(a) * h * .84 * q, w * (.062 + r() * .018)]); }
+    for (const [x, y, R] of L) { c.fillStyle = dk(col, .46); c.beginPath(); limb(c, x + 3, y + 3, R * 1.08, lerp(x, w / 2, .3), lerp(y, h, .4), R * .7); c.fill(); c.fillStyle = col; c.beginPath(); limb(c, x, y, R, lerp(x, w / 2, .22), lerp(y, h, .3), R * .6); c.fill(); c.fillStyle = lt(col, .5); c.beginPath(); c.ellipse(x - R * .28, y - R * .3, R * .5, R * .36, -.6, 0, TAU); c.fill(); }
+    if (base) mound(c, w, h, base, seed);
+  }),
+};
+function tube(c, x0, y0, x1, y1, r0, r1, col, wide = 0) { // one tube sponge; also drawn live for the Systems
+  const h = y0 - y1, b = r1 * (1.12 + wide), mx = x0 * .55 + x1 * .45, side = (k) => { c.bezierCurveTo(x0 + k * r0, y0 - h * .35, mx + k * b, y1 + h * .45, x1 + k * r1, y1); };
+  const back = (k) => c.bezierCurveTo(mx + k * b, y1 + h * .45, x0 + k * r0, y0 - h * .35, x0 + k * r0, y0);
+  c.fillStyle = col; c.beginPath(); c.moveTo(x0 - r0, y0); side(-1); c.lineTo(x1 + r1, y1); back(1); c.closePath(); c.fill();
+  c.fillStyle = dk(col, .3); c.beginPath(); c.moveTo(x0 + r0 * .3, y0); side(.3); c.lineTo(x1 + r1, y1); back(1); c.closePath(); c.fill();
+  c.strokeStyle = lt(col, .4); c.lineWidth = r1 * .13; c.lineCap = 'round'; c.beginPath(); c.moveTo(x0 - r0 * .55, y0 - h * .1); c.bezierCurveTo(x0 - r0 * .55, y0 - h * .35, mx - b * .6, y1 + h * .45, x1 - r1 * .62, y1 + r1 * .75); c.stroke();
+  c.strokeStyle = dk(col, .16); c.lineWidth = r1 * .09; c.beginPath(); for (const k of [-.22, .02]) { c.moveTo(x0 + k * r0, y0 - h * .04); c.bezierCurveTo(x0 + k * r0, y0 - h * .35, mx + k * b, y1 + h * .45, x1 + k * r1, y1 + r1 * .6); } c.stroke();
+  c.fillStyle = lt(col, .55); c.beginPath(); c.ellipse(x1, y1, r1 * 1.06, r1 * .4, 0, 0, TAU); c.fill();
+  c.fillStyle = dk(col, .72); c.beginPath(); c.ellipse(x1, y1 + r1 * .03, r1 * .8, r1 * .26, 0, 0, TAU); c.fill();
+}
+
+// The ledge itself: white sand over rock, repeating every TW, with a bumpy underside.
+const TW = 1600, TH = 660, WAVY = (x, s, a) => a * (sin(x / TW * TAU * 3 + s) + .6 * sin(x / TW * TAU * 7 + s * 2.3) + .35 * sin(x / TW * TAU * 13 + s * 3.1));
+function ledgeTile(L, r0) {
+  const deep = r0 ? 96 : 250, rock = L.rock;
+  return sprite(TW, TH, (c) => {
+    const r = PX.rng(r0 * 7 + 3), band = (col, top, bot) => { c.fillStyle = col; c.beginPath(); for (let x = 0; x <= TW; x += 10) c.lineTo(x, top(x)); for (let x = TW; x >= 0; x -= 10) c.lineTo(x, bot(x)); c.fill(); };
+    const under = (x) => TH - 46 + WAVY(x, 5 + r0, 20), wrap = (f, x) => { for (const o of [-TW, 0, TW]) if (x + o > -200 && x + o < TW + 200) { c.save(); c.translate(x + o, 0); f(); c.restore(); } };
+    band(dk(rock, .3), () => 60, under); band(rock, () => 60, (x) => under(x) - 60 + WAVY(x, 1, 16));
+    const blob = (R, sq, seed) => { const q = PX.rng(seed); return smooth(Array.from({ length: 9 }, (_, i) => { const a = i / 9 * TAU, k = R * (.75 + q() * .4); return [cos(a) * k, sin(a) * k * sq]; })); };
+    for (let i = 0; i < 34; i++) { const x = r() * TW, y = 130 + r() * 420, R = 24 + r() * 52, b = blob(R, .55, i), b2 = blob(R * .7, .5, i + 50); wrap(() => { c.translate(0, y); fill(c, dk(rock, .26), b); c.translate(4, 7); fill(c, dk(rock, .48), b2); }, x); }
+    for (let i = 0; i < 26; i++) { const x = r() * TW, y = 150 + r() * 390, R = 26 + r() * 40, col = L.c[i % 3], b = blob(R, .62, i + 90), q = Array.from({ length: 16 }, () => [r() * TAU, Math.sqrt(r()) * .72]); wrap(() => { c.translate(0, y); c.save(); c.translate(4, 6); fill(c, dk(rock, .55), b); c.restore(); fill(c, col, b); c.fillStyle = lt(col, .55); c.beginPath(); for (const [a, k] of q) dot(c, cos(a) * R * k, sin(a) * R * k * .6, 2.8); c.fill(); }, x); }
+    const low = (x) => deep + WAVY(x, 2 + r0, 15);
+    band(mix(SAND, '#F0A878', .5), (x) => 24, low); band(SAND, (x) => 24 + WAVY(x, r0, 5), (x) => low(x) - 17);
+    c.strokeStyle = mix(SAND, '#F0B888', .42); c.lineWidth = 3.4; for (let i = 0; i < 30; i++) { const x = r() * TW, y = 50 + r() * (deep - 95), l = 26 + r() * 50; wrap(() => { c.beginPath(); c.moveTo(-l, y); c.quadraticCurveTo(-l * .3, y - 8, 0, y); c.quadraticCurveTo(l * .4, y + 7, l, y - 1); c.stroke(); }, x); }
+    for (let i = 0; i < 3; i++) wrap(() => { c.translate(0, (r0 ? 62 : 186) + i * 7); c.scale(1, .55); c.rotate(i); star(c, 25, ['#3E63F0', '#FF5E86', '#FF8B2E'][i]); }, 260 + i * 560 + r0 * 90);
+  });
+}
+const star = (c, R, col) => { for (const [k, q] of [[dk(col, .3), 1], [col, .82]]) { c.strokeStyle = k; c.lineCap = 'round'; c.lineJoin = 'round'; for (let i = 0; i < 5; i++) { const a = i / 5 * TAU; c.lineWidth = R * .5 * q; c.beginPath(); c.moveTo(0, 0); c.quadraticCurveTo(cos(a + .15) * R * .6, sin(a + .15) * R * .6, cos(a) * R, sin(a) * R); c.stroke(); } } c.fillStyle = lt(col, .6); c.beginPath(); for (let i = 0; i < 5; i++) for (let k = 0; k < 4; k++) dot(c, cos(i / 5 * TAU) * R * k * .27, sin(i / 5 * TAU) * R * k * .27, 1.7); c.fill(); };
+const farTile = (w, seed) => sprite(TW, 1300, (c) => { // distant reef, two flat tones
+  for (const [k, col, y0, amp] of [[0, mix(w[1], w[0], .34), 210, 62], [1, mix(w[1], w[0], .1), 330, 48]]) { c.fillStyle = col; const r = PX.rng(seed + k); c.beginPath(); c.moveTo(0, 1300); for (let x = 0; x <= TW; x += 8) c.lineTo(x, y0 + WAVY(x, seed + k * 2, amp)); c.lineTo(TW, 1300); c.fill();
+    c.beginPath(); for (let i = 0; i < 46; i++) { const x = 40 + r() * (TW - 80), y = y0 + WAVY(x, seed + k * 2, amp) + 12, R = 16 + r() * 34; if (i % 3) dot(c, x, y, R); else for (let j = -1; j < 2; j++) limb(c, x + j * 11, y + 9, 10, x + j * 24, y - R * (1.6 + (j & 1) * .5), 7); } c.fill(); }
+}, .5);
+
+// ---- the fish: parts in body coordinates (0 nose .. 1 tail root, height in body lengths), bent while drawing ----
+function species(up, low, make) {
+  const body = smooth([...up, ...low.slice().reverse()], true, 4), edge = (P) => (s) => { for (let i = 1; i < P.length; i++) if (s <= P[i][0]) return lerp(P[i - 1][1], P[i][1], (s - P[i - 1][0]) / (P[i][0] - P[i - 1][0])); return P[P.length - 1][1]; };
+  const U = edge(smooth(up, false, 6)), D = edge(smooth(low, false, 6)), band = (a, b, bulge = 0, k = .97) => { const p = [], side = (s, d) => { for (let i = 0; i <= 8; i++) { const v = d > 0 ? i / 8 : 1 - i / 8, q = clamp(s - bulge * (1 - (v * 2 - 1) ** 2), .01, 1); p.push([q, lerp(U(q), D(q), v) * k]); } }; side(a, 1); side(b, -1); return p; };
+  const half = (v0, v1, a = .02, b = .99) => { const p = []; for (let i = 0; i <= 14; i++) { const s = lerp(a, b, i / 14); p.push([s, lerp(U(s), D(s), v0)]); } for (let i = 14; i >= 0; i--) { const s = lerp(a, b, i / 14); p.push([s, lerp(U(s), D(s), v1)]); } return p; };
+  return make({ body, band, half, s: (p) => smooth(p, true, 4) });
+}
+const anthias = (col, fin, belly, cheek) => species([[0, .02], [.07, -.065], [.24, -.155], [.45, -.172], [.7, -.115], [.9, -.05], [1, -.04]], [[0, .02], [.07, .085], [.25, .15], [.45, .162], [.7, .105], [.9, .05], [1, .04]], ({ body, half, s }) => ({ eye: [.115, -.028, .034], parts: [
+  [fin, s([[.95, -.04], [1.1, -.12], [1.28, -.21], [1.5, -.25], [1.3, -.11], [1.19, 0], [1.3, .11], [1.5, .25], [1.28, .21], [1.1, .12], [.95, .04]])], [fin, s([[.2, -.13], [.27, -.33], [.34, -.235], [.55, -.235], [.76, -.215], [.86, -.13], [.8, -.07], [.5, -.14]])], [fin, s([[.58, .12], [.68, .235], [.8, .2], [.84, .07]])], [fin, s([[.32, .13], [.42, .29], [.5, .24], [.48, .14]])],
+  [col, body], [belly, half(.64, 1)], [cheek, s([[.1, 0], [.2, .01], [.32, .035], [.32, .06], [.2, .05], [.1, .035]])], [lt(col, .45), s([[.33, .0], [.45, -.03], [.5, .03], [.44, .08], [.35, .045]]), 1]] }));
+const FISH = {
+  anthias: anthias('#FF7B2B', '#FF4C86', '#FFC16B', '#8A3FE0'), male: anthias('#F0398F', '#A22FD0', '#FF9AC0', '#FFD23C'),
+  tang: species([[0, .05], [.05, -.03], [.2, -.2], [.42, -.255], [.68, -.21], [.88, -.085], [1, -.045]], [[0, .05], [.06, .115], [.2, .2], [.42, .245], [.68, .2], [.88, .085], [1, .045]], ({ body, band, half, s }) => ({ eye: [.15, -.06, .03], parts: [
+    ['#14123F', s([[.12, -.12], [.25, -.27], [.5, -.315], [.74, -.27], [.93, -.13], [.88, -.06], [.5, -.2]])], ['#14123F', s([[.36, .22], [.5, .305], [.74, .265], [.93, .12], [.88, .06]])], ['#FFD21F', s([[.96, -.045], [1.06, -.1], [1.24, -.185], [1.19, 0], [1.24, .185], [1.06, .1], [.96, .045]])], ['#14123F', s([[.97, -.05], [1.24, -.2], [1.22, -.15], [1.05, -.06]])], ['#14123F', s([[.97, .05], [1.24, .2], [1.22, .15], [1.05, .06]])],
+    ['#2060FF', body], ['#14123F', s([[.12, -.1], [.25, -.2], [.46, -.235], [.7, -.19], [.93, -.05], [.95, .02], [.84, .03], [.72, .09], [.55, .1], [.4, .06], [.3, -.06]])], ['#3A86FF', s([[.36, -.1], [.5, -.145], [.68, -.09], [.71, -.02], [.6, .035], [.45, .02]])], ['#FFD21F', s([[.84, .0], [.99, -.03], [.99, .03]])], ['#4F97FF', half(.8, .97, .1, .85)], ['#FFD21F', s([[.31, .04], [.44, .02], [.47, .09], [.42, .13], [.34, .09]]), 1]] })),
+  butterfly: species([[0, .055], [.09, .015], [.17, -.09], [.29, -.255], [.5, -.35], [.74, -.3], [.92, -.11], [1, -.06]], [[0, .055], [.09, .1], [.17, .15], [.29, .27], [.5, .345], [.74, .29], [.92, .11], [1, .06]], ({ body, band, half, s }) => ({ eye: [.2, -.03, .03], parts: [
+    ['#FFC400', s([[.34, -.27], [.5, -.42], [.74, -.42], [.98, -.27], [1, -.1], [.9, -.06], [.6, -.2]])], ['#FFC400', s([[.44, .3], [.6, .42], [.82, .39], [.98, .22], [1, .1], [.88, .06]])], ['#FFC400', s([[.97, -.06], [1.13, -.13], [1.21, -.12], [1.23, 0], [1.21, .12], [1.13, .13], [.97, .06]])], [INK, s([[1.12, -.125], [1.15, -.13], [1.17, 0], [1.15, .13], [1.12, .125], [1.14, 0]])],
+    ['#FFF8E6', body], ['#FFC400', band(.66, .995, .06)], ['#8E7BD8', band(.36, .385, .09, .9)], ['#8E7BD8', band(.45, .475, .1, .9)], ['#8E7BD8', band(.54, .565, .1, .9)], [INK, band(.165, .255, .02)], [INK, s([[.76, -.33], [.83, -.35], [.88, -.29], [.82, -.25], [.76, -.28]])], ['#FFE27A', s([[.38, .03], [.5, .0], [.55, .07], [.49, .13], [.4, .09]]), 1]] })),
+  clown: species([[0, .02], [.05, -.075], [.19, -.18], [.42, -.215], [.68, -.17], [.88, -.09], [1, -.075]], [[0, .02], [.06, .1], [.2, .185], [.42, .215], [.68, .17], [.88, .09], [1, .075]], ({ body, band, half, s }) => { const O = '#FF7417', tail = [[.95, -.075], [1.07, -.14], [1.22, -.135], [1.29, 0], [1.22, .135], [1.07, .14], [.95, .075]], dor = [[.24, -.17], [.32, -.285], [.48, -.275], [.56, -.225], [.68, -.29], [.82, -.24], [.86, -.09]], anal = [[.56, .18], [.66, .29], [.8, .25], [.86, .09]], pel = [[.3, .18], [.36, .3], [.48, .28], [.47, .19]], inn = (p, k, cx, cy) => p.map(([x, y]) => [cx + (x - cx) * k, cy + (y - cy) * k]);
+    return { eye: [.125, -.045, .038], parts: [[INK, s(tail)], [O, s(inn(tail, .83, .97, 0))], [INK, s(dor)], [O, s(inn(dor, .86, .55, -.15))], [INK, s(anal)], [O, s(inn(anal, .82, .7, .13))], [INK, s(pel)], [O, s(inn(pel, .8, .4, .18))], [O, body], ['#FF9A3C', half(.05, .3, .1, .9)], [INK, band(.235, .37, .03)], ['#FFFFFF', band(.255, .35, .03)], [INK, band(.5, .66, .07)], ['#FFFFFF', band(.52, .64, .07)], [INK, band(.86, .97)], ['#FFFFFF', band(.878, .952)], [INK, s([[.36, .0], [.5, -.06], [.57, .03], [.5, .12], [.37, .08]]), 1], [O, s([[.36, .01], [.48, -.035], [.53, .03], [.48, .09], [.37, .065]]), 1]] }; }),
+};
+function fish(c, sp, x, y, L, face, tilt, ph, amp, turn) {
+  const S = FISH[sp], fx = abs(face) < .16 ? .16 * (face < 0 ? -1 : 1) : face, sq = 1 - .13 * abs(sin(ph)), ca = cos(tilt), sa = sin(tilt), flap = .55 + .45 * sin(ph * .7);
+  const at = (s, v) => { const back = max(0, s - .25), X = (.45 - s * (s > .6 ? 1 - (1 - sq) * (s - .6) : 1)) * L * fx, Y = v * L + (amp * (.12 + back * back * 1.25) * sin(ph - s * 3.6) + turn * back * back) * L; return [x + X * ca - Y * sa, y + X * sa + Y * ca]; };
+  for (const [col, p, pec] of S.parts) { c.fillStyle = col; c.beginPath(); for (let i = 0; i < p.length; i++) { const v = pec ? p[0][1] + (p[i][1] - p[0][1]) * (.4 + flap) : p[i][1], q = at(pec ? p[0][0] + (p[i][0] - p[0][0]) * (.55 + flap * .45) : p[i][0], v); i ? c.lineTo(q[0], q[1]) : c.moveTo(q[0], q[1]); } c.fill(); }
+  const [ex, ey] = at(S.eye[0], S.eye[1]), R = S.eye[2] * L; c.fillStyle = sp === 'tang' ? '#FFD21F' : '#FFF6DC'; c.beginPath(); dot(c, ex, ey, R); c.fill(); c.fillStyle = '#120C3A'; c.beginPath(); dot(c, ex, ey, R * .68); c.fill();
+}
+function turtle(c, x, y, L, face, pitch, ph) { // a green turtle: it flies with its front flippers
+  c.save(); c.translate(x, y); c.scale(face, 1); c.rotate(pitch); c.scale(L, L); const SH = '#2E9B62', SD = '#1C6B52', SK = '#F3DFA0', PT = '#5C9A52';
+  const flip = (x0, y0, a0, A, len, wd, col, patch) => { const top = [], bot = [], mid = []; let X = x0, Y = y0; for (let i = 0; i <= 12; i++) { const s = i / 12, a = a0 + A * sin(ph - s * 1.25) + s * s * .75, w = wd * (s < .12 ? .62 + s * 3 : 1) * Math.pow(1 - s, .55) * (1 + .5 * sin(s * PI)); top.push([X + sin(a) * w * .42, Y - cos(a) * w * .42]); bot.push([X - sin(a) * w * .62, Y + cos(a) * w * .62]); mid.push([X, Y, w, a]); X += cos(a) * len / 12; Y += sin(a) * len / 12; }
+    fill(c, col, [...top, ...bot.reverse()]); if (patch) for (const i of [1, 3, 5, 7, 9]) { const [mx, my, w, a] = mid[i]; c.save(); c.translate(mx, my); c.rotate(a); c.fillStyle = PT; c.beginPath(); c.ellipse(0, -w * .12, len * .062, w * .2, 0, 0, TAU); c.ellipse(-len * .02, w * .27, len * .05, w * .13, 0, 0, TAU); c.fill(); c.restore(); } };
+  flip(.2, .0, 2.2, .75, .4, .1, '#C9B875', 0); flip(-.36, .06, 2.75, -.22, .19, .085, '#C9B875', 0);
+  fill(c, SK, smooth([[.26, -.06], [.36, -.085], [.42, -.115], [.5, -.115], [.56, -.075], [.575, -.03], [.54, -.012], [.46, .01], [.36, .035], [.26, .06]]));
+  for (const [a, b, rx, ry] of [[.45, -.092, .035, .017], [.505, -.085, .022, .015], [.4, -.05, .025, .02], [.455, -.035, .024, .018], [.34, -.045, .024, .026], [.35, .008, .026, .016], [.51, -.034, .018, .011]]) { c.fillStyle = PT; c.beginPath(); c.ellipse(a, b, rx, ry, 0, 0, TAU); c.fill(); }
+  c.fillStyle = '#17123F'; c.beginPath(); c.ellipse(.515, -.062, .014, .016, 0, 0, TAU); c.fill(); c.strokeStyle = '#8D7B3F'; c.lineWidth = .006; c.beginPath(); c.moveTo(.573, -.036); c.quadraticCurveTo(.54, -.03, .52, -.022); c.stroke();
+  fill(c, '#FFF0BE', smooth([[.31, .02], [.2, .1], [-.05, .125], [-.3, .09], [-.45, .045], [-.2, .0]])); const shell = smooth([[.33, .015], [.29, -.075], [.17, -.165], [0, -.2], [-.18, -.17], [-.34, -.08], [-.49, .035], [-.32, .062], [-.05, .075], [.2, .06]]);
+  fill(c, SD, shell); c.save(); c.beginPath(); poly(c, shell); c.clip();
+  for (let i = 0; i < 5; i++) { const a = .235 - i * .142, h = [.8, 1, 1, .85, .5][i]; fill(c, SH, [[a + .06, -.02 * h], [a + .045, -.1 * h], [a, -.135 * h], [a - .058, -.115 * h], [a - .07, -.02], [a, .012]]); fill(c, '#6CC98A', [[a + .035, -.035 * h], [a + .025, -.08 * h], [a - .008, -.103 * h], [a - .03, -.06 * h]]); fill(c, '#48B577', [[a + .03, -.13 * h], [a - .005, -.16 * h], [a - .06, -.14 * h], [a - .09, -.17], [a - .04, -.24], [a + .06, -.23]]); fill(c, '#48B577', [[a + .06, .012], [a + .0, .03], [a - .06, .012], [a - .06, .05], [a + .06, .052]]); }
+  c.restore(); flip(-.33, .07, 2.5, .25, .2, .1, SK, 1); flip(.2, .045, 1.85, .82, .46, .125, SK, 1); c.restore();
+}
+
+// ---- tentacles: bubble-tip anemone. Bodies, highlights and tips of a layer are one path each -------------
+let T = 0;
+const layer = () => ({ b: new Path2D(), h: new Path2D(), t: new Path2D(), d: new Path2D() });
+function tent(l, x, y, a, len, w, ph, sw = .5, curl = 0) {
+  if (len < 3) return; const n = 7, A = [], B = []; let X = x, Y = y; const st = len / n;
+  for (let i = 0; i <= n; i++) { const s = i / n, g = a + curl * s + sw * s * sin(T * 1.35 + ph - s * 2.3), wd = w * .5 * (1 - .42 * s), dx = cos(g), dy = sin(g); A.push(X + dy * wd, Y - dx * wd); B.push(X - dy * wd, Y + dx * wd); if (i === 1) l.h.moveTo(X + dy * wd * .35, Y - dx * wd * .35); else if (i > 1 && i < n) l.h.lineTo(X + dy * wd * .35, Y - dx * wd * .35); if (i < n) { X += dx * st; Y += dy * st; } }
+  l.b.moveTo(A[0], A[1]); for (let i = 2; i < A.length; i += 2) l.b.lineTo(A[i], A[i + 1]); for (let i = B.length - 2; i >= 0; i -= 2) l.b.lineTo(B[i], B[i + 1]); l.b.closePath();
+  const R = w * .56; l.t.moveTo(X + R, Y); l.t.arc(X, Y, R, 0, TAU); l.d.moveTo(X, Y - R * .1); l.d.arc(X - R * .12, Y - R * .18, R * .5, 0, TAU);
+}
+const paint = (c, l, [d, m, hi, tip], w, front) => { c.lineCap = 'round'; c.lineJoin = 'round'; c.fillStyle = front ? m : d; c.fill(l.b); c.strokeStyle = front ? hi : m; c.lineWidth = w * .24; c.stroke(l.h); c.fillStyle = front ? tip : hi; c.fill(l.t); c.fillStyle = front ? '#fff' : tip; c.fill(l.d); };
+function anemone(c, x, y, w, h, o, col, seed, part, foot = 60) { // x, y: middle of the cover's lower edge; o: 0 closed .. 1 open
+  const k = h / 470, r = PX.rng(seed);
+  if (part === 'back') {
+    const kk = lerp(.75, 1, clamp(o, 0, 1)) * clamp(k, .55, 1.18); c.fillStyle = dk(col[0], .3); c.beginPath(); c.moveTo(x - w * .4, y - 6); c.bezierCurveTo(x - w * .38, y + foot * .5, x - w * .3, y + foot * .6, x - w * .42, y + foot + 16); c.lineTo(x + w * .42, y + foot + 16); c.bezierCurveTo(x + w * .3, y + foot * .6, x + w * .38, y + foot * .5, x + w * .4, y - 6); c.fill();
+    for (let q = 0; q < 2; q++) { const l = layer(), n = 21; for (let i = 0; i < n; i++) { const f = (i + .5 + q * .5 - .25) / n, R = r(), late = (1 - abs(f - .5) * 2) * .45, v = clamp((o - late) / (1 - late), 0, 1.2), e = v * v * (3 - 2 * min(v, 1)), A = lerp(148, 392, f) * PI / 180, ca = cos(A), sa = sin(A);
+        const rx = lerp(lerp(-.52, .52, f), clamp(ca * .8, -.47, .47), e) * w, ry = lerp(-4 * k, -h / 2 + clamp(sa * .66, -.48, .48) * h, e), dir = lerp(lerp(196, 344, f) * PI / 180, A + (1.5 * PI - A) * .12, e);
+        tent(l, x + rx, y + ry, dir, lerp(38, (q ? 62 : 96) + R * 42, e) * kk, 20 * kk, R * 9 + i, .55, (R - .5) * .7); } paint(c, l, col, 20 * kk, q); }
+  } else { const kk = lerp(.7, 1, clamp(o, 0, 1)) * clamp(k, .55, 1.18), l = layer(), n = 12; for (let i = 0; i < n; i++) { const f = i / (n - 1), R = r(), u = abs(f * 2 - 1); tent(l, x + lerp(-.56, .56, f) * w, y + 30 * kk, lerp(208, 332, f) * PI / 180, (34 + R * 14 + u * u * 40) * kk * lerp(.7, 1, clamp(o, 0, 1.1)), 19 * kk, R * 9 + i, .5); } paint(c, l, col, 19 * kk, 1); }
+}
+
+// ---- covers: worn round like a pebble, with a sand-white lip and a flat shadow ----------------------------
+const pics = {}, pebble = (c, x, y, w, h, r, b) => { c.beginPath(); c.moveTo(x + r, y); c.quadraticCurveTo(x + w / 2, y - b, x + w - r, y); c.bezierCurveTo(x + w - r * .3, y, x + w, y + r * .3, x + w, y + r); c.quadraticCurveTo(x + w + b, y + h / 2, x + w, y + h - r); c.bezierCurveTo(x + w, y + h - r * .3, x + w - r * .3, y + h, x + w - r, y + h); c.quadraticCurveTo(x + w / 2, y + h + b, x + r, y + h); c.bezierCurveTo(x + r * .3, y + h, x, y + h - r * .3, x, y + h - r); c.quadraticCurveTo(x - b, y + h / 2, x, y + r); c.bezierCurveTo(x, y + r * .3, x + r * .3, y, x + r, y); c.closePath(); };
+const loadCover = (g) => new Promise((ok) => { const im = new Image(); im.onload = () => { const el = canvas(540, 790), c = el.getContext('2d'); c.fillStyle = '#1B146455'; pebble(c, 26, 32, 500, 740, 52, 7); c.fill(); c.fillStyle = '#FFFAEC'; pebble(c, 12, 14, 500, 740, 52, 7); c.fill(); pebble(c, 23, 25, 478, 718, 43, 6); c.clip(); c.drawImage(im, 20, 22, 484, 726); pics[g.id] = el; ok(); }; im.onerror = ok; im.src = g.cover; });
+const cover = (c, g, x, y, h, rot) => { const p = pics[g.id]; if (!p || h < 4) return; const k = h / 740; c.save(); c.translate(x, y); c.rotate(rot); c.drawImage(p, -262 * k, -754 * k, 540 * k, 790 * k); c.restore(); };
+
+// ---- the two shaders ----------------------------------------------------------------------------------------
+const CELL = `precision highp float;uniform vec2 r,o;uniform float t,s,z;uniform vec3 a,b;
+vec2 h(vec2 p){p=mod(p,289.);p=vec2(dot(p,vec2(127.1,311.7)),dot(p,vec2(269.5,183.3)));return fract(sin(p)*43758.5453);}
+float w(vec2 p){vec2 i=floor(p),f=fract(p);float A=9.,B=9.;for(int y=-1;y<2;y++)for(int x=-1;x<2;x++){vec2 g=vec2(float(x),float(y)),q=.5+.44*sin(t*.8+6.2831*h(i+g));float d=length(g+q-f);if(d<A){B=A;A=d;}else if(d<B)B=d;}return B-A;}
+float net(vec2 p){p+=.13*sin(p.yx*3.1+t*.55)+.06*sin(p.yx*7.3-t*.8);float e=1.-smoothstep(0.,.3,w(p));float q=1.-smoothstep(0.,.36,w(p*1.7+9.));return e*e*.85+q*q*.35;}`;
+const program = (gl, frag) => { const p = gl.createProgram(); for (const [k, s] of [[gl.VERTEX_SHADER, 'attribute vec2 p;void main(){gl_Position=vec4(p,0,1);}'], [gl.FRAGMENT_SHADER, CELL + frag]]) { const o = gl.createShader(k); gl.shaderSource(o, s); gl.compileShader(o); if (!gl.getShaderParameter(o, gl.COMPILE_STATUS)) console.error(gl.getShaderInfoLog(o)); gl.attachShader(p, o); } gl.linkProgram(p); gl.useProgram(p); gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer()); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW); gl.enableVertexAttribArray(0); gl.bindAttribLocation(p, 0, 'p'); gl.vertexAttribPointer(gl.getAttribLocation(p, 'p'), 2, gl.FLOAT, false, 0, 0); const u = {}; for (const n of 'rotszab') u[n] = gl.getUniformLocation(p, n); return u; };
+const glW = $('#water').getContext('webgl', { alpha: false, antialias: false }), elC = canvas(8, 8), glC = elC.getContext('webgl', { antialias: false, preserveDrawingBuffer: true });
+const uW = program(glW, `float n(float x){float i=floor(x),f=fract(x);f=f*f*(3.-2.*f);return mix(h(vec2(i,3.)).x,h(vec2(i+1.,3.)).x,f);}
+void main(){vec2 p=gl_FragCoord.xy/r;float y=1.-p.y,x=p.x*r.x/r.y;vec3 c=mix(a,b,smoothstep(-.05,1.05,y+.06*sin(x*1.7+t*.12)));
+float q=x+y*.42+o.x*.12;float sh=n(q*5.+t*.09)*n(q*11.-t*.13)+.45*n(q*23.+t*.2)*n(q*7.);c+=vec3(.5,.46,.36)*sh*.62*(1.-smoothstep(.0,.95,y))*smoothstep(.1,.9,p.x+.25);
+float e=s+.012*sin(x*6.+t*.9)+.006*sin(x*15.-t*1.3);if(y<e+.05){float d=(e-y)/max(s,.05);float k=net(vec2((x+o.x*.4)*(3.4-1.6*d),d*2.6));vec3 v=mix(vec3(.62,.96,.93),vec3(.93,1.,.97),clamp(k*1.3,0.,1.));c=mix(c,v,smoothstep(-.02,.004,e-y)*.9);c+=.35*(1.-smoothstep(0.,.008,abs(e-y)));}
+gl_FragColor=vec4(c,1.);}`);
+const uC = program(glC, `void main(){vec2 p=vec2(gl_FragCoord.x,r.y-gl_FragCoord.y)/r.y;p=(p-vec2(.9,.8))/z+o;float k=net(p*vec2(6.4,9.6));gl_FragColor=vec4(1.,.98,.86,1.)*min(k,1.);}`);
+
+// ---- world ----------------------------------------------------------------------------------------------------
+const ROW = 1960, GAP = 380, SG = 216, FH = 470, SYS = PX.systems, rows = [];
+function build(ri) { // ri 0: the crest with the Systems, 1..4: a Shelf each
+  const L = LEDGE[ri], W = WATER[ri], r = PX.rng(ri * 91 + 5), [a, b, d] = L.c, far = (c) => mix(mix(c, '#FF9AD8', .45), W[0], .22), sand = mix(SAND, W[1], .4), rk = L.rock, s = ri * 10 + 2;
+  const back = [coral.fan(400, 430, far(a), s, sand), coral.stag(460, 360, far(b), s + 1, sand), coral.tubes(290, 390, far(d), s + 2, sand), coral.fan(330, 330, far(d), s + 9, sand)];
+  const mid = [coral.fan(290, 320, a, s + 3, SAND), coral.stag(320, 240, b, s + 4, SAND), coral.tubes(210, 270, d, s + 5, SAND), coral.table(330, 180, a, s + 6, SAND), coral.knob(230, 160, b, s + 7, SAND), coral.stag(270, 280, a, s + 8, SAND)];
+  const front = ri ? [coral.brain(430, 290, b, s + 1, rk), coral.knob(320, 220, d, s + 2, rk), coral.tubes(230, 260, a, s + 3, rk), coral.stag(400, 240, d, s + 5, rk), coral.brain(330, 220, a, s + 4, rk)] : [];
+  const R = { ri, y: (ri - 1) * ROW, L, tile: ledgeTile(L, ri), far: farTile(W, ri + 2), back: [], mid: [], front: [], items: [] }, len = ri ? PX.shelves[ri - 1].games.length * GAP : 19 * SG;
+  for (let x = -1500, i = ri; x < len + 1700; x += 330 + r() * 120, i++) R.back.push({ s: back[i % 4], x, y: 6 + r() * 20, k: .85 + r() * .3 });
+  for (let i = -4, j = ri * 2; i < len / GAP + 4; i++, j++) R.mid.push({ s: mid[j % 6], x: (i + .5) * GAP + (r() - .5) * 90, y: 34 + r() * 14, k: ri ? .85 + r() * .3 : .55 + r() * .15 });
+  for (let x = -1400, i = 0; ri && x < len + 1600; x += 430 + r() * 190, i++) R.front.push({ s: front[i % 5], x, y: 275 + r() * 45, k: .85 + r() * .25 });
+  if (ri) { const ped = [coral.brain(330, 200, d, s + 6, SAND), coral.brain(300, 180, a, s + 7, SAND), coral.brain(320, 190, b, s + 8, SAND)]; PX.shelves[ri - 1].games.forEach((g, i) => { const y = -[36, 128, 62, 150, 44, 112, 78][(i + ri * 2) % 7]; R.items.push({ g, i, x: i * GAP, y, h0: [292, 250, 322, 268, 306, 244][(i * 5 + ri) % 6], foc: 0, v: 0, ped: y < -58 ? ped[i % 3] : null }); }); }
+  else R.items = SYS.map((q, i) => ({ s: q, i, x: i * SG, H: 150 + q.count * 9, foc: 0, v: 0, col: lt(q.color, .1), an: [dk(q.color, .12), lt(q.color, .22), lt(q.color, .55), i % 2 ? '#FFE45C' : '#FFF6DC'], gs: PX.gamesOf(q.id).slice(0, 4).map((g, j) => ({ g, j, foc: 0, v: 0 })) }));
+  rows[ri] = R;
+}
+
+// ---- state --------------------------------------------------------------------------------------------------------
+let view = PX.view, from = 'home', shelf = 0, si = 2, gi = 0, act = 0, opt = -1, playT = -1, introT = PX.skipIntro ? 9 : 0, burst = 0;
+const idx = PX.shelves.map(() => 0), favs = new Set(PX.shelves[1].games.map((g) => g.id)), sysGames = () => PX.gamesOf(SYS[si].id);
+const inSys = () => view === 'systems' || view === 'games' || (view === 'details' && from === 'games');
+const game = () => (inSys() ? (view === 'systems' ? null : sysGames()[gi]) : PX.shelves[shelf].games[idx[shelf]]);
+const OPT = (g) => [favs.has(g.id) ? 'Remove from Favorites' : 'Add to Favorites', 'Save states', 'Change the cover', `${g.core} settings`];
+const chev = (d) => `<svg viewBox="0 0 22 22"><path d="M3 ${d > 0 ? 7 : 15}L11 ${d > 0 ? 15 : 7}L19 ${d > 0 ? 7 : 15}" fill="none" stroke="#1B1464" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+let txtTimer, txtNow = '';
+function refresh() {
+  const g = game(), S = SYS[si], det = view === 'details', games = (n) => `${n} ${n === 1 ? 'Game' : 'Games'}`; let h;
+  if (det) h = `<h1>${g.title}</h1><p class="meta"><b>${g.system.name}</b>${g.system.maker}</p>`;
+  else if (view === 'systems') h = `<h1>${S.name}</h1><p class="meta"><b>${S.maker}, ${S.year}</b>${games(S.count)}</p>`;
+  else if (view === 'games') h = g ? `<h1>${g.title}</h1><p class="meta"><b>${S.name}</b>${g.playtime} played</p><p class="way"><b>${games(S.count)}</b></p>` : `<h1>${S.name}</h1><p class="meta"><b>${S.maker}, ${S.year}</b>${games(S.count)}</p><p class="way">No covers here yet.</p>`;
+  else { const n = PX.shelves[shelf + 1], p = PX.shelves[shelf - 1]; h = `<h1>${g.title}</h1><p class="meta"><b>${g.system.name}</b>${g.playtime} played</p><p class="way"><b>${PX.shelves[shelf].name}</b>${n ? `<span data-a="down">${chev(1)}${n.name}</span>` : `<span data-a="up">${chev(-1)}${p.name}</span>`}</p>`; }
+  if (h !== txtNow) { txtNow = h; const e = $('#txt'); e.classList.add('out'); clearTimeout(txtTimer); txtTimer = setTimeout(() => { e.innerHTML = h; e.classList.toggle('det', det); e.classList.remove('out'); }, 130); }
+  if (det) { $('#facts').innerHTML = [['Playtime', g.playtime], ['Last played', g.last], ['Save states', g.states], ['Size', g.size], ['Released', g.year], ['Core', g.core]].map(([a, b]) => `<div><dt>${a}</dt><dd>${b}</dd></div>`).join(''); $('#opts').innerHTML = OPT(g).map((o) => `<div>${o}</div>`).join(''); }
+  $('#acts').classList.toggle('on', det); $('#facts').classList.toggle('on', det && opt < 0); $('#opts').classList.toggle('on', det && opt >= 0);
+  const k = view === 'games' && !g ? [] : [['a', 'A', det ? (opt >= 0 ? 'Choose' : act ? 'Options' : 'Play') : 'Open']]; if (view !== 'home') k.push(['b', 'B', 'Back']); k.push(inSys() ? ['l1', 'L1', 'Home'] : ['r1', 'R1', 'Systems']);
+  const kh = k.map(([a, b, l]) => `<span data-a="${a}"><i>${b}</i>${l}</span>`).join(''), K = $('#keys'); if (K.dataset.h !== kh) { K.dataset.h = kh; K.querySelectorAll('span').forEach((e) => e.remove()); K.insertAdjacentHTML('afterbegin', kh); }
+}
+const nudge = (d) => (cam.x.v += d * 420);
+function input(a) {
+  if (introT < 3) { introT = 3; return; } if (playT >= 0) return;
+  const dx = a === 'right' ? 1 : a === 'left' ? -1 : 0, dy = a === 'down' ? 1 : a === 'up' ? -1 : 0;
+  if (a === 'l1') { view = 'home'; opt = -1; } else if (a === 'r1') { if (!inSys()) view = 'systems'; opt = -1; }
+  else if (view === 'home') {
+    if (dx) { const n = clamp(idx[shelf] + dx, 0, PX.shelves[shelf].games.length - 1); n === idx[shelf] ? nudge(dx) : (idx[shelf] = n, burst = .5); }
+    if (dy) { const n = shelf + dy; if (n < 0) view = 'systems'; else if (n < PX.shelves.length) { shelf = n; burst = .8; } }
+    if (a === 'a') { from = 'home'; view = 'details'; act = 0; }
+  } else if (view === 'systems') {
+    if (dx) { const n = clamp(si + dx, 0, 18); n === si ? nudge(dx) : (si = n, burst = .4); } if (dy > 0 || a === 'b') view = 'home'; if (a === 'a') { view = 'games'; gi = 0; }
+  } else if (view === 'games') {
+    if (dx) { const n = clamp(gi + dx, 0, max(0, sysGames().length - 1)); n === gi ? nudge(dx) : (gi = n); } if (a === 'b' || dy > 0) view = 'systems'; if (a === 'a' && game()) { from = 'games'; view = 'details'; act = 0; }
+  } else if (opt >= 0) {
+    if (dy) opt = clamp(opt + dy, 0, 3); if (a === 'b') opt = -1; if (a === 'a') { if (!opt) { const id = game().id; favs.has(id) ? favs.delete(id) : favs.add(id); } else opt = -1; }
+  } else {
+    if (dx) act = clamp(act + dx, 0, 1); if (a === 'b') view = from; if (a === 'a') { if (act) opt = 0; else { playT = 0; scatter(); } }
+  }
+  refresh();
+}
+
+// ---- camera: springs. A point of the world stands at P(x, y); the reef rises by `slope` to the right --------------
+const spring = (x, k, c) => ({ x, v: 0, k, c, to(t, dt) { const n = dt > .02 ? 2 : 1; for (let i = 0; i < n; i++) { this.v += (this.k * (t - this.x) - this.c * this.v) * dt / n; this.x += this.v * dt / n; } } });
+const cam = { x: spring(0, 62, 12.5), y: spring(0, 44, 12), z: spring(1, 48, 13), ax: spring(1090, 48, 13), ay: spring(890, 48, 13), s: spring(.2, 40, 12), pos: spring(0, 70, 13), g: spring(0, 60, 13), d: spring(0, 48, 13) };
+let W = 1920, H = 1080, EX = 0, hits = [], hero = { x: 1090, y: 620, w: 313, h: 470 };
+const goalCam = () => {
+  const det = view === 'details', it = inSys() ? rows[0].items[si] : rows[shelf + 1].items[idx[shelf]], n = it.gs ? it.gs.length : 0;
+  if (det) { const sys = from === 'games', h = sys ? 440 : FH; return { x: it.x + (sys ? (gi - (n - 1) / 2) * 370 : 0), y: sys ? -ROW - it.H - 40 : rows[shelf + 1].y + it.y, z: (H * .5 + 145) / h, ax: W * .75, ay: H / 2 + 398, s: sys ? .05 : .64 }; }
+  if (view === 'home') return { x: it.x, y: rows[shelf + 1].y + it.y * .45, z: 1, ax: W * .575, ay: H - 208, s: .2 };
+  if (view === 'games') return { x: it.x, y: -ROW - it.H - 40, z: 1.14, ax: W * (n > 1 ? .7 : .68), ay: n ? H - 205 : H * .66, s: .04 };
+  return { x: it.x, y: -ROW, z: 1, ax: W * .62, ay: H - 200, s: .05 };
+};
+const P = (x, y, ry, d = 1) => { const X = cam.ax.x + (x - cam.x.x) * cam.z.x * d; return [X, cam.ay.x + ((ry - cam.y.x) * d + y) * cam.z.x - cam.s.x * (X - cam.ax.x)]; };
+
+// ---- animals ----------------------------------------------------------------------------------------------------------
+const rnd = PX.rng(77), school = (n, sp, L, d) => Array.from({ length: n }, (_, i) => ({ sp: sp === 'anthias' && i % 8 === 0 ? 'male' : sp, x: -160 - rnd() * 620, y: 330 + rnd() * 260, vx: 260, vy: 0, f: 1, ph: rnd() * 9, z: rnd(), L: L * (.82 + rnd() * .36), turn: 0, d }));
+const groups = [school(58, 'anthias', 56, 48), school(5, 'tang', 124, 120), school(2, 'butterfly', 118, 130)], clowns = [{ x: 0, y: 0, vx: 0, vy: 0, f: 1, ph: 0, L: 112, s: 0, next: 0 }, { x: 0, y: 0, vx: 0, vy: 0, f: 1, ph: 2, L: 80, s: 2, next: 1 }];
+const SPOT = [[-.62, .2], [.63, .3], [-.2, .535, 1], [.64, -.05], [-.66, -.12], [.3, .54, 1]];
+let scare = 0; const bubbles = Array.from({ length: 46 }, () => ({ y: -99, r: 0 })); let bi = 0;
+const bubble = (x, y, r) => Object.assign(bubbles[bi++ % 46], { x, y, r, p: rnd() * 9 });
+function scatter() { scare = 1.5; for (const g of groups) for (const f of g) { const a = Math.atan2(f.y - hero.y, f.x - hero.x) + (rnd() - .5) * .5, v = 1300 + rnd() * 700; f.vx = cos(a) * v; f.vy = sin(a) * v; } }
+function swim(dt, sx, sy) {
+  const tzx = view === 'details' ? 1010 : 900, tzy = view === 'details' ? 1400 : 500 + EX, hx = hero.x, hy = hero.y;
+  groups.forEach((g, gi) => {
+    let gx, gy; const t = T;
+    if (gi === 0) { const a = t * .42, s = sin(a); gx = hx + s * (view === 'details' ? 330 : 500); gy = hy - 90 + sin(a * 2 + .6) * 190 + (s < 0 ? 120 * -s : -60 * s); if (introT < 2.4) { gx = -100 + introT * 1050; gy = H * .5 + sin(introT * 3) * 160; } }
+    else if (gi === 1) { gx = lerp(hx + 120, W + 60, .5 + .5 * sin(t * .19)); gy = 210 + 90 * sin(t * .31); } else { gx = W - 210 + 150 * sin(t * .23); gy = hy + 20 + 110 * sin(t * .37); }
+    for (const f of g) {
+      f.x += sx * .8; f.y += sy * .42; let ax = 0, ay = 0, n = 0, cx = 0, cy = 0, mx = 0, my = 0;
+      for (const o of g) { if (o === f) continue; const dx = o.x - f.x, dy = o.y - f.y, q = dx * dx + dy * dy, R = f.d; if (q < R * R) { const l = Math.sqrt(q) + .1; ax -= dx / l * (R - l) * 22; ay -= dy / l * (R - l) * 26; } if (q < 26000) { n++; cx += dx; cy += dy; mx += o.vx; my += o.vy; } }
+      if (n) { ax += cx / n * 1.6 + (mx / n - f.vx) * 1.5; ay += cy / n * 1.6 + (my / n - f.vy) * 1.5; }
+      const dx = gx - f.x, dy = gy - f.y, dl = hypot(dx, dy) + 1, pull = scare > .5 ? 0 : 420; ax += dx / dl * pull * min(1, dl / 160); ay += dy / dl * pull * min(1, dl / 160);
+      const ex = (f.x - hx) / (hero.w / 2 + 105), ey = (f.y - hy) / (hero.h / 2 + 95), e = hypot(ex, ey); if (e < 1.35) { const q = (1.35 - e) * 3600; ax += ex / (e + .01) * q; ay += ey / (e + .01) * q; }
+      if (f.x < tzx + 60 && f.y < tzy + 50 && introT > 3) { const r = tzx + 60 - f.x, b = tzy + 50 - f.y; if (r < b) ax += 900 + r * 5; else ay += 900 + b * 5; } if (f.y < 200) ay += (200 - f.y) * 16;
+      f.vx += ax * dt; f.vy += ay * dt; const sp = hypot(f.vx, f.vy) + .01, top = scare > 0 ? 2200 : (gi ? 120 : 215) + burst * 240 + max(0, dl - 380) * 1.1, lo = gi ? 45 : 85, k = sp > top ? lerp(sp, top, min(1, dt * 7)) / sp : sp < lo ? lo / sp : 1; f.vx *= k; f.vy *= k;
+      f.vy *= 1 - dt * .9; f.x += f.vx * dt; f.y += f.vy * dt; const F = f.vx > 18 ? 1 : f.vx < -18 ? -1 : Math.sign(f.f) || 1, was = f.f; f.f = PX.follow(f.f, F, gi ? 5 : 8, dt); f.turn = PX.follow(f.turn, clamp((f.f - was) * 3, -.25, .25), 6, dt); f.ph += (5 + sp * .042) * dt; f.v = sp;
+    }
+  });
+  clowns.forEach((f, i) => { // they live in the focused anemone and come along when it changes
+    if (T > f.next) { f.s = (f.s + 1 + ((rnd() * 4) | 0)) % 6; f.next = T + 1.8 + rnd() * 2.2; } f.x += sx; f.y += sy * .7;
+    const s = SPOT[f.s], tx = hx + s[0] * hero.w + sin(T * 1.3 + i * 2) * 9, ty = hy + s[1] * hero.h + sin(T * 1.9 + i) * 8, d = hypot(tx - f.x, ty - f.y), v = min(d * 3.4, 230 + max(0, d - 260) * 5); const vx = (tx - f.x) / (d + .1) * v, vy = (ty - f.y) / (d + .1) * v; f.vx = PX.follow(f.vx, vx, 7, dt); f.vy = PX.follow(f.vy, vy, 7, dt); f.x += f.vx * dt; f.y += f.vy * dt;
+    const F = abs(f.vx) > 26 ? Math.sign(f.vx) : s[0] < 0 ? 1 : -1; f.f = PX.follow(f.f, F, 8, dt); f.ph += (7 + hypot(f.vx, f.vy) * .05) * dt; });
+}
+const drawFish = (c, f, k = 1) => fish(c, f.sp || 'clown', f.x, f.y, f.L * k, f.f, clamp(Math.atan2(f.vy, abs(f.vx) + 60), -.7, .7) * (f.f < 0 ? -1 : 1), f.ph, .1 + min(.05, (f.v || 60) * .0001), f.turn || 0);
+let tur = { t: PX.reduce ? 6 : -7 };
+
+// ---- buttons: a sea-worn slab that puts out tentacles when focused -----------------------------------------------------
+const btn = [{ o: 0 }, { o: 0 }, { o: 0 }];
+function slab(c, x, y, w, h, o, col, an) {
+  const at = (a) => { const ca = cos(a), sa = sin(a), q = .42; return [x + w / 2 + Math.sign(ca) * Math.pow(abs(ca), q) * w / 2, y + h / 2 + Math.sign(sa) * Math.pow(abs(sa), q) * h / 2]; }, n = Math.round((w + h) / 11);
+  if (o > .02) { const l = layer(), l2 = layer(), per = 2 * (w + h); for (let i = 0; i < n; i++) { let q = i / n * per, X, Y, a; if (q < w) { X = x + q; Y = y; a = -PI / 2 + (q / w - .5) * .9; } else if ((q -= w) < h) { X = x + w; Y = y + q; a = (q / h - .5) * 1.2; } else if ((q -= h) < w) { X = x + w - q; Y = y + h; a = PI / 2 + (q / w - .5) * .9; } else { q -= w; X = x; Y = y + h - q; a = PI + (q / h - .5) * 1.2; } X = lerp(X, x + w / 2, .05); Y = lerp(Y, y + h / 2, .12); tent(i % 2 ? l : l2, X, Y, a, o * (i % 2 ? 40 : 30), 14, i * 1.7, .5); } paint(c, l, an, 14, 0); paint(c, l2, an, 14, 1); }
+  const p = [], p2 = []; for (let i = 0; i < 40; i++) { const q = at(i / 40 * TAU), k = 1 + .012 * sin(i * .9 + w); p.push([x + w / 2 + (q[0] - x - w / 2) * k, y + h / 2 + (q[1] - y - h / 2) * k]); p2.push([lerp(q[0], x + w / 2, .012), lerp(q[1], y, .1)]); } fill(c, dk(col, .24), p); fill(c, col, p2);
+}
+
+// ---- the mark: an anemone from above with one brain-coral groove, a P ----------------------------------------------------
+const GROOVE = new Path2D('M-20 37V-16Q-20 -36 1 -36Q26 -36 26 -13Q26 9 4 9Q-3 9 -3 0V-4Q-3 -13 4 -13');
+function mark(c, x, y, k, o) {
+  const l = layer(), l2 = layer(); for (let i = 0; i < 22; i++) { const a = i / 22 * TAU; tent(i % 2 ? l : l2, x + cos(a) * 46 * k, y + sin(a) * 46 * k, a, (14 + (i % 2 ? 36 : 28) * o) * k, 15 * k, i * 2, .4); } const an = ['#F0561C', '#FF8B2E', '#FFC04D', '#FFF08A']; paint(c, l, an, 15 * k, 0); paint(c, l2, an, 15 * k, 1);
+  c.fillStyle = '#C92362'; c.beginPath(); dot(c, x + 2 * k, y + 3 * k, 61 * k); c.fill(); c.fillStyle = '#FF4F7F'; c.beginPath(); dot(c, x, y, 58 * k); c.fill(); c.save(); c.translate(x - 2 * k, y - 1 * k); c.scale(k, k); c.lineCap = c.lineJoin = 'round'; c.strokeStyle = '#B81C58'; c.lineWidth = 17; c.stroke(GROOVE); c.strokeStyle = SAND; c.lineWidth = 11; c.stroke(GROOVE); c.restore();
+}
+
+// ---- frame -------------------------------------------------------------------------------------------------------------------
+const el = $('#reef'), c = el.getContext('2d'); let ratio = 1;
+function size() { ratio = min(devicePixelRatio || 1, 1.25); el.width = innerWidth * ratio; el.height = innerHeight * ratio; W = innerWidth / PX.u; H = innerHeight / PX.u; EX = (H - 1080) * .5; document.documentElement.style.setProperty('--ex', EX / 10 + 'rem'); const w = $('#water'); w.width = innerWidth / 2; w.height = innerHeight / 2; elC.width = W / 2.5; elC.height = H / 2.5; }
+const put = (s, x, y, k) => { if (x + s.w * k / 2 < 0 || x - s.w * k / 2 > W || y - s.h * k > H || y < 0) return; c.drawImage(s.el, x - s.w * k / 2, y - (s.h - 10) * k, s.w * k, s.h * k); };
+const strip = (s, ry, y, d, zk) => { const z = zk, w = TW * z, X0 = cam.ax.x - cam.x.x * cam.z.x * d; let x = X0 + Math.floor(-X0 / w) * w; for (; x < W; x += w - .5) { const Y = cam.ay.x + (ry - cam.y.x) * cam.z.x * d + y * z - cam.s.x * (x - cam.ax.x); c.save(); c.transform(z, -cam.s.x * z, 0, z, x, Y); c.drawImage(s.el, 0, 0, s.w, s.h); c.restore(); } };
+const caustic = (a) => { c.globalCompositeOperation = 'source-atop'; c.globalAlpha = a; c.drawImage(elC, 0, 0, W, H); c.globalAlpha = 1; c.globalCompositeOperation = 'source-over'; };
+const hit = (x, y, w, h, on, foc, go) => hits.push({ x, y, w, h, on, foc, go });
+
+function drawShelf(R) {
+  const z = cam.z.x, det = cam.d.x, cur = !inSys() && R.ri === shelf + 1, list = [];
+  for (const it of R.items) {
+    const x = it.x + clamp(it.i - (cur ? cam.pos.x : idx[R.ri - 1]), -1, 1) * 74, [X, Y] = P(x, it.y, R.y); if (it.ped) { const [px, py] = P(x, 30, R.y); put(it.ped, px, py, z * ((30 - it.y) / 200 + .12)); }
+    if (X > -400 && X < W + 400 && Y > -300 && Y < H + 700) list.push({ it, X, Y });
+  }
+  list.sort((a, b) => a.it.foc - b.it.foc);
+  for (const { it, X, Y } of list) {
+    const f = it.foc, h = lerp(it.h0, FH, f) * z, w = h * 500 / 740, on = cur && it.i === idx[shelf], sq = playT >= 0 ? 1 - .75 * ease(playT / .22) * (1 - ease((playT - 1.5) / .4)) : 1, rot = sin(T * .8 + it.i * 2) * .012 - cam.x.v * .000035 * (1 - f * .5), col = R.L.an, o = f * sq;
+    anemone(c, X, Y, w, h, o, col, it.i + 3, 'back', (30 - it.y > 90 ? 26 : 62) * z); if (on) clowns.forEach((q) => SPOT[q.s][2] || drawFish(c, q, lerp(1, 1.5, det)));
+    cover(c, it.g, X, Y, h, rot); if (on) { hero = { x: X, y: Y - h / 2, w, h }; clowns.forEach((q) => SPOT[q.s][2] && drawFish(c, q, lerp(1, 1.5, det))); } anemone(c, X, Y, w, h, o, col, it.i + 40, 'front');
+    if (view === 'home' && R.ri === shelf + 1) hit(X - w / 2, Y - h, w, h, on, () => { idx[shelf] = it.i; burst = .4; }, 'a');
+  }
+}
+function drawSystems(R) {
+  const z = cam.z.x, G = cam.g.x, cur = inSys(), list = R.items.map((it) => { const [X, Y] = P(it.x + clamp(it.i - si, -1, 1) * (66 + G * 170), 34, R.y); return { it, X, Y }; }).filter((q) => q.X > -300 && q.X < W + 300).sort((a, b) => a.it.foc - b.it.foc);
+  for (const { it, X, Y } of list) {
+    const f = it.foc, on = it.i === si, ht = (it.H * (1 - (on ? 0 : .72 * clamp(G, 0, 1))) + f * 40) * z, r1 = (47 + (it.i * 37 % 13) + f * 16) * z, lean = sin(T * .7 + it.i) * 5 * z + ((it.i * 53) % 21 - 10) * z * (1 - f), mx = X + lean, my = Y - 34 * z - ht, wide = [0, .28, .12][it.i % 3];
+    for (const s of it.i % 2 ? [-1] : [1, -1]) tube(c, X + s * 20 * z, Y, X + s * r1 * 1.35, Y - 30 * z - ht * (s > 0 ? .42 : .3), r1 * .34, r1 * .46, mix(it.col, '#43127A', .12)); 
+    tube(c, X, Y, mx, my, r1 * .74, r1, it.col, wide); c.fillStyle = SAND; c.beginPath(); c.ellipse(X, Y + 6 * z, r1 * 1.5, 15 * z, 0, PI, TAU); c.ellipse(X, Y + 6 * z, r1 * 1.5, 5 * z, 0, 0, PI); c.fill();
+    if (f > .02) { // the polyp opens and holds up the System's covers
+      const n = it.gs.length, l = layer(), l2 = layer(), reach = n ? 1 - .2 * G : 1 + .5 * G; for (let i = 0; i < 17; i++) { const q = i / 16; tent(i % 2 ? l : l2, mx + lerp(-.72, .72, q) * r1, my, lerp(188, 352, q) * PI / 180, f * (96 + (i * 29 % 40)) * z * reach, 21 * z, i * 1.9, .45); } paint(c, l, it.an, 21 * z, 0); paint(c, l2, it.an, 21 * z, 1);
+      it.gs.slice().sort((a, b) => a.foc - b.foc).forEach((q) => { const u = q.j - (n - 1) / 2, h = f * lerp(252, lerp(300, 440, q.foc), G) * z, w = h * .676, x = mx + u * lerp(118, 370, G) * z * f, y = my + lerp(4, -6 - abs(u) * 20, G) * z, o = q.foc * G; if (G > .05) anemone(c, x, y, w, h, o * (playT >= 0 ? .3 : 1), it.an, q.j + 5, 'back', 24 * z); if (on && q.j === gi) clowns.forEach((k) => SPOT[k.s][2] || (G > .5 && drawFish(c, k, lerp(1, 1.5, cam.d.x)))); cover(c, q.g, x, y, h, lerp(u * .16, 0, G) + sin(T * .8 + q.j * 2) * .012);
+        if (G > .05) anemone(c, x, y, w, h, o, it.an, q.j + 50, 'front'); if (on && q.j === gi) hero = { x, y: y - h / 2, w, h }; if (view === 'games') hit(x - w / 2, y - h, w, h, q.j === gi, () => (gi = q.j), 'a'); });
+      if (on && !n) hero = { x: mx, y: my - 60, w: 200, h: 260 };
+      const l3 = layer(); for (let i = 0; i < 11; i++) { const q = i / 10; tent(l3, mx + lerp(-.95, .95, q) * r1, my + 6 * z + sin(q * PI) * r1 * .28, lerp(178, 362, q) * PI / 180, f * (30 + abs(q - .5) * 76) * z, 21 * z, i * 2.3, .4, (q - .5) * 1.5); } paint(c, l3, it.an, 21 * z, 1);
+    }
+    c.globalAlpha = clamp(1 - cam.d.x * 2, 0, 1) * (on ? 1 : clamp(1 - G * 1.6, 0, 1)); if (c.globalAlpha > .02) { c.fillStyle = INK; c.textAlign = 'center'; c.font = `700 ${lerp(23, 31, f) * lerp(1, z, .5)}px Gabarito`; c.fillText(it.s.name, X, Y + 74 * z); } c.globalAlpha = 1;
+    if (view === 'systems') hit(X - SG / 2, my - (on ? 230 : 20), SG, ht + 150 + (on ? 230 : 0), on, () => (si = it.i), 'a');
+  }
+}
+
+function frame(dt, now) {
+  const slow = PX.reduce ? .15 : 1; T += dt * slow; introT = min(9, introT + dt); burst = max(0, burst - dt); scare = max(0, scare - dt); hits = [];
+  if (playT >= 0) { playT += dt; if (playT > 2.1) { playT = -1; } } document.body.className = introT < 2.5 ? 'intro' : playT >= .1 && playT < 1.75 ? 'dive' : '';
+  // springs
+  const g = goalCam(), px = cam.x.x, py = cam.y.x, pax = cam.ax.x, pay = cam.ay.x; for (const k of ['x', 'y', 'z', 'ax', 'ay']) cam[k].to(g[k], dt); cam.s.to(g.s, dt); cam.pos.to(idx[shelf], dt); cam.g.to(view === 'games' || (view === 'details' && from === 'games') ? 1 : 0, dt); cam.d.to(view === 'details' ? 1 : 0, dt);
+  const e = ease((introT - 1.75) / 1.15), y0 = cam.y.x; if (introT < 3) cam.y.x = y0 - 1050 * (1 - e);
+  const foc = (it, on) => { it.v += (95 * (on - it.foc) - 13.5 * it.v) * dt; it.foc += it.v * dt; };
+  for (const R of rows) if (R) for (const it of R.items) { foc(it, +(R.ri ? !inSys() && R.ri === shelf + 1 && it.i === idx[shelf] && introT > 2.2 : inSys() && it.i === si)); if (it.gs) for (const q of it.gs) foc(q, +(inSys() && view !== 'systems' && it.i === si && q.j === gi)); }
+  const sx = -(cam.x.x - px) * cam.z.x + cam.ax.x - pax, sy = introT < 3.1 ? 0 : -(cam.y.x - py) * cam.z.x + cam.ay.x - pay; swim(dt * (PX.reduce ? .4 : 1), sx, sy);
+
+  // water
+  const depth = clamp(cam.y.x / ROW + 1, 0, 4), di = min(3, depth | 0), wt = [0, 1].map((i) => rgb(mix(WATER[di][i], WATER[di + 1][i], depth - di)).map((v) => v / 255)), wx = cam.x.x / 1080, surf = (cam.ay.x + (-ROW - 745 - cam.y.x) * cam.z.x) / H, top = min(surf, .098);
+  for (const [gl, u, el2] of [[glW, uW, $('#water')], [glC, uC, elC]]) { gl.viewport(0, 0, el2.width, el2.height); gl.uniform2f(u.r, el2.width, el2.height); gl.uniform2f(u.o, gl === glW ? wx * .3 : wx, cam.y.x / 1080 % 40); gl.uniform1f(u.t, T); gl.uniform1f(u.z, cam.z.x); gl.uniform1f(u.s, introT < 3 ? -1 : top); gl.uniform3fv(u.a, wt[0]); gl.uniform3fv(u.b, wt[1]); gl.drawArrays(gl.TRIANGLES, 0, 3); }
+
+  c.setTransform(PX.u * ratio, 0, 0, PX.u * ratio, 0, 0); c.clearRect(0, 0, W, H);
+  const seen = rows.filter((R) => R && (introT > 3.1 || R.ri === 1) && cam.ay.x + (R.y - cam.y.x) * cam.z.x < H + 1000 && cam.ay.x + (R.y + TH - cam.y.x) * cam.z.x > -500), zf = lerp(1, cam.z.x, .5), z = cam.z.x;
+  // the turtle comes in from the right and dives behind the reef
+  tur.t += dt * slow; if (tur.t > 26) tur.t = -12; if (tur.t > 0 && introT > 3 && view !== 'details') { const q = tur.t / 17, x = lerp(W + 260, W * .22, q), y = 270 + Math.pow(max(0, q), 1.6) * (H - 260) + sin(T * 1.8) * 9; if (q < 1.05) turtle(c, x, y, 330, -1, .08 + q * .5, T * 2.1); }
+  for (const R of seen) for (const b of R.back) { const [X, Y] = P(b.x, b.y - 26, R.y, .8); put(b.s, X, Y, b.k * zf * 1.02); }
+  groups[1].forEach((f) => drawFish(c, f));
+  for (const R of seen) { strip(R.tile, R.y, 0, 1, z); for (const b of R.mid) { const [X, Y] = P(b.x, b.y, R.y); put(b.s, X, Y, b.k * z * (R.ri ? 1 : 1 - .5 * clamp(cam.g.x, 0, 1))); } }
+  caustic(.42); c.globalCompositeOperation = 'destination-over'; for (const R of seen) strip(R.far, R.y, -215, .3, zf); c.globalCompositeOperation = 'source-over'; // the far reef goes behind, without caustics: calm water for the words
+  groups[2].forEach((f) => drawFish(c, f)); groups[0].forEach((f) => f.z < .5 && drawFish(c, f, .86));
+  for (const R of seen) R.ri ? drawShelf(R) : drawSystems(R);
+  groups[0].forEach((f) => f.z >= .5 && drawFish(c, f, 1.08));
+  for (const R of seen) for (const b of R.front) { const [X, Y] = P(b.x, b.y, R.y, 1.16); put(b.s, X, Y, b.k * z); }
+  caustic(.13);
+  // buttons
+  if (cam.d.x > .02) { const D = clamp(cam.d.x, 0, 1), by = 495 + EX, a = [[90, by, 260, 104, view === 'details' && opt < 0 && act === 0, '#FFCB2E'], [410, by, 260, 104, view === 'details' && opt < 0 && act === 1, SAND]], an = LEDGE[2].an; c.globalAlpha = playT >= 0 ? clamp(1 - playT * 6, 0, 1) + clamp((playT - 1.75) * 4, 0, 1) : D * D; a.forEach((q, i) => { btn[i].o = PX.follow(btn[i].o, +q[4], 11, dt); slab(c, q[0], q[1] + (1 - D) * 40, q[2], q[3], btn[i].o, q[5], an); if (view === 'details' && opt < 0) hit(q[0], q[1], q[2], q[3], act === i, () => (act = i), 'a'); });
+    btn[2].o = PX.follow(btn[2].o, +(opt >= 0), 12, dt); if (btn[2].o > .03) { btn[2].y = PX.follow(btn[2].y ?? 0, max(0, opt), 16, dt); slab(c, 90, 665 + EX * 1.5 + btn[2].y * 78, 430, 58, btn[2].o * .5, '#FFCB2E', an); for (let i = 0; i < 4 && opt >= 0; i++) hit(90, 665 + EX * 1.5 + i * 78, 430, 58, opt === i, () => (opt = i), 'a'); } c.globalAlpha = 1; }
+  // Play: the anemone closes, the cover comes at you, bubbles, and back
+  if (playT >= 0 && game()) { const q = ease((playT - .2) / .55) - ease((playT - 1.4) / .55); if (q > 0) { const h = lerp(hero.h, max(W, H) * 1.72, q * q); cover(c, game(), lerp(hero.x, W / 2, q), lerp(hero.y, H / 2, q) + h / 2, h, sin(q * PI) * -.05); } if (playT < 1.2 && !PX.reduce) for (let i = 0; i < 2; i++) bubble(rnd() * W, H + 30 + rnd() * 90, 10 + rnd() * rnd() * 60); }
+  else if (rnd() < dt * .8) bubble(hero.x + (rnd() - .5) * hero.w * 1.3, hero.y + hero.h * .5, 4 + rnd() * 8);
+  c.lineWidth = 3; for (const b of bubbles) if (b.y > -80) { b.y -= (90 + b.r * (playT >= 0 ? 34 : 5)) * dt; const x = b.x + sin(T * 3 + b.p) * b.r * .5; c.fillStyle = '#E4FFFA55'; c.strokeStyle = '#F4FFFC'; c.beginPath(); c.arc(x, b.y, b.r, 0, TAU); c.fill(); c.stroke(); c.beginPath(); c.arc(x, b.y, b.r * .62, 3.5, 4.5); c.stroke(); }
+  // the logo opens in the middle, then swims to its corner
+  const lk = lerp(1.18, .35, e), lx = lerp((W - 1010 * 1.18) / 2, 84, e), ly = lerp(H * .4 - 100, 34, e); $('#lock').style.transform = `translate(${lx * PX.u}px,${ly * PX.u}px) scale(${lk})`;
+  if (document.body.className !== 'dive') mark(c, lx + 98 * lk, ly + 87 * lk, lk * (introT < 1 ? .5 + .5 * ease(introT / .5) : 1), introT < 1.4 ? clamp(1.25 * ease((introT - .15) / .7), 0, 1.25) : 1);
+  cam.y.x = y0;
+}
+
+// ---- start ----------------------------------------------------------------------------------------------------------------------
+$('#lock').innerHTML = [...'Panthalassa'].map((l, i) => `<span style="--i:${i}">${l}</span>`).join(''); $('#keys').innerHTML = '<time></time>'; PX.clock($('#keys time')); if (introT < 3) document.body.className = 'intro';
+size(); addEventListener('resize', size);
+let lastHover = 0; const over = (e) => { const x = e.clientX / PX.u, y = e.clientY / PX.u; return hits.slice().reverse().find((h) => x > h.x && x < h.x + h.w && y > h.y && y < h.y + h.h); };
+addEventListener('mousemove', (e) => { const h = over(e); document.body.style.cursor = h ? 'pointer' : ''; if (h && !h.on && playT < 0 && performance.now() - lastHover > 520) { lastHover = performance.now(); h.foc(); refresh(); } });
+addEventListener('click', (e) => { const k = e.target.closest('[data-a]'); if (introT < 3 || k) return input(k ? k.dataset.a : 'a'); const h = over(e); if (h) { h.foc(); input(h.go); } });
+Promise.all([document.fonts.load('400 40px Caprasimo'), document.fonts.load('700 40px Gabarito'), document.fonts.load('500 40px Gabarito'), ...PX.games.map(loadCover)]).then(() => {
+  for (let i = 0; i < 5; i++) build(i);
+  const g = goalCam(); for (const k of ['x', 'y', 'z', 'ax', 'ay', 's']) cam[k].x = g[k]; cam.d.x = +(view === 'details'); refresh(); PX.input(input); PX.loop(frame);
+});
+</script>
+</body>
+</html>

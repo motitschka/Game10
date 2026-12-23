@@ -1,0 +1,690 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Panthalassa: Tideline</title>
+<!-- Air above, water below, one line between them. The line is a real 1D wave equation (gravity plus capillary term) and
+     everything answers to it: covers float in it, drips hit it, its curvature bends the light shafts, its height is the Shelf.
+     One rule carries the interface: whatever has the focus is in the air. Underwater, the focus is a pocket of air.
+     Palette follows the clock (?hour=0-24 forces it). Dusk: rose #CC929A, apricot #F3B592, straw #FFE3AC over sea #84A99E,
+     #2A6072, #17364F. Font: Tenor Sans in exactly two sizes, 88 and 26 px; the logo is a drawing, not a third size.
+     SDL3: the wave is 480 floats on the CPU. Three small shaders (field, refracted quad, buoy) do the picture; the rest is quads. -->
+<script src="shared/core.js"></script>
+<style>
+@font-face{font-family:"Tenor Sans";src:url("fonts/tenor-sans-400-latin.woff2") format("woff2")}
+:root{--ink:#17242f;--foam:#f4fbf7;--air:#ffe3ac}
+*{box-sizing:border-box;margin:0}
+html,body{height:100%;overflow:hidden;background:#f3b592;font:400 2.6rem/1 "Tenor Sans",sans-serif;color:var(--foam);cursor:default;user-select:none}
+#sea{position:absolute;inset:0;width:100%;height:100%;display:block}
+#ui{position:absolute;inset:0;opacity:0;transition:opacity .22s;pointer-events:none}
+#ui.on{opacity:1;transition-duration:.9s}
+#clock{position:absolute;right:9rem;top:6.6rem;color:var(--ink)}
+#keys{position:absolute;left:9rem;bottom:5.4rem;display:flex;gap:5.2rem}
+button{font:inherit;color:inherit;background:none;border:0;padding:0;cursor:pointer;pointer-events:auto;white-space:nowrap}
+#keys button{display:flex;align-items:center;gap:1.4rem}
+#keys i{font-style:normal;height:4.4rem;min-width:4.4rem;display:grid;place-items:center;border:.2rem solid var(--foam);border-radius:50%;padding-top:.2rem}
+#keys i.s{border-radius:1.7rem 1.7rem .4rem .4rem;padding:.2rem 1rem 0}
+#keys i.s+i.s{margin-left:-.6rem}
+#more{position:absolute;left:86rem;opacity:0;transition:opacity .25s;visibility:hidden}
+#more.on{opacity:1;visibility:visible;transition:opacity .7s .45s}
+#more dl{display:grid;grid-template-columns:19rem auto;row-gap:1.9rem}
+#acts{position:relative;display:flex;gap:12rem;margin-top:9.4rem;padding-left:5.9rem;height:4rem;align-items:center}
+#acts svg{position:absolute;left:0;top:0;overflow:visible;width:1px;height:1px;pointer-events:none}
+#acts path{fill:var(--air)}
+#acts button{position:relative;transition:color .2s;pointer-events:none}
+#more.on #acts button{pointer-events:auto}
+#acts button.on{color:var(--ink)}
+#live{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+</style>
+</head>
+<body>
+<canvas id="sea"></canvas>
+<div id="ui">
+  <div id="clock"></div>
+  <div id="more"><dl></dl><div id="acts"><svg><path/></svg></div></div>
+  <div id="keys"></div>
+</div>
+<div id="live" aria-live="polite"></div>
+<script>
+(async () => {
+'use strict';
+const $ = (s) => document.querySelector(s);
+const { lerp, clamp, follow } = PX;
+const BIG = 88, SMALL = 26;                       // the only two text sizes, in design pixels
+const calm = PX.reduce ? 0.25 : 1;
+const smooth = (a, b, v) => { v = clamp((v - a) / (b - a), 0, 1); return v * v * (3 - 2 * v); };
+await document.fonts.load('20px "Tenor Sans"');
+
+// ---- light by the clock: air top, middle, low; sun, rim; water top, middle, deep; altitude, disc size ----
+const NIGHT = ['#16283f', '#294661', '#4b6a85', '#f4f1de', '#dcebf0', '#3f697c', '#17394f', '#0b2136', 0.22, 58];
+const SKIES = [
+  [0, ...NIGHT], [5, ...NIGHT],
+  [6, '#9fb8d0', '#dccad2', '#fbe0cc', '#fff4de', '#fffdf6', '#93b9b8', '#3a7383', '#1d4a61', 0.02, 104],
+  [9, '#a9d3e8', '#d0e9ec', '#f7f7e8', '#fffef0', '#ffffff', '#76c6c0', '#1b788c', '#0c5170', 0.55, 88],
+  [12, '#86c9e4', '#bce5ea', '#f2faee', '#fffff4', '#ffffff', '#62d0c2', '#0d768b', '#064a68', 1, 84],
+  [15, '#9ccadb', '#dde7d6', '#fdefc8', '#fffbe2', '#ffffff', '#7ec4b2', '#1d7484', '#0d4961', 0.5, 92],
+  [17, '#cc929a', '#f3b592', '#ffe3ac', '#fff6d8', '#fffaea', '#84a99e', '#2a6072', '#17364f', 0, 112],
+  [18.3, '#98829f', '#e79f8c', '#ffcb90', '#ffe9c0', '#fff1dc', '#7f9396', '#2d5068', '#172e48', -0.06, 118],
+  [18.8, '#98829f', '#e79f8c', '#ffcb90', '#ffe9c0', '#fff1dc', '#7f9396', '#2d5068', '#172e48', -0.1, 118],
+  [19.3, '#2b4163', '#4d5c7e', '#74678a', '#f4f1de', '#e6e4ea', '#54708a', '#1f3f59', '#10273f', 0.2, 58],
+  [21, ...NIGHT], [24, ...NIGHT],
+];
+const rgb = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16) / 255);
+const css = (c) => `rgb(${c.map((v) => Math.round(v * 255))})`;
+const lum = (c) => { const f = c.map((v) => (v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4)); return 0.2126 * f[0] + 0.7152 * f[1] + 0.0722 * f[2]; };
+const forced = parseFloat(new URLSearchParams(location.search).get('hour'));
+const DARK = rgb('#14202b'), FOAM = rgb('#f4fbf7');
+let sky;
+const setSky = () => {
+  const d = new Date();
+  const h = Number.isFinite(forced) ? ((forced % 24) + 24) % 24 : d.getHours() + d.getMinutes() / 60;
+  const i = SKIES.findIndex((s) => s[0] > h) - 1;
+  const [a, b] = [SKIES[i], SKIES[i + 1]], t = (h - a[0]) / (b[0] - a[0]);
+  const c = [1, 2, 3, 4, 5, 6, 7, 8].map((k) => { const p = rgb(a[k]), q = rgb(b[k]); return p.map((v, j) => lerp(v, q[j], t)); });
+  sky = { c, alt: lerp(a[9], b[9], t), r: lerp(a[10], b[10], t) };
+  const worst = (ink) => Math.min(...c.slice(0, 3).map((k) => { const x = lum(k) + 0.05, y = lum(ink) + 0.05; return Math.max(x / y, y / x); }));
+  sky.ink = worst(DARK) >= worst(FOAM) ? DARK : FOAM;
+  const st = document.documentElement.style;
+  st.setProperty('--ink', css(sky.ink)); st.setProperty('--air', css(c[2]));
+};
+setSky();
+setInterval(setSky, 30000);
+
+// ---- WebGL -------------------------------------------------------------------------------------------------
+const cv = $('#sea');
+const gl = cv.getContext('webgl2', { alpha: false, antialias: false, powerPreference: 'high-performance' });
+gl.getExtension('EXT_color_buffer_float');
+const HEAD = `#version 300 es
+precision highp float; precision highp int;
+uniform vec2 R; uniform float T, PU, X0, DX, LV, SEA; uniform sampler2D SF;
+uniform vec3 A0, A1, A2, SU, RI, W0, W1, W2;`;
+const LIB = `
+in vec2 P; out vec4 O;
+vec2 at(int i){ return texelFetch(SF, ivec2(clamp(i, 0, 479), 0), 0).xy; }
+vec2 surf(float x){ float f = (x - X0) / DX; float i = floor(f + .5), t = f - i; int n = int(i);
+  return at(n - 1) * .5 * (.5 - t) * (.5 - t) + at(n) * (.75 - t * t) + at(n + 1) * .5 * (.5 + t) * (.5 + t); }
+vec3 air(float y, float hor){ float k = clamp(y / hor, 0., 1.); return k < .55 ? mix(A0, A1, smoothstep(0., .62, k)) : mix(mix(A0, A1, smoothstep(0., .62, k)), A2, smoothstep(.5, 1., k)); }
+vec3 water(float d){ vec3 c = mix(W0, W1, 1. - exp(-max(d, 0.) / 34.)); return mix(c, W2, smoothstep(40., 760., d)); }
+vec3 rim(vec3 c, float d){                       // the line itself: light on the skin, shade right under it
+  c = mix(c, W1, .34 * exp(-abs(d - 4.) / 3.) * step(0., d) * (1. - SEA));
+  return mix(c, RI, (1. - smoothstep(1.1, 1.1 + 1.6 * PU, abs(d))) * mix(.96, .5, SEA)); }`;
+const QUAD = `uniform vec4 Q; out vec2 P;
+void main(){ vec2 k = vec2(gl_VertexID & 1, gl_VertexID >> 1); P = mix(Q.xy, Q.zw, k); vec2 c = P / R * 2. - 1.; gl_Position = vec4(c.x, -c.y, 0., 1.); }`;
+
+const FIELD = `
+uniform vec3 SUN; uniform float SHAFT, CAM; uniform vec2 RING;
+float hash(vec2 p){ return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
+vec3 heaven(vec2 p){
+  vec3 c = air(p.y, max(LV, R.y * .42));
+  float r = length((p - SUN.xy) * vec2(1., 1.12)) / SUN.z;
+  c = mix(c, SU, .55 * exp(-r * r * .10) * .55 + .28 * exp(-r * .8));
+  return mix(c, SU, 1. - smoothstep(1. - .02, 1. + .012, length(p - SUN.xy) / SUN.z));
+}
+void main(){
+  vec2 s = surf(P.x); float d = P.y - s.x;
+  // far edge of the surface, a little higher: the strip between is the top of the water seen at a grazing angle
+  float far = LV + (surf(P.x * .82 + 160.).x - LV) * .55 - 9. * (1. - SEA);
+  vec3 c;
+  if (d < 0.) {
+    c = heaven(P);
+    float sh = smoothstep(-PU, PU, P.y - far) * (1. - SEA);
+    c = mix(c, mix(W0, A2, .5 + .25 * sin(P.x * .013 + T * .4)), sh * .8);
+    c = mix(c, RI, (1. - smoothstep(.5, .5 + 1.5 * PU, abs(P.y - far))) * .55 * (1. - SEA));
+  } else {
+    vec3 v = vec3(0.), pl = vec3(0.);
+    if (SEA < .999) {
+      v = water(d);
+      // the drowned half of the sun, broken by the surface
+      vec2 q = vec2(P.x + sin(P.y * .09 - T * 1.6) * (3. + d * .10) + (s.x - LV) * 2., P.y - d * .28);
+      v = mix(v, SU, (1. - smoothstep(.93, 1.05, length(q - SUN.xy) / SUN.z)) * .5 * exp(-d / 70.));
+      v += SU * .20 * exp(-pow((P.x - SUN.x) / 420., 2.) - d / 150.);
+      // shafts: each pixel looks up along its ray to the surface; crests focus light, troughs spread it
+      float sy = LV - 620., xs = SUN.x + (P.x - SUN.x) * (LV - sy) / (P.y - sy);
+      float lens = surf(xs).y * .55 + surf(xs + 9.).y * .25 + surf(xs - 9.).y * .25;
+      float broad = sin(xs * .0125 + T * .09) * sin(xs * .031 - T * .06 + 1.7);
+      float L = (.5 + .5 * broad) * (.55 + lens * .75) * exp(-d / 430.) * smoothstep(0., 60., d);
+      v += mix(SU, W0, .45) * max(L, 0.) * SHAFT;
+      v += W0 * max(lens, 0.) * .22 * exp(-d / 46.);
+    }
+    if (SEA > .001) {
+      // the same water seen from just above it: a plane that runs to the horizon
+      float dy = max(P.y - LV, .6), z = 200. / dy;
+      vec2 w = vec2((P.x - SUN.x) * z, 1000. * z + CAM * 500.);
+      float f = 1. / (1. + z * z * .10), f2 = 1. / (1. + z * z * .9);
+      float n = f * (.55 * cos(w.x * .0051 + w.y * .0150 - T * .8) + .45 * cos(w.x * -.0083 + w.y * .0236 - T * 1.1 + sin(w.x * .004) * 1.4))
+              + f2 * (.35 * cos(w.x * .021 + w.y * .061 - T * 1.9 + sin(w.y * .011) * 2.) + .25 * cos(w.x * -.047 + w.y * .093 - T * 2.6));
+      vec2 b = vec2(576. - SUN.x, 1000. * RING.y); float rr = length(vec2(w.x, 1000. * z) - b), fr = rr - RING.x * 210. - 40.;
+      n += 1.5 * sin(fr * .075) * exp(-fr * fr / 9000.) * exp(-RING.x * 1.1);
+      vec3 re = air(LV - dy * 1.05 - n * 46. * smoothstep(0., 60., dy), LV);
+      float fres = mix(.10, .96, exp(-dy / 84.)) + n * .15;
+      pl = mix(mix(mix(W1, W0, .22), W2, smoothstep(60., 560., dy)), re, clamp(fres, 0., 1.));
+      float col = abs(P.x - SUN.x + n * 30.) / (SUN.z * .55 + dy * .42);
+      float spark = smoothstep(.0, .62, n + .5 * exp(-dy / 60.));
+      pl = mix(pl, SU, exp(-col * col * 1.3) * (spark * .9 + .10) * exp(-dy / 420.));
+    }
+    c = mix(v, pl, SEA);
+  }
+  c = rim(c, d);
+  O = vec4(c + (hash(gl_FragCoord.xy + fract(T)) - .5) / 190., 1.);
+}`;
+
+const COVER = `
+uniform vec2 C, HALF; uniform float ROT, VIS, WET, SWAY, DIVE; uniform sampler2D TX;
+void main(){
+  vec2 s = surf(P.x); float d = P.y - s.x; vec2 q = P;
+  if (d > 0. || DIVE > 0.) {
+    float k = smoothstep(0., 40., d) * SWAY, sl = surf(P.x + 8.).x - surf(P.x - 8.).x;
+    q.x = C.x + (P.x - C.x) / 1.05 + 6. * SWAY;
+    q.x += (sin(P.y * .043 - T * 1.7 + P.x * .012) * 2.7 + sin(P.y * .117 + T * 2.3) * .9) * k - sl * 1.5 * exp(-d / 70.) * SWAY;
+    q.y += (sin(P.x * .049 + T * 1.3) * 2.2 - 5.) * k;
+    q += DIVE * vec2(sin(P.y * .011 + T * 5.) * 46., sin(P.x * .009 - T * 4.) * 34.);
+  }
+  q -= C; float cs = cos(ROT), sn = sin(ROT); q = vec2(cs * q.x + sn * q.y, -sn * q.x + cs * q.y);
+  vec2 e = abs(q) - HALF; float a = 1. - smoothstep(-PU * .7, PU * .7, max(e.x, e.y));
+  if (a <= 0.) discard;
+  vec2 uv = q / HALF * .5 + .5;
+  float run = 0.;
+  if (WET > .01) {                                // the film of water still running down after a lift
+    float id = floor(uv.x * 23.), h = fract(sin(id * 91.7) * 437.5);
+    run = WET * smoothstep(.55, 1., h) * smoothstep(.5, .0, abs(fract(uv.x * 23.) - .5)) * smoothstep(1.3 - WET * 1.5, 1., uv.y + h * .2);
+    uv.x += run * .012 * sin(uv.y * 40. + h * 9.);
+  }
+  vec3 c = texture(TX, clamp(uv, .001, .999)).rgb;
+  c += run * .16;
+  if (d > 0. && DIVE <= 0.) {
+    c = mix(c, water(d), (.12 + .30 * (1. - exp(-d / 260.))) * (SWAY < 1. ? .62 : 1.));
+    float ca = pow(.5 + .5 * sin(q.x * .055 + sin(q.y * .043 + T * .9) * 1.9 + T * .5), 5.) + pow(.5 + .5 * sin(q.x * .041 - q.y * .021 - sin(q.y * .03 - T * .7) * 1.6), 6.);
+    c += SU * ca * .13 * exp(-d / 190.) + W0 * max(s.y, 0.) * .3 * exp(-d / 60.);
+  } else if (DIVE <= 0.) c *= 1. - .22 * exp(d / 7.);
+  if (DIVE <= 0.) c = rim(c, d); else c = mix(c, W2, DIVE * .18);
+  O = vec4(c, a * VIS);
+}`;
+
+const TEXT = `
+uniform vec4 BOX; uniform vec3 INK, FO; uniform float AL, REF, WOB, OWN, OWNY, FR; uniform sampler2D TX;
+void main(){
+  float m = surf(P.x).x, o = OWNY + (surf(P.x * 2.2 + 300.).x - LV) * .10 + sin(P.x * .05 * FR - T * 1.8) * .8;
+  float s = mix(m, o, OWN), d = P.y - s; vec2 q = P;
+  float k = smoothstep(0., 5., d) * REF;
+  q.x += k * (1.6 + sin(P.y * .085 * FR - T * 1.9 + P.x * .008) * 2.1 + sin(P.y * .19 * FR + T * 2.7) * .8);
+  q.y += k * sin(P.x * .031 * FR + T * 1.4) * 1.3;
+  q += WOB * vec2(sin(P.y * .07 + T * 6.) * 9., sin(P.x * .024 - T * 5.) * 7.);
+  vec2 uv = (q - BOX.xy) / BOX.zw;
+  float a = 0.; if (all(greaterThan(uv, vec2(0.))) && all(lessThan(uv, vec2(1.)))) a = texture(TX, uv).a;
+  vec3 c = mix(INK, FO, smoothstep(-PU, PU, d));
+  float x = (P.x - BOX.x) / BOX.z, l = OWN * (1. - smoothstep(.7, .7 + 1.4 * PU, abs(d))) * smoothstep(-.09, .02, x) * smoothstep(1.09, .98, x);
+  float gap = OWN * (1. - smoothstep(1.2, 1.2 + 1.3 * PU, abs(d + .4)));
+  a *= 1. - gap * step(0., x) * step(x, 1.);
+  float out_ = l * max(smoothstep(.004, -.004, x), smoothstep(.985, .995, x)); c = mix(c, FO, out_); a = max(a, out_);
+  O = vec4(c, a * AL);
+}`;
+
+const BUOY = `
+uniform vec4 B; uniform vec3 COL; uniform float H, TILT, LIT, HAZE, RISE, N, PH;
+void main(){
+  vec2 q = (P - B.xy) / B.z; float aa = PU / B.z, up = -q.y, w = 1.;
+  if (up < 0.) { up = -up; q.x += sin(up * .16 - T * 2.6 + PH) * (1.2 + up * .035) + sin(up * .05 + T * 1.3) * up * .03; w = .62 * exp(-up / 150.); }
+  up += (1. - RISE) * (H + 20.); q.x -= up * TILT;
+  float r = -9.; vec3 c = COL; vec3 bone = mix(vec3(.96, .95, .90), A2, .12);
+  float top = H - 34.;
+  if (up < 24.) r = 42. - 5. * pow(1. - up / 24., 2.);
+  else if (up < 30.) { r = 42. - (up - 24.) * 2.2; c = COL * .7; }
+  else if (up < 84.) { r = mix(27., 8.5, pow((up - 30.) / 54., .72)); if (up > 44. && up < 60.) c = bone; }
+  else if (up < top) { r = 6.8; float g = (up - 84.) / 18.; c = mod(floor(g), 2.) < .5 ? bone : COL; c *= 1. - .35 * (1. - smoothstep(0., .07, abs(fract(g + .5) - .5))); }
+  else if (up < top + 5.) { r = 14.; c = COL * .62; }
+  else if (up < top + 24.) { r = 9.; c = mix(bone * .8, vec3(1., .96, .78), LIT); }
+  else if (up < H) { r = 13. * (1. - (up - top - 24.) / 12.); c = COL * .62; }
+  float a = 1. - smoothstep(-aa, aa, abs(q.x) - r);
+  float nx = clamp(q.x / max(r, 1.), -1., 1.);
+  bool lamp = up > top + 5. && up < top + 24.;
+  if (!lamp || LIT < .5) c *= .66 + .30 * nx + .22 * smoothstep(.55, 1., nx) + .10 * (1. - nx * nx);
+  c = mix(c, SU, .35 * smoothstep(.72, 1., nx) * (lamp ? 0. : 1.));
+  c = mix(c, A2, HAZE);
+  float g = length(vec2(q.x, up - top - 14.)); float ha = LIT * .8 * exp(-g * g / 560.) * (1. - a);
+  c = mix(vec3(1., .95, .74), c, a); a = max(a, ha);
+  float ring = (1. - smoothstep(1., 1. + 2. * aa, abs(q.y - 1.))) * smoothstep(58., 36., abs(q.x)) * RISE;
+  c = mix(c, RI, ring * .75); a = max(a * w, ring * .8);
+  O = vec4(c, a);
+}`;
+
+const PV = `layout(location=0) in vec4 a; layout(location=1) in vec4 b; out vec4 K; out float SZ;
+void main(){ vec2 c = a.xy / R * 2. - 1.; gl_Position = vec4(c.x, -c.y, 0., 1.); gl_PointSize = max(a.z / PU, 1.); K = vec4(a.w, b.xyz); SZ = a.z / PU; }`;
+// K: kind, direction or speed, alpha, phase. 0 drop, 1 bubble, 2 mote, 3 fish
+const PF = `#version 300 es
+precision highp float; uniform float T; uniform vec3 SU, RI, W0, W1, W2; in vec4 K; in float SZ; out vec4 O;
+void main(){
+  vec2 p = gl_PointCoord * 2. - 1.; float e = 2.5 / SZ, a = 0.; vec3 c = RI;
+  if (K.x < .5) {                                 // a falling drop: round below, drawn out to a tip above
+    float t = clamp((p.y + 1.) / 2., 0., 1.), w = mix(.66, .42, K.y) * sqrt(t) * sqrt(max(1. - t * t * t, 0.)) * 1.35;
+    a = 1. - smoothstep(w - e, w + e, abs(p.x)); c = mix(mix(W1, W0, .6), RI, smoothstep(.0, -.5, p.x / max(w, .05)) * .9 + .25);
+  } else if (K.x < 1.5) {
+    float r = length(p); a = (1. - smoothstep(.9 - e, .9, r)) * (.16 + .8 * smoothstep(.62, .88, r)); a = max(a, 1. - smoothstep(.12, .2, length(p - vec2(-.35, -.4))));
+  } else if (K.x < 2.5) { a = exp(-dot(p, p) * 4.); c = mix(SU, W0, .3); }
+  else {                                          // a sardine: deep forward body, thin stalk, forked tail, beat from the tail
+    p.x *= K.y; p.y += .075 * sin(p.x * 3.2 + T * 7. + K.w) * (1. - p.x) * .6; c = mix(W2, W1, .1 + .3 * smoothstep(.02, -.1, p.y));
+    float t = (p.x + .62) / 1.6, w = t > 0. && t < 1. ? .38 * pow(t, .62) * pow(1. - t, .5) + .018 : -1.;
+    if (p.y < 0.) w += .07 * smoothstep(.06, .0, abs(t - .47)) * step(0., t);
+    else w += .05 * smoothstep(.05, .0, abs(t - .30)) * step(0., t);
+    a = 1. - smoothstep(w - e, w + e, abs(p.y));
+    float u = (-.58 - p.x) / .38; if (u > 0. && u < 1.) a = max(a, (1. - smoothstep(-e, e, abs(p.y) - .03 - .24 * u)) * smoothstep(-e, e, abs(p.y) - .20 * u * u));
+  }
+  O = vec4(c, a * K.z);
+}`;
+const build = (vs, fs) => {
+  const p = gl.createProgram();
+  for (const [type, src] of [[gl.VERTEX_SHADER, HEAD + vs], [gl.FRAGMENT_SHADER, fs]]) {
+    const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s);
+    if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) console.error(gl.getShaderInfoLog(s));
+    gl.attachShader(p, s);
+  }
+  gl.linkProgram(p);
+  if (!gl.getProgramParameter(p, gl.LINK_STATUS)) console.error(gl.getProgramInfoLog(p));
+  const loc = {}, n = gl.getProgramParameter(p, gl.ACTIVE_UNIFORMS);
+  for (let i = 0; i < n; i++) { const u = gl.getActiveUniform(p, i); loc[u.name] = [gl.getUniformLocation(p, u.name), u.type]; }
+  return { use: () => gl.useProgram(p), set(o) {
+    for (const k in o) { const l = loc[k]; if (!l) continue; const v = o[k];
+      if (l[1] === gl.FLOAT) gl.uniform1f(l[0], v); else if (l[1] === gl.SAMPLER_2D) gl.uniform1i(l[0], v);
+      else gl[l[1] === gl.FLOAT_VEC2 ? 'uniform2fv' : l[1] === gl.FLOAT_VEC3 ? 'uniform3fv' : 'uniform4fv'](l[0], v); }
+  } };
+};
+const prog = { field: build(QUAD, HEAD + LIB + FIELD), cover: build(QUAD, HEAD + LIB + COVER), text: build(QUAD, HEAD + LIB + TEXT), buoy: build(QUAD, HEAD + LIB + BUOY), pts: build(PV, PF) };
+const vaoQ = gl.createVertexArray(), vaoP = gl.createVertexArray(), buf = gl.createBuffer(), PMAX = 400, pdata = new Float32Array(PMAX * 8);
+gl.bindVertexArray(vaoP); gl.bindBuffer(gl.ARRAY_BUFFER, buf); gl.bufferData(gl.ARRAY_BUFFER, pdata.byteLength, gl.DYNAMIC_DRAW);
+gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 4, gl.FLOAT, false, 32, 0);
+gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 4, gl.FLOAT, false, 32, 16);
+gl.enable(gl.BLEND); gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+const aniso = gl.getExtension('EXT_texture_filter_anisotropic');
+const texOf = (src) => {
+  const t = gl.createTexture(); gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, t);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, src); gl.generateMipmap(gl.TEXTURE_2D);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+  for (const k of [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T]) gl.texParameteri(gl.TEXTURE_2D, k, gl.CLAMP_TO_EDGE);
+  if (aniso) gl.texParameterf(gl.TEXTURE_2D, aniso.TEXTURE_MAX_ANISOTROPY_EXT, 4);
+  return t;
+};
+const covers = {};
+await Promise.all(PX.games.map(async (g) => {
+  const im = new Image(); im.src = g.cover; await im.decode().catch(() => {});
+  const c = document.createElement('canvas'); c.width = 600; c.height = 900; const x = c.getContext('2d');
+  x.fillStyle = g.color; x.fillRect(0, 0, 600, 900); try { x.drawImage(im, 0, 0, 600, 900); } catch {}
+  covers[g.id] = texOf(c);
+}));
+
+// Text and logo as textures, so that they refract like everything else. Baseline at 1.1 of the size.
+let texts = new Map(), ratio = 1;
+const textTex = (str, size) => {
+  const key = size + str; let t = texts.get(key); if (t) return t;
+  const c = document.createElement('canvas'), x = c.getContext('2d'), logo = str === '@logo', word = logo ? 'Panthalassa' : str;
+  const k = ratio, font = `${size * k}px "Tenor Sans"`;
+  x.font = font; const lead = logo ? size * 1.12 : 0;
+  const w = Math.ceil(x.measureText(word).width / k + lead + 6), h = Math.ceil(size * 1.5);
+  c.width = Math.ceil(w * k); c.height = Math.ceil(h * k); x.font = font; x.fillStyle = '#fff'; if (logo) x.letterSpacing = '0px';
+  x.fillText(word, (lead + 2) * k, size * 1.1 * k);
+  // the mark: a world that is all ocean, a disc the water line cuts in half
+  if (logo) { x.beginPath(); x.arc(size * 0.41 * k, size * 0.75 * k, size * 0.37 * k, 0, 7); x.fill(); }
+  t = { t: texOf(c), w: c.width / k, h: c.height / k }; texts.set(key, t); return t;
+};
+
+// ---- the water: h_tt = c2 h_xx - k h_xxxx, so short ripples outrun long ones as they do on real water -------------
+const N = 480, h = new Float32Array(N), v = new Float32Array(N), l = new Float32Array(N), surf = new Float32Array(N * 2);
+let W = 1920, H = 1080, X0 = -60, DX = 4.2, amp = 1, level = 0, vlevel = 0, T = 0;
+const sfTex = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, sfTex);
+for (const k of [gl.TEXTURE_MIN_FILTER, gl.TEXTURE_MAG_FILTER]) gl.texParameteri(gl.TEXTURE_2D, k, gl.NEAREST);
+for (const k of [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T]) gl.texParameteri(gl.TEXTURE_2D, k, gl.CLAMP_TO_EDGE);
+const poke = (x, w, a) => {
+  const from = Math.max(2, Math.floor((x - 3 * w - X0) / DX)), to = Math.min(N - 3, Math.ceil((x + 3 * w - X0) / DX));
+  for (let i = from; i <= to; i++) { const g = ((X0 + i * DX - x) / w) ** 2; v[i] += a * (1 - g * 0.9) * Math.exp(-g); }
+};
+const stepWater = (dt) => {
+  const c2 = 430 * 430, kc = 1250 * 1250, a = 1 / (DX * DX);
+  for (let i = 1; i < N - 1; i++) l[i] = (h[i - 1] - 2 * h[i] + h[i + 1]) * a;
+  l[0] = l[1]; l[N - 1] = l[N - 2];
+  for (let i = 1; i < N - 1; i++) {
+    const edge = Math.max(0, 26 - Math.min(i, N - 1 - i)) / 26;
+    v[i] += dt * (c2 * l[i] - kc * (l[i - 1] - 2 * l[i] + l[i + 1]) * a - 5 * h[i] - (0.85 + edge * 26) * v[i]);
+  }
+  // viscosity takes the shortest waves first
+  for (let i = 1; i < N - 1; i++) l[i] = (v[i - 1] - 2 * v[i] + v[i + 1]) * a;
+  for (let i = 1; i < N - 1; i++) { v[i] += dt * 330 * l[i]; h[i] = clamp(h[i] + dt * v[i], -46, 46); }
+};
+const swell = [[1480, 5.2, 0.62, 0], [640, 3, -0.85, 2], [233, 1.1, 1.5, 4], [118, 0.42, -2.1, 1], [71, 0.22, 2.9, 3]].map(([L, A, w, p]) => [2 * Math.PI / L, A * (PX.reduce ? 0.35 : 1), w * calm, p]);
+const writeSurf = () => {
+  for (let i = 0; i < N; i++) {
+    const x = X0 + i * DX; let s = h[i];
+    for (const [k, A, w, p] of swell) s += A * Math.sin(k * x - w * T + p);
+    surf[i * 2] = level + s * amp;
+  }
+  for (let i = 0; i < N; i++) {
+    const a = Math.max(0, i - 3), b = Math.min(N - 1, i + 3);
+    const c = (surf[a * 2] - 2 * surf[i * 2] + surf[b * 2]) / (9 * DX * DX) * 170;
+    surf[i * 2 + 1] = c / (1 + Math.abs(c) * 0.5);
+  }
+};
+const at = (x) => surf[clamp(Math.round((x - X0) / DX), 0, N - 1) * 2];
+
+// ---- drops, bubbles, motes, fish ---------------------------------------------------------------------------------
+const drops = [], bubs = [], rnd = PX.rng(7);
+const drop = (x, y, vx, vy, s) => { if (drops.length < 150) drops.push({ x, y, vx, vy, s }); };
+const motes = Array.from({ length: 46 }, () => ({ x: rnd(), y: rnd(), s: 3 + rnd() * 6, p: rnd() * 6 }));
+const shoal = Array.from({ length: 17 }, (_, i) => ({ x: (rnd() - 0.5) * 420 + i * 6, y: (rnd() - 0.5) * 96, s: 34 + rnd() * 16, p: rnd() * 6 }));
+
+// ---- state -------------------------------------------------------------------------------------------------------------
+const S = { view: PX.view === 'details' ? 'home' : PX.view, shelf: 0, idx: PX.shelves.map(() => 0), sys: 0, act: 0, acts: [], opt: false, fav: new Set(PX.shelves[1].games.map((g) => g.id)) };
+const rows = [];
+let row = null, sea = 0, cam = 0, vcam = 0, ringAge = 9, sunY = 0, shaft = 0.4, play = -1, ui = 0;
+let intro = PX.skipIntro ? null : { t: 0, phase: 0 };
+let logoT = PX.skipIntro ? 1 : 0;
+const FX = 576, FH = 420, UH = 300, TX = 770;
+const HOR = () => H * 0.56;
+const tide = (i) => H * (0.72 - 0.08 * i);
+const base = () => (row && row.sys ? 'row' : 'home');
+const levelTo = () => intro ? (intro.phase < 1 ? H * 0.84 : H * 0.5) : S.view === 'home' ? tide(S.shelf) : S.view === 'row' ? H * 0.64 : S.view === 'systems' ? HOR() : H * 0.15;
+
+const openRow = (games, idx, sys, wait = 0.25) => {
+  if (row) row.leave = true;
+  row = { games, idx, sys, age: 0, leave: false, list: games.map((g, i) => ({ g, i, x: 0, y: 0, vx: 0, vy: 0, a: 0, h: UH, vis: 0, wet: 0, drip: 0, out: false, ph: rnd() * 6, wait: wait + Math.abs(i - idx) * 0.09 })) };
+  row.list.forEach((c) => { c.x = slot(row, c.i) + 30; c.y = level + 520 + c.i * 14; });
+  rows.push(row);
+};
+const slot = (r, i) => { const d = i - r.idx; return d === 0 ? FX : d > 0 ? FX + 294 + (d - 1) * 246 : FX - 294 + (d + 1) * 246; };
+const game = () => row && row.games[row.idx];
+
+// text on the field: the headline pair cross-fades, new words settle like something seen through moving water
+let head = { a: '', b: '', al: 0, wob: 0 }, next = null;
+const say = (a, b) => { if (a === (next || head).a && b === (next || head).b) return; next = { a, b }; $('#live').textContent = a + '. ' + b.replace(/\s+/g, ' '); };
+const GAP = '\u2003\u2003';
+const speak = () => {
+  if (S.view === 'systems') { const s = PX.systems[S.sys]; say(s.name, [s.maker, s.year, s.count + (s.count === 1 ? ' Game' : ' Games')].join(GAP)); }
+  else if (!game()) say(row.sys.name, `${row.sys.count === 1 ? 'One Game, its cover has' : row.sys.count + ' Games, their covers have'} not surfaced yet`);
+  else if (S.view === 'details') say(game().title, game().system.name + GAP + game().year);
+  else say(game().title, game().system.name + GAP + game().playtime + ' played');
+  legend();
+};
+const legend = () => {
+  const s = '<i class="s">L1</i><i class="s">R1</i>', keys = [];
+  if (S.view === 'details') keys.push(['a', '<i>A</i>', S.act || S.opt ? 'Choose' : 'Play'], ['b', '<i>B</i>', 'Back']);
+  else if (S.view === 'systems') keys.push(['a', '<i>A</i>', 'Open'], ['b', '<i>B</i>', 'Home']);
+  else { if (game()) keys.push(['a', '<i>A</i>', 'Open']); if (S.view === 'row') keys.push(['b', '<i>B</i>', 'Back']); }
+  keys.push(['r1', s, S.view === 'systems' ? 'Home' : S.view === 'home' || base() === 'home' ? 'Systems' : 'Home']);
+  $('#keys').innerHTML = keys.map(([a, i, t]) => `<button data-a="${a}" tabindex="-1">${i}<span>${t}</span></button>`).join('');
+};
+
+// ---- details --------------------------------------------------------------------------------------------------------
+const bub = { x: 0, w: 120, vx: 0, vw: 0 };
+const showActs = () => {
+  const g = game(), box = $('#acts');
+  S.acts = S.opt ? [[S.fav.has(g.id) ? 'Remove from Favorites' : 'Add to Favorites', 'fav'], ...(g.states === 'none' ? [] : [['Start from save state', 'play']])] : [['Play', 'play'], ['Options', 'opt']];
+  box.querySelectorAll('button').forEach((b) => b.remove());
+  S.acts.forEach(([t], i) => { const b = document.createElement('button'); b.textContent = t; b.tabIndex = -1; b.onmouseenter = () => { if (play < 0) { S.act = i; markAct(); } }; b.onclick = () => act('a'); box.append(b); });
+  markAct();
+};
+const markAct = () => {
+  document.querySelectorAll('#acts button').forEach((b, i) => { b.classList.toggle('on', i === S.act); if (i === S.act) { bub.tx = (b.offsetLeft + b.offsetWidth / 2) / PX.u; bub.tw = b.offsetWidth / PX.u * 1.06 + 118; } });
+  legend();
+};
+const fillMore = () => {
+  const g = game();
+  $('#more dl').innerHTML = [['Playtime', g.playtime], ['Last played', g.last], ['Save states', g.states], ['Size', g.size], ['Core', g.core]].map(([a, b]) => `<dt>${a}</dt><dd>${b}</dd>`).join('');
+  S.act = 0; S.opt = false; showActs(); bub.x = bub.tx; bub.w = bub.tw;
+};
+const bubblePath = (dt) => {
+  // a cap bubble, as big ones really are: domed on top, nearly flat and trembling below
+  const k = 190, z = 13; bub.vx += ((bub.tx - bub.x) * k - bub.vx * z) * dt; bub.vw += ((bub.tw - bub.w) * k - bub.vw * z) * dt; bub.x += bub.vx * dt; bub.w += bub.vw * dt;
+  const n = 44, u = PX.u, hh = 98 - clamp(Math.abs(bub.vx) * 0.012, 0, 16), pts = [], yb = 20 + 34;
+  for (let i = 0; i <= n; i++) {
+    const a = Math.PI * i / n, c = Math.cos(a), s = Math.sin(a);
+    pts.push([bub.x - Math.sign(c) * Math.abs(c) ** 0.86 * (bub.w / 2) + Math.sin(a * 3 + T * 2.1) * 1.6, yb - s ** 0.8 * hh + Math.sin(a * 5 - T * 2.6) * 1.8]);
+  }
+  for (let i = 1; i < 26; i++) { const t = i / 26; pts.push([bub.x + bub.w / 2 - t * bub.w, yb + Math.sin(Math.PI * t) ** 0.5 * 4 + Math.sin(t * 13 + T * 4.2) * 2.2 * Math.sin(Math.PI * t)]); }
+  $('#acts path').setAttribute('d', 'M' + pts.map((p) => (p[0] * u).toFixed(1) + ' ' + (p[1] * u).toFixed(1)).join('L') + 'Z');
+};
+
+// ---- moving between the views -------------------------------------------------------------------------------------------
+const wave = (a) => { for (let i = 0; i < 5; i++) poke(-40 + i * 60, 90, a * (1 - i * 0.18)); };
+const go = (view) => {
+  const was = S.view; S.view = view;
+  if (view === 'systems') { if (row) row.leave = true; wave(-60); ringAge = 0; }
+  if (view === 'home' && was !== 'details') openRow(PX.shelves[S.shelf].games, S.idx[S.shelf], null, logoT < 1 ? 0.95 : 0.3);
+  if (view === 'row' && was === 'systems') { const s = PX.systems[S.sys]; openRow(PX.gamesOf(s.id), 0, s, 0.35); }
+  if (view === 'details') { fillMore(); wave(-120); poke(FX, 120, -90); }
+  if (was === 'details') wave(110);
+  $('#more').classList.toggle('on', view === 'details');
+  speak();
+};
+const refuse = (dir) => { const c = row && row.list[row.idx]; if (c) { c.vx += dir * 260; c.vy += dir ? 0 : 160; } poke(c ? c.x + dir * 120 : FX, 60, 70); };
+const move = (d) => {
+  const n = row.idx + d;
+  if (n < 0 || n >= row.games.length) return refuse(d);
+  row.idx = n; if (S.view === 'home') S.idx[S.shelf] = n;
+  speak();
+};
+const toShelf = (n) => {
+  if (n < 0 || n >= PX.shelves.length) return refuse(0);
+  wave(n > S.shelf ? -110 : 110); S.shelf = n;
+  openRow(PX.shelves[n].games, S.idx[n], null, 0.2); speak();
+};
+const act = (a) => {
+  if (intro) return;
+  if (play >= 0) return;
+  if (S.view === 'details') {
+    if (a === 'left' || a === 'right') { const n = S.act + (a === 'right' ? 1 : -1); if (S.acts[n]) { S.act = n; markAct(); } else bub.vx += a === 'right' ? 420 : -420; }
+    else if (a === 'b') { if (S.opt) { S.opt = false; S.act = 1; showActs(); } else go(base()); }
+    else if (a === 'a') {
+      const what = S.acts[S.act][1], id = game().id;
+      if (what === 'play') { play = 0; $('#ui').classList.remove('on'); }
+      if (what === 'opt') { S.opt = true; S.act = 0; showActs(); }
+      if (what === 'fav') { S.fav.has(id) ? S.fav.delete(id) : S.fav.add(id); showActs(); bub.vw += 500; }
+    } else if (a === 'l1' || a === 'r1') { const b = base(); go(b === 'home' ? 'systems' : 'home'); }
+    return;
+  }
+  if (S.view === 'systems') {
+    const d = a === 'right' || a === 'up' ? 1 : a === 'left' || a === 'down' ? -1 : 0;
+    if (d) { const n = S.sys + d; if (PX.systems[n]) { S.sys = n; ringAge = 0; speak(); } else vcam += d * 1.6; }
+    if (a === 'a') go('row');
+    if (a === 'b' || a === 'l1' || a === 'r1') go('home');
+    return;
+  }
+  if (a === 'left') move(-1); else if (a === 'right') move(1);
+  else if (a === 'a') { if (game()) go('details'); else refuse(0); }
+  else if (S.view === 'home') { if (a === 'down') toShelf(S.shelf + 1); if (a === 'up') toShelf(S.shelf - 1); if (a === 'l1' || a === 'r1') go('systems'); if (a === 'b') refuse(0); }
+  else { if (a === 'b') go('systems'); if (a === 'l1' || a === 'r1') go('home'); if (a === 'up' || a === 'down') refuse(0); }
+};
+const begin = () => { intro = null; go(S.view); $('#ui').classList.add('on'); if (PX.view === 'details') go('details'); };
+let ate = 0;
+const skip = () => { if (intro) { begin(); ate = performance.now(); return true; } };
+addEventListener('keydown', skip, true);
+addEventListener('pointerdown', skip, true);
+PX.input((a) => { if (skip() || performance.now() - ate < 60) return; act(a); });
+
+// ---- mouse: hover focuses, click opens, and a hand through the surface makes waves ---------------------------------------------
+let lock = 0, mx = 0, my = 0;
+const buoyAt = (i) => { const z = 1 + (i - cam) * 0.5, vx = W - 424; return { z, x: vx + (FX - vx) / z, y: HOR() + 200 / z, H: 118 + PX.systems[i].count * 18 }; };
+const under = (x, y) => {
+  if (S.view === 'systems') { for (let i = 0; i < 19; i++) { const b = buoyAt(i); if (b.z > 0.7 && Math.abs(x - b.x) < Math.max(46 / b.z, 9) && y < b.y + 12 && y > b.y - b.H / b.z - 12) return { sys: i }; } return null; }
+  if (S.view === 'details' || !row) return null;
+  if (S.view === 'home' && x > W - 330) for (let i = 0; i < 4; i++) if (Math.abs(y - tide(i) + 14) < 34) return { shelf: i };
+  for (const c of [...row.list].sort((a) => (a.i === row.idx ? -1 : 1))) if (c.vis > 0.5 && Math.abs(x - c.x) < c.h / 3 && Math.abs(y - c.y) < c.h / 2) return { cover: c.i };
+  return null;
+};
+addEventListener('pointermove', (e) => {
+  const x = e.clientX / PX.u, y = e.clientY / PX.u, dy = y - my;
+  if (Math.abs(y - level) < 40 && sea < 0.5) poke(x, 26, clamp(dy * 3 + Math.abs(x - mx) * 0.6, -60, 60));
+  mx = x; my = y;
+  const hit = intro ? null : under(x, y); document.body.style.cursor = hit ? 'pointer' : '';
+  if (!hit || performance.now() < lock) return;
+  if (hit.sys >= 0 && hit.sys !== S.sys) { S.sys = hit.sys; ringAge = 0; speak(); lock = performance.now() + 650; }
+  if (hit.cover >= 0 && hit.cover !== row.idx) { move(hit.cover - row.idx); lock = performance.now() + 650; }
+});
+addEventListener('click', (e) => {
+  const b = e.target.closest('#keys button'); if (b) return act(b.dataset.a);
+  if (intro || play >= 0 || e.target.closest('button') || performance.now() - ate < 400) return;
+  const hit = under(e.clientX / PX.u, e.clientY / PX.u); if (!hit) return;
+  if (hit.shelf >= 0) { if (hit.shelf !== S.shelf) toShelf(hit.shelf); return; }
+  if (hit.sys >= 0) S.sys = hit.sys; else if (hit.cover !== row.idx) move(hit.cover - row.idx);
+  act('a');
+});
+
+// ---- size -----------------------------------------------------------------------------------------------------------------
+const size = () => {
+  const r = Math.min(devicePixelRatio || 1, 1.5);
+  cv.width = Math.round(innerWidth * r); cv.height = Math.round(innerHeight * r);
+  W = innerWidth / PX.u; H = innerHeight / PX.u; ratio = PX.u * r; X0 = -60; DX = (W + 120) / (N - 1);
+  texts.forEach((t) => gl.deleteTexture(t.t)); texts = new Map();
+  $('#more').style.top = (H * 0.15 + 312) / 10 + 'rem';
+  level = levelTo(); if (S.view === 'details') markAct();
+};
+size(); addEventListener('resize', size);
+sunY = H * 0.6; PX.clock($('#clock'));
+
+// ---- one frame ---------------------------------------------------------------------------------------------------------------
+const stepCover = (r, c, dt) => {
+  const foc = c.i === r.idx && !r.leave, under = S.view === 'details' && r === row, waiting = r.age < c.wait;
+  const s = at(c.x), d = Math.abs(c.i - r.idx);
+  let hT = foc ? FH : UH, xT = slot(r, c.i), yT = s + [0, 0, 22, 46, 80, 110][Math.min(d, 5)], w = 5.4, z = 0.5;
+  if (foc) { yT = Math.min(level, s + 6) - 20 - FH / 2 + Math.sin(T * 1.1) * 3 * calm; w = 6.6; z = 0.62; }
+  if (under) { if (foc) { hT = 560; xT = 590; yT = s + 280 - 36; w = 4.2; z = 0.5; } else { yT = level + 760; w = 3; z = 1; } }
+  if (waiting || r.leave) { yT = level + 640 + d * 20; w = r.leave ? 3.4 : 5; z = 1; }
+  c.vy += (w * w * (yT - c.y) - 2 * z * w * c.vy) * dt; c.y += c.vy * dt;
+  const wx = 7.2 - Math.min(d, 4) * 0.5; c.vx += (wx * wx * (xT - c.x) - 2 * 0.82 * wx * c.vx) * dt; c.x += c.vx * dt;
+  c.h = follow(c.h, hT, 6.5, dt);
+  const lean = clamp(c.vx * 0.00011, -0.09, 0.09), sl = (at(c.x + 90) - at(c.x - 90)) / 180;
+  c.a = follow(c.a, foc && !under ? lean : sl * 0.8 + lean * 0.6 + Math.sin(T * 0.55 + c.ph) * 0.014 * calm, 5, dt);
+  const gone = r.leave || (under && !foc) || waiting, right = 1 - smooth(W - 520, W - 330, c.x);
+  c.vis = follow(c.vis, gone ? 0 : right, gone ? 4.5 : 7, dt);
+  if (r.leave) return;
+  // the body moves the water: it drags the surface along, throws a bow wave, and splashes when an edge breaks through
+  const bot = c.y + c.h / 2, top = c.y - c.h / 2, half = c.h / 3;
+  if (top < s && bot > s) {
+    const a = Math.floor((c.x - half - X0) / DX), b = Math.ceil((c.x + half - X0) / DX);
+    for (let i = Math.max(2, a); i <= Math.min(N - 3, b); i++) v[i] += c.vy * 1.1 * dt * c.vis;
+    const f = Math.sign(c.vx); if (Math.abs(c.vx) > 20 && !PX.reduce) { poke(c.x + f * half, 24, -Math.abs(c.vx) * 0.75 * dt); poke(c.x - f * half, 24, Math.abs(c.vx) * 0.62 * dt); }
+  }
+  const out = bot < s;
+  if (out && !c.out) { c.drip = 1; c.wet = 1; poke(c.x, half * 0.8, 70); poke(c.x - half, 20, -60); poke(c.x + half, 20, -60); }
+  if (!out && c.out && c.vy > 40) {
+    poke(c.x, half, 85); poke(c.x - half - 8, 18, -120); poke(c.x + half + 8, 18, -120);
+    if (!PX.reduce) for (let i = 0; i < 16; i++) { const e = i % 2 ? 1 : -1; drop(c.x + e * (half + rnd() * 6), s - 2, e * (20 + rnd() * 130), -150 - rnd() * 300, 5 + rnd() * 9); }
+  }
+  c.out = out; c.drip = follow(c.drip, 0, 0.75, dt); c.wet = follow(c.wet, 0, 0.8, dt);
+  if (out && !PX.reduce && rnd() < (c.drip * c.drip * 46 + 0.32) * dt) { const e = Math.floor(rnd() * 9) / 8 - 0.5; drop(c.x + e * half * 1.9 + rnd() * 5, bot + 3 + Math.sin(c.a) * e * half, c.vx * 0.3, 10, 8 + rnd() * 8); }
+};
+
+let last = 0;
+PX.loop((_, now) => {
+  const dt = Math.min(last ? now - last : 0.016, 0.1); last = now; T += dt * (PX.reduce ? 0.35 : 1);
+  if (intro) {
+    intro.t += dt;
+    if (!intro.fell && intro.t > 0.12) { intro.fell = 1; drop(W * 0.5, -20, 0, 640, 26); }
+    if (intro.phase < 1 && intro.t > 0.95) { intro.phase = 1; }
+    if (intro.t > 2.75) begin();
+  } else logoT = Math.min(1, logoT + dt / 1.1);
+  const to = levelTo(), wl = intro ? 4 : S.view === 'details' ? 3.4 : 3.1, seaT = S.view === 'systems' && !intro ? 1 : 0;
+  sea = follow(sea, seaT, seaT ? 3 : 4.2, dt); if (Math.abs(sea - seaT) < 0.002) sea = seaT;
+  amp = 1 - sea * 0.9; ringAge += dt;
+  shaft = follow(shaft, S.view === 'details' && !intro ? 0.62 : 0.3, 2, dt);
+  const sk = sky.c, sx = W - 424, lowSun = H * lerp(0.6, 0.13, clamp(sky.alt, 0, 1)) - Math.min(sky.alt, 0) * 300;
+  sunY = follow(sunY, S.view === 'systems' ? (sky.alt < 0.3 ? HOR() - sky.r * 0.12 : lowSun) : lowSun, 2.4, dt);
+  const n = Math.max(1, Math.round(dt * 240)), q = dt / n;
+  for (let i = 0; i < n; i++) {
+    vlevel += (wl * wl * (to - level) - 1.7 * wl * vlevel) * q; level += vlevel * q;
+    stepWater(q);
+    if (i % 4 === 0) { if (i % 8 === 0) writeSurf(); const e = Math.min(4, n - i) * q; for (const r of rows) for (const c of r.list) stepCover(r, c, e); }
+    vcam += (30 * (S.sys - cam) - 9 * vcam) * q; cam += vcam * q;
+  }
+  for (const r of rows) r.age += dt;
+  for (let i = rows.length - 1; i >= 0; i--) if (rows[i].leave && rows[i].list.every((c) => c.vis < 0.01)) { if (rows[i] === row) row = null; rows.splice(i, 1); }
+  writeSurf();
+  for (let i = drops.length - 1; i >= 0; i--) {
+    const p = drops[i]; p.vy += 1500 * dt; p.x += p.vx * dt; p.y += p.vy * dt;
+    if (p.vy > 0 && p.y > at(p.x)) { poke(p.x, 7 + p.s * 0.35, p.s * p.s * Math.min(p.vy, 900) * 0.0011); if (p.s > 20) { poke(p.x, 34, 240); for (let k = 0; k < 7; k++) drop(p.x, p.y - 3, (rnd() - 0.5) * 150, -260 - rnd() * 260, 5 + rnd() * 8); } drops.splice(i, 1); }
+  }
+  if (S.view === 'details' && play < 0) {
+    bubblePath(Math.min(dt, 0.03));
+    if (!PX.reduce && bubs.length < 26 && rnd() < 2.2 * dt) bubs.push({ x: 860 + bub.x + (rnd() - 0.5) * bub.w * 0.7, y: H * 0.15 + 312 + 380, s: 5 + rnd() * 12, p: rnd() * 6 });
+  }
+  for (let i = bubs.length - 1; i >= 0; i--) { const b = bubs[i]; b.y -= (60 + b.s * 5) * dt; if (b.y < at(b.x) + 4) { poke(b.x, 9, -b.s * 3); bubs.splice(i, 1); } }
+
+  // --- draw
+  gl.viewport(0, 0, cv.width, cv.height);
+  gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, sfTex);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RG32F, N, 1, 0, gl.RG, gl.FLOAT, surf);
+  gl.activeTexture(gl.TEXTURE1);
+  const G = { R: [W, H], T: T % 3600, PU: 1 / ratio, X0, DX, LV: level, SEA: sea, SF: 0, TX: 1, A0: sk[0], A1: sk[1], A2: sk[2], SU: sk[3], RI: sk[4], W0: sk[5], W1: sk[6], W2: sk[7] };
+  for (const k in prog) { prog[k].use(); prog[k].set(G); }
+  gl.bindVertexArray(vaoQ);
+  const quad = (p, x0, y0, x1, y1, o) => { o.Q = [x0, y0, x1, y1]; p.set(o); gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4); };
+  prog.field.use(); quad(prog.field, 0, 0, W, H, { SUN: [sx, sunY, sky.r], SHAFT: shaft, CAM: cam, RING: [ringAge, 1 + (S.sys - cam) * 0.5] });
+
+  let np = 0;
+  const pt = (x, y, s, k, a, al, ph) => { if (np < PMAX) pdata.set([x, y, s, k, a, al, ph, 0], np++ * 8); };
+  const points = () => { if (!np) return; gl.bindVertexArray(vaoP); gl.bindBuffer(gl.ARRAY_BUFFER, buf); gl.bufferSubData(gl.ARRAY_BUFFER, 0, pdata, 0, np * 8); prog.pts.use(); gl.drawArrays(gl.POINTS, 0, np); gl.bindVertexArray(vaoQ); np = 0; };
+  const depth = H - level, wet = 1 - sea;
+  if (wet > 0.02 && depth > 60) {
+    for (const m of motes) { const y = level + 30 + ((m.y * 900 + T * 5 * (0.4 + m.s * 0.1)) % Math.max(depth, 200)); pt(((m.x + T * 0.0022 * (0.5 + m.p * 0.1)) % 1) * W, y + Math.sin(T * 0.4 + m.p) * 9, m.s, 2, 0, 0.34 * wet * smooth(20, 120, y - level) * smooth(H, H - 90, y), 0); }
+    const cx = W + 420 - ((T * 34 + W * 0.42) % (W + 1500)), cy = level + Math.max(depth * 0.6, 190);
+    for (const f of shoal) { const y = cy + f.y + Math.sin(T * 0.35 + f.p) * 9 + Math.sin((cx + f.x) * 0.004) * 26; pt(cx + f.x + Math.sin(T * 0.5 + f.p * 2) * 12, y, f.s, 3, -1, 0.42 * wet * smooth(60, 150, y - level), f.p); }
+  }
+  points();
+
+  // Systems: a line of spar buoys that leads to the sun, one ring on the staff for every Game
+  if (sea > 0.01) {
+    prog.buoy.use();
+    for (let i = 18; i >= 0; i--) {
+      const b = buoyAt(i); if (b.z < 0.6) continue;
+      const ph = i * 1.7, k = 1 / b.z, rise = smooth(0.12 + Math.min(i - S.sys, 9) * 0.05, 0.62 + Math.min(Math.max(i - S.sys, 0), 9) * 0.035, sea), y = b.y + Math.sin(T * 1.15 + ph) * 7 * k * calm;
+      quad(prog.buoy, b.x - 74 * k, y - (b.H + 50) * k, b.x + 74 * k, y + b.H * 0.8 * k, { B: [b.x, y, k, 0], COL: rgb(PX.systems[i].color).map((c) => c * 0.88 + 0.06), H: b.H, TILT: (Math.sin(T * 0.8 + ph * 2) * 0.026 + Math.sin(T * 1.9 + ph) * 0.009) * calm + (i === S.sys ? vcam * 0.02 : 0), LIT: i === S.sys ? smooth(0.6, 0.1, Math.abs(i - cam)) : 0, HAZE: 0.62 * (1 - Math.exp(-(b.z - 1) * 0.16)), RISE: rise, N: PX.systems[i].count, PH: ph });
+    }
+  }
+
+  let dive = 0;
+  if (play >= 0) {
+    play += dt; dive = play < 1.35 ? smooth(0, 0.75, play) : 1 - smooth(1.35, 1.95, play);
+    if (play > 1.95) { play = -1; dive = 0; $('#ui').classList.add('on'); }
+  }
+  const drawCover = (c, e) => {
+    if (c.vis < 0.01) return;
+    const hh = lerp(c.h / 2, W * 0.86, e * e), x = lerp(c.x, W / 2, e), y = lerp(c.y, H * 0.5, e), m = 26 + hh * 0.1 + e * 60;
+    gl.bindTexture(gl.TEXTURE_2D, covers[c.g.id]);
+    quad(prog.cover, x - hh / 1.5 - m, y - hh - m, x + hh / 1.5 + m, y + hh + m, { C: [x, y], HALF: [hh / 1.5, hh], ROT: c.a * (1 - e), VIS: c.vis, WET: c.wet, SWAY: S.view === 'details' && c.i === row.idx ? 0.75 : 1, DIVE: e });
+  };
+  prog.cover.use();
+  for (const r of rows) for (const c of [...r.list].sort((a, b) => Math.abs(b.i - r.idx) - Math.abs(a.i - r.idx))) if (!(dive && r === row && c.i === r.idx)) drawCover(c, 0);
+
+  // text
+  const label = (str, sz, x, baseY, al, o = {}) => {
+    if (al < 0.01 || !str) return; const t = textTex(str, sz);
+    const k = o.scale || 1, w = t.w * k, hgt = t.h * k, x0 = (o.right ? x - w : x) - 2, y0 = baseY - sz * 1.1 * k, m = 16 + w * 0.02;
+    const snap = (q) => (o.scale || o.WOB > 0.01 ? q : Math.round(q * ratio) / ratio);
+    gl.bindTexture(gl.TEXTURE_2D, t.t);
+    quad(prog.text, x0 - m - (o.OWN ? w * 0.08 : 0), y0 - m, x0 + w + m + (o.OWN ? w * 0.08 : 0), y0 + hgt + m, { BOX: [snap(x0), snap(y0), w, hgt], INK: sky.ink, FO: FOAM, AL: al, REF: 1, WOB: 0, OWN: 0, OWNY: 0, FR: 1, ...o });
+  };
+  prog.text.use();
+  if (next && head.al < 0.04) { head = { ...next, al: 0, wob: 1 }; next = null; }
+  head.al = follow(head.al, next || intro || play >= 0 ? 0 : 1, next ? 17 : play >= 0 ? 9 : 6.5, dt); head.wob = follow(head.wob, 0, 4.2, dt);
+  if (S.view === 'details') head.y = H * 0.15 + 198; else head.y = S.view === 'systems' ? HOR() - 372 : level - 20 - FH + 64;
+  head.x = S.view === 'details' ? 860 : TX;
+  if (next || head.py === undefined || head.al < 0.1) { head.py = next ? head.py ?? head.y : head.y; head.px = next ? head.px ?? head.x : head.x; }
+  head.py = S.view === 'home' && !next ? head.y : follow(head.py, next ? head.py : head.y, 9, dt); head.px = next ? head.px : head.x;
+  const low = S.view === 'details' ? 0.5 : 1;
+  label(head.a, BIG, head.px - 5, head.py, head.al, { WOB: head.wob * (PX.reduce ? 0 : 1), REF: low });
+  label(head.b, SMALL, head.px, head.py + 60, head.al, { WOB: head.wob * 0.5 * (PX.reduce ? 0 : 1), REF: low });
+  // the tide marks: each Shelf's name is fixed at the height the water reaches for it
+  ui = follow(ui, intro ? 0 : 1, 3, dt);
+  S.lab = follow(S.lab || 0, S.view === 'home' ? 1 : 0, 5, dt); S.lab2 = follow(S.lab2 || 0, S.view === 'row' ? 1 : 0, 5, dt);
+  PX.shelves.forEach((s, i) => label(s.name, SMALL, W - 90, tide(i) - 19, S.lab * ui * (i === S.shelf ? 1 : 0.88), { right: 1, REF: 0.7 }));
+  const sys = PX.systems[S.sys]; label(sys.name + ', ' + sys.count + (sys.count === 1 ? ' Game' : ' Games'), SMALL, W - 90, H * 0.64 - 19, S.lab2, { right: 1 });
+  // logo: large and cut by the sea itself at first, then small in the corner with a tide of its own
+  const e = smooth(0, 1, logoT), LS = 196, ls = lerp(1, 44 / LS, e), big = textTex('@logo', LS), al = intro ? smooth(0.05, 0.8, intro.t) : 1;
+  if (e < 1) label('@logo', LS, lerp((W - big.w) / 2, 90, e), lerp(H * 0.5, 80, e) + LS * lerp(0.3, 0.2, e) * ls, al, { scale: ls, REF: lerp(3.4, 0.75, e), FR: lerp(0.5, 1.7, e), OWN: e, OWNY: lerp(H * 0.5, 80, e), FO: e > 0 ? FOAM.map((c, i) => lerp(c, sk[6][i], sky.ink === DARK ? e : e * 0.0)) : FOAM });
+  else label('@logo', 44, 90, 80 + 8.8, 1, { REF: 0.75, FR: 1.7, OWN: 1, OWNY: 80 - (S.shelf - 1.5) * 1.6, FO: sky.ink === DARK ? sk[6] : sk[5].map((c) => c * 0.4 + 0.6) });
+
+  for (const p of drops) { const st = clamp(p.vy / 900, 0, 1); pt(p.x, p.y, p.s * (1.3 + st * 0.7), 0, Math.max(st, 0), 0.95 * wet, 0); }
+  if (S.view === 'details') for (const b of bubs) pt(b.x + Math.sin(T * 3 + b.p) * 5, b.y, b.s, 1, 0, 0.45 * (play < 0 ? 1 : 0), 0);
+  points();
+  if (dive) { prog.cover.use(); drawCover(row.list[row.idx], dive); }
+});
+if (!intro) begin();
+})();
+</script>
+</body>
+</html>
