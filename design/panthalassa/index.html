@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="en">
-<!-- An overview of the nine finalists, sorted by part instead of by design, so that parts can be combined. -->
+<!-- An overview of the designs, sorted by part instead of by design, so that parts can be combined. -->
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
@@ -15,9 +15,10 @@ body{margin:0;background:var(--ground);color:var(--ink);font:400 18px/1.45 "Fami
 header,section{padding-inline:clamp(16px,3vw,56px)}
 header{padding-top:36px;padding-bottom:22px}
 h1{font-size:clamp(2.6rem,6vw,4.6rem);line-height:.95;letter-spacing:-.035em;margin:0 0 14px}
-h2{font-size:2.2rem;line-height:1.1;letter-spacing:-.025em;margin:0 0 20px}
-h3{font-size:1.25rem;line-height:1.2;margin:0}
-h3 i{font-style:normal;font-weight:400;color:var(--soft);margin-right:.35em}
+h2{font-size:2.6rem;line-height:1.1;letter-spacing:-.025em;margin:0 0 22px}
+h3{font-size:1.5rem;line-height:1.2;letter-spacing:-.015em;margin:44px 0 16px;padding-top:14px;border-top:1px solid var(--line)}
+h4{font-size:1.25rem;line-height:1.2;margin:0}
+h4 i{font-style:normal;font-weight:400;color:var(--soft);margin-right:.35em}
 p{margin:0;max-width:64ch;text-wrap:pretty}
 nav{position:sticky;top:0;z-index:5;background:var(--ink);color:var(--ground);padding:0 clamp(16px,3vw,56px);display:flex;flex-wrap:wrap;column-gap:30px}
 nav a{color:inherit;font-weight:700;text-decoration:none;padding:15px 0 12px;border-bottom:3px solid transparent}
@@ -25,7 +26,7 @@ nav a:hover,nav a[aria-current]{border-color:var(--ground)}
 section{padding-top:44px;padding-bottom:20px}
 .grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:30px 22px}
 .grid a{color:inherit;text-decoration:none;display:grid;gap:9px;align-content:start}
-.grid a:hover h3{text-decoration:underline;text-underline-offset:4px}
+.grid a:hover h4{text-decoration:underline;text-underline-offset:4px}
 .shot{position:relative;aspect-ratio:16/9;overflow:hidden;border-radius:4px;background:#cfd6d1}
 .shot img,.shot iframe{position:absolute;left:0;top:0;border:0;display:block}
 .shot img{width:100%;height:100%}
@@ -38,11 +39,59 @@ nav a:focus-visible{outline-color:var(--ground);outline-offset:-6px}
 </style>
 </head>
 <body>
-<header><h1>Panthalassa</h1><p>The nine designs you like, sorted by part. Rest the pointer on a picture to see it move, or click it to try the whole design. The Games are made up.</p></header>
+<header><h1>Panthalassa</h1><p>Your nine favourites and the new ones in three styles, sorted by part. Rest the pointer on a picture to see it move, or click it to try the whole design. The Games are made up.</p></header>
 <nav></nav>
 <main></main>
 <script>
 const NAMES = { '06-reef': 'Reef', '09-seafloor': 'Seafloor', '10-strata': 'Strata', '11-superocean': 'Superocean', '13-leviathan': 'Leviathan', '15-kelp': 'Kelp', '16-signals': 'Signals', '17-lagoon': 'Lagoon', '18-sixteen-bit': 'Sixteen-Bit' };
+// [style, its designs: file, name, one line for each part in the order of PARTS]
+const STYLES = [
+  ['Helvetica Aqua Aero', [
+    ['21-oceanarium', 'Oceanarium',
+      'You stand at a giant aquarium window. A manta, a whale shark and a big school of fish swim behind your Games.',
+      'A hall of 19 glass columns, each with its own animals.',
+      'The facts are printed on a clear panel, with light from the water playing over it.',
+      'The hall goes dark, then the big tank lights up.',
+      'You pass through the glass into the water.'],
+    ['22-barrel', 'Barrel',
+      'You look out of a breaking wave. Your Games follow its curve towards the sun.',
+      'One long wave with a surfboard for every System. The chosen one makes it break.',
+      'You come out of the wave onto calm, open water.',
+      'A wave rises on the horizon and breaks over you.',
+      'Everything turns to white water.'],
+    ['23-droplet', 'Droplet',
+      'Your Games lie under heavy water drops, which stretch, merge and run down the glass.',
+      'Coloured drops along the middle of a green leaf.',
+      'One huge drop holds the cover. Play and Options are small drops.',
+      'A drop falls in slow motion and makes a splash like a crown.',
+      'The cover becomes the water the drop falls into.']]],
+  ['Technozen', [
+    ['24-still-water', 'Still Water',
+      'Your Games float in a white basin. Every move sends out a ripple, and tiny fish come to look.',
+      '19 pebbles. A loop of red thread lies around the chosen one.',
+      'The cover lies on the wooden table and still drips.',
+      'One drop falls, and its ring uncovers the logo.',
+      'The cover sinks, and the water closes over the screen.'],
+    ['25-sand-garden', 'Sand Garden',
+      'A little robot drives to the chosen Game and rakes rings around it in the sand.',
+      'Every System is a shell or a sea animal. The robot holds up the name.',
+      'The facts are pressed into the sand, and the robot waits beside the cover.',
+      'The robot rakes the logo into fresh sand.',
+      'Wind blows the sand over everything.']]],
+  ['Alba Aero', [
+    ['27-pearl', 'Pearl',
+      'One big pearl in a white shell mirrors your Games and rolls when you move.',
+      'A swinging necklace with a pearl for each System.',
+      'The shell closes to a calm white page.',
+      'The shell opens, and light falls on the pearl.',
+      'The pearl takes the colours of the cover and fills the screen.'],
+    ['28-white-current', 'White Current',
+      'Your Games stand in glass between wide ribbons of white silk that flow like a current.',
+      '19 glass rings on a big circle that turns.',
+      'The ribbons lie down and become a quiet horizon.',
+      'One line of light turns into a ribbon and draws the logo.',
+      'A ribbon in the colours of the cover wraps itself around it.']]],
+];
 // [picture, title, the address that shows it live (none: a picture only), one line per design in the order above]
 const PARTS = [
   ['home', 'Home', '#home', [
@@ -100,7 +149,11 @@ const main = document.querySelector('main'), nav = document.querySelector('nav')
 for (const [pic, title, live, lines] of PARTS) {
   const s = document.createElement('section');
   s.id = pic + '-part';
-  s.innerHTML = `<h2>${title}</h2><div class="grid">${Object.entries(NAMES).map(([f, n], i) => `<a href="${f}.html${live || (live === null ? '#details' : '')}" data-live="${live === null ? '' : f + '.html' + live}"><div class="shot"><img src="thumbs/${f}-${pic}.webp" alt="" loading="lazy"></div><h3><i>${+f.slice(0, 2)}</i>${n}</h3><p>${lines[i]}</p></a>`).join('')}</div>`;
+  const card = ([f, n, line]) => `<a href="${f}.html${live || (live === null ? '#details' : '')}" data-live="${live === null ? '' : f + '.html' + live}"><div class="shot"><img src="thumbs/${f}-${pic}.webp" alt="" loading="lazy"></div><h4><i>${+f.slice(0, 2)}</i>${n}</h4><p>${line}</p></a>`;
+  const part = PARTS.findIndex((q) => q[0] === pic);
+  const group = (name, cards) => `<h3>${name}</h3><div class="grid">${cards.map(card).join('')}</div>`;
+  s.innerHTML = `<h2>${title}</h2>` + STYLES.map(([name, list]) => group(name, list.map((d) => [d[0], d[1], d[2 + part]]))).join('')
+    + group('Your nine favourites', Object.entries(NAMES).map(([f, n], i) => [f, n, lines[i]]));
   main.append(s);
   nav.insertAdjacentHTML('beforeend', `<a href="#${s.id}">${title}</a>`);
 }

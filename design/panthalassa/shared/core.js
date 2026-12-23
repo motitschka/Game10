@@ -248,7 +248,7 @@
   };
 
   // ---- prototype switcher: shows when the mouse moves, not part of any design ------------------
-  PX.designs = ['06-reef', '09-seafloor', '10-strata', '11-superocean', '13-leviathan', '15-kelp', '16-signals', '17-lagoon', '18-sixteen-bit'];
+  PX.designs = ['06-reef', '09-seafloor', '10-strata', '11-superocean', '13-leviathan', '15-kelp', '16-signals', '17-lagoon', '18-sixteen-bit', '21-oceanarium', '22-barrel', '23-droplet', '24-still-water', '25-sand-garden', '27-pearl', '28-white-current'];
   if (!PX.auto && window.top === window) {
     const here = PX.designs.findIndex((d) => location.pathname.includes(d));
     if (here >= 0) {
