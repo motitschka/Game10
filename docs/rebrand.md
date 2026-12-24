@@ -37,7 +37,7 @@ last commit with the others is `af3bb50`. The start page shows its screens:
 | R4 | Home, the Systems scroll and the Details Page | Built 2026-12-24; waits for the owner's look |
 | R5 | Every other screen | Built 2026-12-24; waits for the owner's look |
 | R6 | Opening, Play and page transitions; Reduced motion; speed | In the app; not yet measured on a weak graphics chip |
-| R7 | Icon, README, docs, screenshots, full checks | The icon, README and documents are done and the old designs deleted; the full checks are left |
+| R7 | Icon, README, docs, screenshots, full checks | Done 2026-12-24 |
 | R8 | The cut-over: GitHub, the release, the owner's computer | Waits for the owner's go-ahead |
 
 ## Owner's decisions
@@ -144,8 +144,8 @@ never blocked by an animation. Screens still draw nothing while the window is hi
 pictures from the app with invented Games. The designs that weren't picked, the old mockups with their script and
 the System logos are deleted; the last commit that has them is `af3bb50`. The mockups 11 to 16 stay, as the only design for
 the speedrun screens. **The app icon is done** (2026-12-24):
-the red fin that is every A in the logo, as the owner wants it. A portrait of the shark came before it (`3593900`). The smoke screenshots are redone, and the
-real-Core tests and the release check run in full.
+the red fin that is every A in the logo, as the owner wants it. A portrait of the shark came before it (`3593900`). **The full checks passed** (2026-12-24, on
+`28b4e06`): the smoke screenshots, the real-Core tests except the two that need a PS2 BIOS, and `scripts/release/all.sh`.
 
 ## R8: the cut-over
 

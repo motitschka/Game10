@@ -234,6 +234,7 @@ fn open_controller_test(nav: &mut Nav, ctx: &mut Ctx) {
         },
     ];
     ctx.last_controller = Some(0);
+    nav.tick(ctx); // the screen takes in the buttons as time passes
 }
 
 /// Artwork cached under `data_dir`, fetched with the key in `secrets.toml` next to the Config at

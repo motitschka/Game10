@@ -46,8 +46,8 @@ rustup the one in the official `rust` image.
   and shows the last lines of what failed.
 - `<distro>.log`: the `PRETTY_NAME` line and the SDL3 version. If the README's package line doesn't
   install on a distro, fix the README rather than the script.
-- Every screenshot (`*.png` in `out/`). The distro and runtime shots show Home with readable text.
-  Ubuntu and Debian have no Adwaita Sans, so their text is in another font. `nix-menu.png` shows the
+- Every screenshot (`*.png` in `out/`). The distro and runtime shots show Home without Games,
+  in the same lettering everywhere, as the app brings its own fonts. `nix-menu.png` shows the
   Carousel and `nix-psp.png` CMFileManager running. `nix-n64.png` is black, because the N64 test demo
   never draws (see `docs/progress.md`); `nix-n64.log` shows that the Core ran its frames with OpenGL.
 - `nix.log`: `test result: ok` lines (or "build cached" when the flake didn't change since the last
