@@ -8,7 +8,7 @@
   motion on.
 - Starting a Game: the shark throws his handheld at you, and its screen opens onto the Game. Back stops it,
   any other button makes it faster. Pausing shrinks the Game onto the handheld, and going on brings it back.
-- The app has a new icon: the shark.
+- The app has a new icon: the red fin from its logo.
 - Games no longer have a wide background picture, only their cover.
 
 ## 0.3.0-beta.2 (2026-12-23)

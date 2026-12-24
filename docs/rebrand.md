@@ -8,8 +8,8 @@ checks), so that the owner checks the app that will become 1.0. All work happens
 handheld that always shows what is chosen, in a world of chunky pixels with sharp covers and text. The prototype is
 `design/panthalassa/32-checker-bay.html` (the scene, Home, Systems, Details, Play) with `32-checker-bay-screens.js`
 (every other screen). `?day` and `?evening` fix the light, which otherwise turns to evening at 19:00, and
-`?screen=<name>` opens one screen (the names are at the end of the screens file). The app icon is the shark in front
-of a volcano, made from the prototype's own pixels by `design/panthalassa/tools/icon.py`.
+`?screen=<name>` opens one screen (the names are at the end of the screens file). The app icon is the logo's red
+fin, drawn by `design/panthalassa/tools/icon.py`.
 
 **The owner's first changes (2026-12-24), built into the prototype.** More of the prehistoric: volcanoes on the horizon, fliers,
 long-necked swimmers, a trilobite, plants, fossils in the floor, one thing from the old sea per System, and a shark with
@@ -143,7 +143,7 @@ never blocked by an animation. Screens still draw nothing while the window is hi
 
 Requirements, `CONTEXT.md`, README and mockups follow the new look; `design/generate_mockups.py` and the old
 mockups go, and so do the designs that weren't picked. **The app icon is done** (2026-12-24):
-the shark with his bone spine, stripes and necklace of teeth, in front of a volcano. The smoke screenshots are redone, and the
+the red fin that is every A in the logo, as the owner wants it. A portrait of the shark came before it (`3593900`). The smoke screenshots are redone, and the
 real-Core tests and the release check run in full.
 
 ## R8: the cut-over
