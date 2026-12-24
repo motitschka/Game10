@@ -76,6 +76,8 @@ kbd{display:inline-block;min-width:3.8rem;padding:0 .9rem;font:700 2.2rem/3.6rem
 #det .b button{height:9.6rem;display:flex;align-items:center;gap:1.8rem;padding:0 4.4rem;font:800 3.6rem Rounded;transition:transform .3s cubic-bezier(.3,1.9,.45,1)}
 #det .b .on{transform:translateY(-.8rem) scale(1.05);--fill:#ffd21f;color:#0b2350}
 #det dl{display:grid;grid-template-columns:repeat(3,auto);justify-content:start;gap:2rem 6rem}#det dt{color:var(--ink)}
+/* who made it, under the end of the big name in the opening */
+#by{right:21rem;top:44rem;text-align:right;font-size:2.8rem;font-weight:600;line-height:1.25;white-space:nowrap}#by b{display:block;font:800 5rem/1.1 Rounded,sans-serif}
 #start{left:50%;top:50%;padding:3.4rem 6rem;translate:-50% -50%;text-align:center;font-size:3rem;font-weight:600;white-space:nowrap}#start h1{font-size:7rem;line-height:1.1}
 #hints{position:fixed;right:7rem;bottom:3.2rem;height:5.6rem;padding:0 2.4rem;display:flex;align-items:center;gap:2.6rem;font-size:2.3rem;font-weight:600}
 #toast{position:fixed;left:50%;bottom:3.2rem;translate:-50% 0;padding:1.1rem 2.8rem 1.2rem;font-size:2.6rem;font-weight:600;white-space:nowrap;z-index:6;--fill:#ffe04a;color:#0b2350;--line:#0b2350}
@@ -132,6 +134,7 @@ body.alone nav,body.alone .right button{visibility:hidden}
   <div id="map" class="pan px"></div>
   <section id="det" class="pan"><h1></h1><p class="s"></p><div class="b"><button class="px play">Play</button><button class="px">Options</button></div><dl></dl></section>
   <div id="start" class="pan px"></div>
+  <div id="by" class="pan"><b>by redshark</b>github.com/motitschka</div>
 </div>
 <section id="cap" class="pan px"><h1></h1><p></p></section>
 <div id="toast" class="pan px" role="status"></div>
@@ -466,7 +469,7 @@ const fm = (p) => mul(T(p.x, p.y, p.z), RY(p.yaw));
 const near = (a, b) => a + ((b - a + Math.PI) % 6.28319 + 6.28319) % 6.28319 - Math.PI; // the turn from a to b, the short way
 
 // ---- state ---------------------------------------------------------------------------------------------------------------
-const INTRO = 3.1, PLAY = 2.7;
+const INTRO = 3.8, PLAY = 2.7;
 let view = PX.view, root = 'home', shelf = 0, sys = 11, btn = 0, menu = -1, armed = false, note = '', playT = -1, introT = PX.skipIntro ? 99 : 0, ready = false, now = 0;
 const favs = new Set(PX.shelves[1].games.map((g) => g.id)), wiped = new Set();
 const list = (games, lev) => ({ games, idx: 0, o: games.map((_, k) => new Spring(k, 1.9, .72)), lev: new Spring(lev, 1.5, .8) });
@@ -480,7 +483,7 @@ const place = () => (view === 'systems' || root === 'system' ? isles[sys] : tier
 
 // camera: turn round the place, position, tilt. The Home camera also carries the handheld and the cards.
 const CAM = { home: [0, 2.22, 2.3, 5, -.105], system: [0, 2.22, 2.3, 5, -.105], systems: [0, .1, 3.1, 8.9, -.13], details: [-.75, .25, .72, TR + 5.3, .165], intro: [0, 0, 1.7, 8.4, .06] };
-const camOf = () => (desk() ? CAM.desk : inIntro() && introT < 2.5 ? CAM.intro : view === 'details' && root === 'system' ? [-.75, .25, .72, 1.75 + 5.3, .165] : CAM[view]);
+const camOf = () => (desk() ? CAM.desk : inIntro() && introT < 3.2 ? CAM.intro : view === 'details' && root === 'system' ? [-.75, .25, .72, 1.75 + 5.3, .165] : CAM[view]);
 const cam = camOf().map((v) => new Spring(v, .95, 1)), base = Object.fromEntries(['x', 'y', 'z', 'yaw'].map((k) => [k, new Spring(place()[k], 1.2, 1)]));
 const camM = (c) => mm(RY(c[0]), T(c[1], c[2], c[3]), RX(c[4]));
 const at = (px, py, d) => T((px - 960) / F * d, (540 - py) / F * d, -d); // a spot on the design's 1920x1080, d away from the camera
@@ -637,7 +640,7 @@ function openSystem() { sysList = list(gamesIn(PX.systems[sys]), 1); if (RED) sy
 function play() { if (!PX.auto && held(game())) return; playT = 0; playM = null; $('#start').innerHTML = `Starting<h1>${game().title}</h1>`; J.jaw.v += 6; words(); }
 let playM = null, away = 0; // away: how far the thing on an islet has made room for the shark in front
 function endPlay() { playT = -1; show('#start', false); HH.m = handTarget(); HH.p = 1; pose(); words(); }
-function endIntro() { introT = INTRO; HH.vis = 1; aimBase(); send(); pose(); if (hop.t < 1 || hop.wait) { hop.wait = 0; hop.t = 1; } Object.assign(me, stand()); words(); }
+function endIntro() { introT = INTRO; show('#by', false); HH.vis = 1; aimBase(); send(); pose(); if (hop.t < 1 || hop.wait) { hop.wait = 0; hop.t = 1; } Object.assign(me, stand()); words(); }
 function act(a) {
   if (!ready) return; if (inIntro()) return endIntro();
   if (playT >= 0) { if (a === 'b') endPlay(); return; }
@@ -818,12 +821,13 @@ function intro(dt) {
   if (hop.wait === 1) { const k = clamp((introT - .75) / .5, 0, 1); me.y = 8 * (1 - k * k); J.ay.to = 2; J.jaw.to = .55; if (k === 1) { hop.wait = 2; me.y = 0; J.sq.v -= 9; J.py.v -= 5; burst(0, 0, 0, 20, 2.6, C.white); } }
   if (hit(1.3)) { J.ax.to = -.95; J.ay.to = 1.9; }
   if (hit(1.9)) waveT = 0;
-  if (hit(2.45)) { aimBase(); CAM.home.forEach((v, i) => (cam[i].to = v)); }
-  if (hit(2.6)) { HH.vis = 1; HH.from = mul(rigidInv(fm(base0)), mul(HH.m, S(.02))); words(); }
+  show('#by', introT > 1.75 && introT < 3.1);
+  if (hit(3.15)) { aimBase(); CAM.home.forEach((v, i) => (cam[i].to = v)); }
+  if (hit(3.3)) { HH.vis = 1; HH.from = mul(rigidInv(fm(base0)), mul(HH.m, S(.02))); words(); }
   if (introT >= INTRO) { hop.wait = 0; hop.t = 1; aimBase(); send(); pose(); jump(.5, .4); words(); }
 }
 function letters(CM) {
-  const s = 1500 / WW, out = smooth(2.42, 2.75, introT); WORD.forEach((l, i) => {
+  const s = 1500 / WW, out = smooth(3.12, 3.45, introT); WORD.forEach((l, i) => {
     const fin = l.ch === 'A', t0 = fin ? 1.0 + i * .03 : 1.35 + i * .045, k = back((introT - t0) / .38); if (introT < t0) return;
     const x = 960 + (l.x + l.w / 2 - WW / 2) * s, d = 5.4, u = s / F * d; draw(LET[l.ch], mm(CM, at(x, 330 - out * out * 620 - (1 - k) * (fin ? -160 : 40) + Math.sin(introT * 5 + i) * 5, d), RY(-(x - 960) / 2600 + (1 - k) * (fin ? 0 : 1.6)), RX(.12), S(u, u * Math.max(.02, fin ? k : k * 1.0), u), T(0, -3.5, 0)), .75); });
 }

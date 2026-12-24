@@ -87,7 +87,9 @@ Written once the look is picked. What holds for any of them:
 
 ## R6: motion
 
-The opening takes under 2 seconds and any button skips it. Reduced motion shows still pictures. Input is
+The opening takes under 2 seconds and any button skips it. (The prototype's takes 3.8 seconds, so that the
+credit the owner asked for, "by redshark" and "github.com/motitschka" under the name, can be read; settle the
+length with the owner here.) Reduced motion shows still pictures. Input is
 never blocked by an animation. Screens still draw nothing while the window is hidden or a Game runs.
 
 ## R7: finishing
