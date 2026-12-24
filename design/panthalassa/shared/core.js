@@ -248,7 +248,7 @@
   };
 
   // ---- prototype switcher: shows when the mouse moves, not part of any design ------------------
-  PX.designs = ['09-seafloor', '11-superocean', '18-sixteen-bit', '30-lagoon-current'];
+  PX.designs = ['09-seafloor', '11-superocean', '18-sixteen-bit', '30-lagoon-current', '31-flip', '32-checker-bay', '33-signal-pond'];
   if (!PX.auto && window.top === window) {
     const here = PX.designs.findIndex((d) => location.pathname.includes(d));
     if (here >= 0) {

@@ -1,0 +1,674 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Panthalassa: Checker Bay</title>
+<!--
+Idea     A small red shark lives on a checkered island in a low-poly world of chunky pixels. It holds a big yellow handheld up to
+         your face, and the chosen Game is on its screen. The world is drawn small and scaled up in whole pixels; the covers are
+         laid into the same 3D space at full resolution, so the only sharp things in the picture are the Games and the words.
+Motion   Everything hops: anticipation, a jump, a squash on landing. Shelves are terraces of one fountain island, Systems are
+         19 islets in a ring, Details is a seat at the water's edge. A cover flies from the sky into the handheld and back.
+Palette  ink #0B2350, white #FFFFFF, shark #EE2B33, belly #FFE8D6, handheld #FFD21F, cyan #22C3EE, lime #B7F03C.
+         Shelves: noon #2A9DFF, afternoon #22BFE0, candy pink #FF8CC4, sunset #FF9B45 (skies), each with two floor colours.
+Fonts    M PLUS Rounded 1c 800 for names, Gabarito for everything else.
+In Rust  SDL3 GPU: one vertex buffer of coloured triangles, one small colour + depth target (window height / 270, rounded, is the
+         pixel size), nearest-neighbour blit, then the covers as textured quads at window resolution that read the small depth
+         buffer, so the shark's thumb still covers them. About 90 draw calls. Text is laid out by the app's normal text path.
+-->
+<style>
+@font-face{font-family:Rounded;font-weight:800;src:url(fonts/m-plus-rounded-1c-800-latin.woff2)}
+@font-face{font-family:Gabarito;font-weight:400 900;src:url(fonts/gabarito-latin.woff2)}
+:root{--ink:#0b2350;--g:.8rem;}
+*{box-sizing:border-box;margin:0}
+html,body{height:100%;overflow:hidden;background:#fff;color:var(--ink);font:500 2.4rem/1.25 Gabarito,sans-serif}
+canvas{position:fixed;inset:0;width:100%;height:100%}
+button{all:unset;box-sizing:border-box;cursor:pointer}
+h1,h2,nav,.play,.big{font-family:Rounded,sans-serif;font-weight:800;letter-spacing:-.02em}
+/* a solid label with a stepped pixel edge */
+.px{position:relative;isolation:isolate;
+  --step:polygon(0 calc(var(--g)*2),var(--g) calc(var(--g)*2),var(--g) var(--g),calc(var(--g)*2) var(--g),calc(var(--g)*2) 0,calc(100% - var(--g)*2) 0,calc(100% - var(--g)*2) var(--g),calc(100% - var(--g)) var(--g),calc(100% - var(--g)) calc(var(--g)*2),100% calc(var(--g)*2),100% calc(100% - var(--g)*2),calc(100% - var(--g)) calc(100% - var(--g)*2),calc(100% - var(--g)) calc(100% - var(--g)),calc(100% - var(--g)*2) calc(100% - var(--g)),calc(100% - var(--g)*2) 100%,calc(var(--g)*2) 100%,calc(var(--g)*2) calc(100% - var(--g)),var(--g) calc(100% - var(--g)),var(--g) calc(100% - var(--g)*2),0 calc(100% - var(--g)*2))}
+.px::before,.px::after{content:"";position:absolute;z-index:-1;clip-path:var(--step)}
+.px::before{inset:0;background:var(--line,var(--ink))}.px::after{inset:.4rem;background:var(--fill,#fff)}
+#stage{position:fixed;left:50%;top:50%;width:192rem;height:108rem;margin:-54rem 0 0 -96rem;pointer-events:none}
+#stage>*{position:absolute}
+/* panels hop in and drop out */
+.pan{opacity:0;visibility:hidden;transform:translateY(3.2rem);transition:opacity .14s,transform .2s ease-in,visibility 0s .2s}
+.pan.on{opacity:1;visibility:visible;transform:none;pointer-events:auto;transition:opacity .16s .12s,transform .5s .12s cubic-bezier(.3,1.7,.45,1),visibility 0s}
+header{position:fixed;inset:0 0 auto;height:11rem;padding:0 7rem;display:flex;align-items:center;justify-content:space-between;opacity:0;transform:translateY(-6rem);transition:.5s cubic-bezier(.3,1.5,.5,1)}
+body.ui header{opacity:1;transform:none}
+.logo{width:33rem;height:5.2rem;overflow:visible}
+nav{display:flex;align-items:center;gap:1.6rem;font-size:2.8rem;position:absolute;left:50%;transform:translateX(-50%)}
+nav button{padding:.9rem 2.6rem 1rem}nav button:not(.on)::before,nav button:not(.on)::after{display:none}
+#clock{font:800 3.4rem Rounded}
+kbd{display:inline-block;min-width:3.8rem;padding:0 .9rem;font:700 2.2rem/3.6rem Gabarito;text-align:center;color:#fff;--fill:var(--ink);--g:.4rem}
+#shelves{left:7rem;top:14rem}
+#shelves button{display:block;width:max-content;padding:1rem 2.6rem 1.1rem 2.2rem;font-size:2.6rem;font-weight:600;transition:transform .35s cubic-bezier(.3,1.7,.45,1)}
+#shelves button:not(.on)::before,#shelves button:not(.on)::after{display:none}
+#shelves button.on{transform:translateX(1.2rem) scale(1.06);transform-origin:0 50%;--fill:#ffe04a}
+#sysh{left:7rem;top:14.4rem;width:44rem}#sysh h2{font-size:4.4rem;line-height:1.05;margin-bottom:.8rem}#sysh p{font-size:2.6rem;font-weight:600}
+#bub{left:117rem;top:59.4rem;width:69rem;min-height:27rem;padding:3.4rem 4.4rem 3.2rem}
+#bub i{position:absolute;left:-3.2rem;top:8rem;width:4rem;height:4rem;background:linear-gradient(#fff,#fff) 1.6rem 1.2rem/2.8rem 1.6rem no-repeat,linear-gradient(var(--ink),var(--ink)) .8rem .8rem/2.4rem 2.4rem no-repeat,linear-gradient(var(--ink),var(--ink)) 0 1.2rem/1.2rem 1.6rem no-repeat}
+#bub h1{font-size:6rem;line-height:1.08;white-space:nowrap}
+#bub .s{font-size:3rem;font-weight:700;margin:.6rem 0 1.8rem;display:flex;align-items:center;gap:1.2rem}
+.sw{display:inline-block;width:2.4rem;height:2.4rem;flex:none}
+#bub dl{display:flex;gap:5rem}dt{font-size:2.3rem;color:#3d5580}dd{margin:0;font-size:3rem;font-weight:700}
+#sys{left:7rem;top:14rem;width:110rem}#sys h1{font-size:10rem;line-height:1}#sys p{font-size:3.4rem;font-weight:600;margin-top:1rem}
+#map{left:50%;top:92.6rem;margin-left:-56rem;width:112rem;height:6.4rem;padding:0 2.4rem;display:flex;align-items:center;justify-content:space-between}
+#map button{width:4.2rem;height:5rem;display:grid;place-items:center}
+#map button b{width:2.4rem;height:2.4rem;transition:transform .3s cubic-bezier(.3,1.9,.45,1)}
+#map button.on b{transform:translateY(-1.2rem) scale(1.7);outline:.3rem solid var(--ink)}
+#tags span{position:absolute;left:0;top:0;padding:.5rem 1.7rem .6rem;font-size:2.4rem;font-weight:600;white-space:nowrap;will-change:transform;--g:.4rem}
+#det{left:107rem;top:15.5rem;width:78rem}
+#det h1{font-size:8rem;line-height:1.04}
+#det .s{font-size:3.2rem;font-weight:700;display:flex;align-items:center;gap:1.2rem;margin:1.2rem 0 3rem}
+#det .b{display:flex;gap:2.4rem;margin-bottom:3.6rem}
+#det .b button{height:9.6rem;display:flex;align-items:center;gap:1.8rem;padding:0 4.4rem;font:800 3.6rem Rounded;transition:transform .3s cubic-bezier(.3,1.9,.45,1)}
+#det .b .on{transform:translateY(-.8rem) scale(1.05);--fill:#ffd21f}
+#det dl{display:grid;grid-template-columns:repeat(3,auto);justify-content:start;gap:2rem 6rem}#det dt{color:var(--ink)}
+#opt{left:107rem;top:51.6rem;width:66rem;padding:1.6rem}
+#opt button{display:flex;justify-content:space-between;align-items:center;width:100%;height:7.4rem;padding:0 2.6rem;font-size:2.8rem;font-weight:600}
+#opt button:not(.on)::before,#opt button:not(.on)::after{display:none}#opt button.on{--fill:#ffd21f}
+#start{left:50%;top:50%;padding:3.4rem 6rem;translate:-50% -50%;text-align:center;font-size:3rem;font-weight:600;white-space:nowrap}#start h1{font-size:7rem;line-height:1.1}
+#hints{position:fixed;right:7rem;bottom:3.2rem;height:5.6rem;padding:0 2.4rem;display:flex;align-items:center;gap:2.6rem;font-size:2.3rem;font-weight:600}
+#hints span{display:flex;align-items:center;gap:.9rem}
+@media (prefers-reduced-motion:reduce){.pan,.pan.on,header,#shelves button,#det .b button,#map b{transition:opacity .15s!important;transform:none}}
+</style>
+</head>
+<body>
+<canvas id="gl"></canvas>
+<header>
+  <svg class="logo" viewBox="0 0 330 52" role="img" aria-label="Panthalassa"></svg>
+  <nav><kbd class="px">L1</kbd><button class="px" data-v="home">Home</button><button class="px" data-v="systems">Systems</button><kbd class="px">R1</kbd></nav>
+  <span id="clock"></span>
+</header>
+<div id="stage">
+  <div id="tags"></div>
+  <div id="shelves" class="pan"></div>
+  <div id="sysh" class="pan"><h2></h2><p></p></div>
+  <section id="bub" class="pan px"><i></i><h1></h1><p class="s"></p><dl></dl></section>
+  <section id="sys" class="pan"><h1></h1><p></p></section>
+  <div id="map" class="pan px"></div>
+  <section id="det" class="pan"><h1></h1><p class="s"></p><div class="b"><button class="px play">Play</button><button class="px">Options</button></div><dl></dl></section>
+  <div id="opt" class="pan px"></div>
+  <div id="start" class="pan px"></div>
+</div>
+<div id="hints" class="pan px"></div>
+<script src="shared/core.js"></script>
+<script>
+'use strict';
+const $ = (s) => document.querySelector(s), { clamp, lerp } = PX, RED = PX.reduce;
+const smooth = (a, b, x) => { x = clamp((x - a) / (b - a), 0, 1); return x * x * (3 - 2 * x); };
+const back = (x) => { x = clamp(x, 0, 1) - 1; return 1 + 2.9 * x * x * x + 1.9 * x * x; }; // overshoots, then settles
+const hex = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16) / 255);
+const mix = (a, b, t) => a.map((x, i) => x + (b[i] - x) * t);
+
+// ---- matrices, column-major -----------------------------------------------------------------------------------------------
+const mul = (a, b) => { const r = new Array(16); for (let c = 0; c < 16; c += 4) for (let i = 0; i < 4; i++) r[c + i] = a[i] * b[c] + a[4 + i] * b[c + 1] + a[8 + i] * b[c + 2] + a[12 + i] * b[c + 3]; return r; };
+const mm = (...m) => m.reduce(mul);
+const T = (x, y, z) => [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, x, y, z, 1];
+const S = (x, y = x, z = x) => [x, 0, 0, 0, 0, y, 0, 0, 0, 0, z, 0, 0, 0, 0, 1];
+const RX = (a, c = Math.cos(a), s = Math.sin(a)) => [1, 0, 0, 0, 0, c, s, 0, 0, -s, c, 0, 0, 0, 0, 1];
+const RY = (a, c = Math.cos(a), s = Math.sin(a)) => [c, 0, -s, 0, 0, 1, 0, 0, s, 0, c, 0, 0, 0, 0, 1];
+const RZ = (a, c = Math.cos(a), s = Math.sin(a)) => [c, s, 0, 0, -s, c, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
+const tp = (m, [x, y, z]) => [0, 1, 2].map((i) => m[i] * x + m[4 + i] * y + m[8 + i] * z + m[12 + i]);
+const lerpM = (a, b, t) => (t <= 0 ? a : t === 1 ? b : a.map((x, i) => x + (b[i] - x) * t));
+const rigidInv = (m) => { const r = [m[0], m[4], m[8], 0, m[1], m[5], m[9], 0, m[2], m[6], m[10], 0, 0, 0, 0, 1], p = tp(r, [m[12], m[13], m[14]]); r[12] = -p[0]; r[13] = -p[1]; r[14] = -p[2]; return r; };
+const sub = (a, b) => a.map((x, i) => x - b[i]), add = (a, b, k = 1) => a.map((x, i) => x + b[i] * k), len = (a) => Math.hypot(...a), nrm = (a) => { const l = len(a) || 1; return a.map((x) => x / l); };
+const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]], dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+// a matrix at p whose y axis is d (keeps its length) and whose z axis looks towards f; r is the thickness
+const aim = (p, d, f, r = 1) => { const y = nrm(d), x = nrm(cross(y, f)), z = cross(x, y); return [...x.map((v) => v * r), 0, ...d, 0, ...z.map((v) => v * r), 0, ...p, 1]; };
+class Spring { // hz = how fast, z = damping: 1 arrives without overshoot
+  constructor(x, hz = 2, z = 1) { this.x = this.to = x; this.v = 0; this.w = hz * 6.283; this.z = z; }
+  step(dt) { if (RED) { this.x = this.to; return this.x; } for (let n = Math.ceil(dt * 120), h = dt / (n || 1); n--;) { this.v += ((this.to - this.x) * this.w * this.w - 2 * this.z * this.w * this.v) * h; this.x += this.v * h; } return this.x; }
+  set(x) { this.x = this.to = x; this.v = 0; }
+}
+
+// ---- modelling: coloured triangles, one big buffer --------------------------------------------------------------------------
+const VX = []; let X = S(1), MAT = 0;
+const face = (pts, col) => {
+  const c = [0, 1, 2].map((i) => pts.reduce((s, p) => s + p[i], 0) / pts.length), k = typeof col === 'function' ? col(...c) : col, q = pts.map((p) => tp(X, p));
+  for (let i = 2; i < q.length; i++) for (const p of [q[0], q[i - 1], q[i]]) VX.push(...p, ...k, MAT);
+};
+const part = (fn) => { const s = VX.length / 7; X = S(1); MAT = 0; fn(); return [s, VX.length / 7 - s]; };
+const put = (m, fn) => { const o = X; X = mul(X, m); fn(); X = o; };
+const loft = (rings, col, a = 1, b = 1) => {
+  for (let r = 1; r < rings.length; r++) { const p = rings[r - 1], q = rings[r], n = p.length; for (let i = 0; i < n; i++) { const j = (i + 1) % n; face([p[i], p[j], q[j], q[i]], col); } }
+  if (a) face(rings[0], col); if (b) face(rings[rings.length - 1], col);
+};
+const circle = (n, f, o = 0) => Array.from({ length: n }, (_, i) => f(Math.cos((i + o) / n * 6.2832), Math.sin((i + o) / n * 6.2832), i));
+const ball = (x, y, z, rx, ry, rz, col, n = 8, m = 5) => loft(Array.from({ length: m + 1 }, (_, k) => { const a = (k / m - .5) * 2.9, r = Math.cos(a), h = Math.sin(a); return circle(n, (c, s) => [x + rx * r * c, y + ry * h, z + rz * r * s], .5); }), col);
+const cyl = (x, y, z, r1, r2, h, col, n = 8) => loft([circle(n, (c, s) => [x + r1 * c, y, z + r1 * s], .5), circle(n, (c, s) => [x + r2 * c, y + h, z + r2 * s], .5)], col);
+const rod = (a, b, r1, r2, col, n = 6) => put(aim(a, sub(b, a), Math.abs(b[2] - a[2]) > .9 * len(sub(b, a)) ? [0, 1, 0] : [0, 0, 1]), () => cyl(0, 0, 0, r1, r2, 1, col, n));
+const box = (x, y, z, w, h, d, col, bev = 0) => { // centred; bev pulls the corners in
+  const r = (zz, k) => [[-w / 2 + k, -h / 2], [w / 2 - k, -h / 2], [w / 2, -h / 2 + k], [w / 2, h / 2 - k], [w / 2 - k, h / 2], [-w / 2 + k, h / 2], [-w / 2, h / 2 - k], [-w / 2, -h / 2 + k]].map(([a, b]) => [x + a, y + b, zz]);
+  const s = (p, k) => p.map(([a, b, c]) => [x + (a - x) * (1 - k / w * 2), y + (b - y) * (1 - k / h * 2), c]);
+  loft(bev ? [s(r(z - d / 2, bev * 2), bev * .5), r(z - d / 2 + bev * .4, bev * 2), r(z + d / 2 - bev * .4, bev * 2), s(r(z + d / 2, bev * 2), bev * .5)] : [r(z - d / 2, 0), r(z + d / 2, 0)], col);
+};
+const slab = (pts, col, edge = col) => { // [z, y, half thickness] seen from the side; the first point must see all others
+  for (const s of [-1, 1]) for (let i = 2; i < pts.length; i++) face([pts[0], pts[i - 1], pts[i]].map(([z, y, t]) => [t * s, y, z]), col);
+  pts.forEach((p, i) => { const q = pts[(i + 1) % pts.length]; face([[p[2], p[1], p[0]], [-p[2], p[1], p[0]], [-q[2], q[1], q[0]], [q[2], q[1], q[0]]], edge); });
+};
+const ringT = (R, r, col, a0 = 0, a1 = 6.2832, n = 12) => { for (let i = 0; i < n; i++) { const p = (k) => { const a = lerp(a0, a1, k / n); return [Math.cos(a) * R, Math.sin(a) * R, 0]; }; rod(p(i), p(i + 1), r, r, typeof col === 'function' ? col(i) : col, 6); } };
+
+const C = Object.fromEntries(Object.entries({ red: '#ee2b33', deep: '#b8121f', belly: '#fff1e4', cream: '#ffd9b8', ink: '#0b2350', mouth: '#5d0b22', tongue: '#ff7d8c', white: '#ffffff', off: '#e9f4ff', cyan: '#22c3ee', yel: '#ffd21f', amber: '#f2a900', lime: '#b7f03c', lcd: '#9be36a', grey: '#8a97ad', sand: '#ffe39c', wood: '#b8743a', dark: '#7c4a22', green: '#38b85a', leaf: '#7fdc4a', pink: '#ff8fb8', gold: '#ffc629', glass: '#8fe9e0', brass: '#d99a2b' }).map(([k, v]) => [k, hex(v)]));
+
+// ---- the red shark, in parts that hang on joints. It faces +z. ---------------------------------------------------------------
+const HEAD = [[-.66, .26, -.22, .24], [-.5, .5, -.38, .5], [-.2, .65, -.45, .64], [.05, .68, -.43, .63], [.09, .68, .1, .62], [.36, .62, -.03, .54], [.62, .5, -.14, .41], [.84, .33, -.19, .27], [.97, .16, -.13, .12]]; // z, half width, low, top
+const JAW = [[-.12, .58, -.47, .02], [.1, .665, -.49, .09], [.36, .615, -.5, .035], [.62, .505, -.47, -.09], [.84, .33, -.4, -.2], [.91, .2, -.34, -.23]];
+const dome = ([z, w, lo, hi], down) => { const p = []; for (let i = 0; i <= 8; i++) { const a = i / 8 * Math.PI, c = Math.cos(a), s = Math.sin(a); p.push([w * Math.sign(c) * Math.pow(Math.abs(c), .8), down ? hi + (lo - hi) * s : lo + (hi - lo) * s, z]); } for (const k of [-.4, .4]) p.push([w * k, down ? hi - .05 : lo + .05, z]); return p; };
+const along = (R, z) => { let i = 1; while (i < R.length - 1 && R[i][0] < z) i++; const t = (z - R[i - 1][0]) / (R[i][0] - R[i - 1][0]); return R[i - 1].map((v, k) => lerp(v, R[i][k], t)); };
+const tooth = (R, x, z, h, k) => { const [, w, lo, hi] = along(R, z); put(T(x * w * .93, k > 0 ? hi - .03 : lo + .03, z), () => { const b = circle(4, (c, s) => [c * .08, 0, s * .08], .5); b.forEach((p, i) => face([p, b[(i + 1) % 4], [0, h * k, 0]], C.white)); }); };
+const P = {
+  head: part(() => {
+    loft(HEAD.map((r) => dome(r)), (x, y, z) => (z > .05 && y < .14 && Math.abs(x) < .45 && y < along(HEAD, clamp(z, .1, .9))[2] + .05 ? C.mouth : z < .1 && z > .06 && y < .12 ? C.mouth : z < .05 && y < -.2 ? C.belly : C.red));
+    for (const s of [-1, 1]) {
+      for (const [z, f] of [[.56, .1], [.76, .14], [.93, .12]]) tooth(HEAD, s, z, f, -1);
+      for (let i = 0; i < 5; i++) { const z = -.02 - i * .088, w = along(HEAD, z)[1]; put(mm(T(s * w * .985, .02 + i * .012, z), RY(s * -.06 * i), RX(-.16)), () => box(0, 0, 0, .05, .34 - i * .03, .034, C.deep)); }
+      box(s * .13, .13, .895, .05, .045, .06, C.deep);
+    }
+    put(mm(T(0, 0, -.2), RY(-.75), T(0, 0, .2)), () => slab([[-.34, .5, .09], [.2, .56, .05], [-.02, .8, .06], [-.3, 1.02, .04], [-.56, 1.13, .02], [-.5, .88, .05], [-.52, .4, .09]], C.red, C.deep)); // turned a little, so that it reads from the front too
+  }),
+  jaw: part(() => { loft(JAW.map((r) => dome(r, 1)), (x, y, z) => (y > along(JAW, z)[3] - .054 ? C.mouth : C.belly)); ball(0, -.2, .46, .24, .07, .3, C.tongue, 8, 3); for (const s of [-1, 1]) for (const [x, z] of [[.95, .72]]) tooth(JAW, x * s, z, .1, 1); }),
+  eye: part(() => { ball(0, 0, 0, .165, .205, .07, C.white, 10, 5); }),
+  pupil: part(() => { ball(0, 0, 0, .12, .16, .05, C.ink, 10, 5); }),
+  spark: part(() => { ball(.045, .065, .05, .045, .05, .02, C.white, 6, 3); ball(-.045, -.07, .05, .022, .025, .01, C.white, 4, 2); }),
+  lid: part(() => { ball(0, 0, 0, .185, .225, .085, (x, y) => (y < -.13 ? C.deep : C.red), 10, 6); }),
+  body: part(() => { loft([[-.22, .24, .22, 0], [-.1, .4, .36, 0], [.1, .47, .43, .02], [.34, .45, .41, .03], [.6, .37, .33, 0], [.84, .28, .25, -.03]].map(([y, a, b, z]) => circle(12, (c, s) => [a * c, y, z + b * s], .5)), (x, y, z) => (z > .16 && y < .52 && Math.abs(x) < .33 ? C.cream : y > .5 ? C.deep : C.red)); for (const s of [-1, 1]) for (let i = 0; i < 5; i++) put(mm(T(s * .385, .14 + i * .085, .25 - i * .012), RY(s * .95), RZ(s * .3)), () => box(0, 0, 0, .2, .032, .06, C.deep)); }),
+  tail1: part(() => loft([[.12, .3], [-.2, .27], [-.48, .19]].map(([z, r]) => circle(8, (c, s) => [r * c, r * s, z], .5)), (x, y) => (y < -.1 ? C.belly : C.red))),
+  tail2: part(() => { loft([[.06, .2], [-.4, .12]].map(([z, r]) => circle(8, (c, s) => [r * c, r * s, z], .5)), (x, y) => (y < -.05 ? C.belly : C.red)); }),
+  tail3: part(() => { loft([[.05, .125], [-.24, .07]].map(([z, r]) => circle(6, (c, s) => [r * c, r * s, z], .5)), C.red); slab([[-.12, 0, .07], [-.2, .2, .05], [-.52, .62, .02], [-.7, .74, .01], [-.56, .3, .04], [-.42, .02, .06], [-.52, -.24, .03], [-.6, -.42, .01], [-.34, -.3, .03], [-.16, -.12, .05]], C.red, C.deep); }),
+  arm: part(() => cyl(0, 0, 0, .135, .12, 1, C.red)),
+  fore: part(() => cyl(0, 0, 0, .12, .15, 1, C.red)),
+  joint: part(() => ball(0, 0, 0, .125, .125, .125, C.red, 8, 4)),
+  strap: part(() => { cyl(0, -.05, 0, .165, .17, .1, C.yel); box(0, 0, .16, .12, .13, .06, C.lime); }),
+  leg: part(() => cyl(0, 0, 0, .165, .13, 1, C.red)),
+  hand: part(() => { ball(0, .1, 0, .17, .17, .12, C.red, 8, 4); for (const x of [-1, 0, 1]) rod([x * .09, .18, 0], [x * .15, .38 - Math.abs(x) * .03, .02], .068, .05, C.red); rod([.1, .06, .04], [.27, .16, .06], .06, .045, C.red); }),
+  grip: part(() => { // holds the lower half of the handheld from behind: three fingers left, the thumb right
+    ball(0, -.02, -.17, .36, .3, .17, C.red, 9, 5);
+    for (const y of [.16, -.02, -.2]) { rod([-.25, y, -.17], [-.52, y + .02, -.06], .09, .085, C.red); rod([-.52, y + .02, -.06], [-.5, y + .03, .09], .085, .075, C.red); rod([-.5, y + .03, .09], [-.35, y + .04, .125], .075, .055, C.red); }
+    rod([.25, -.1, -.17], [.53, -.04, -.05], .11, .095, C.red); rod([.53, -.04, -.05], [.5, .04, .1], .095, .085, C.red); rod([.5, .04, .1], [.27, .14, .14], .085, .06, C.red);
+  }),
+  shoe: part(() => {
+    const out = (y, k, c) => circle(12, (a, b) => [a * .2 * k * (1 + b * .12), y, .1 + b * .33 * k]);
+    loft([out(-.17, .94), out(-.15, 1.03), out(-.08, 1.05)], C.cyan); loft([out(-.08, 1.02), out(-.045, 1)], C.white);
+    loft([[-.21, .12, .03], [-.12, .17, .13], [.02, .185, .12], [.14, .19, .06], [.3, .18, 0], [.41, .11, -.03]].map(([z, w, h]) => [[-w, -.06, z], [-w, h * .5, z], [-w * .55, h, z], [w * .55, h, z], [w, h * .5, z], [w, -.06, z]]), (x, y, z) => (z > .3 || z < -.12 ? C.cyan : C.white));
+    for (const [z, y] of [[.08, .115], [.16, .075], [.24, .045]]) box(0, y, z, .27, .03, .04, C.cyan);
+    cyl(0, .06, -.04, .15, .16, .1, C.cyan);
+  }),
+  // ---- the handheld: hinge at the origin, the upper half goes up, the lower half down ----
+  top: part(() => {
+    box(0, .8, -.02, 1, 1.58, .13, (x, y, z) => (z < -.05 ? C.amber : C.yel), .06); box(0, .72, .05, .88, 1.3, .02, C.ink, .02); box(0, .72, .062, .82, 1.22, .01, C.lcd);
+    for (let i = -2; i < 3; i++) box(i * .09, 1.49, .05, .05, .035, .02, C.amber); box(.36, 1.49, .05, .07, .05, .03, C.lime);
+    put(RZ(Math.PI / 2), () => cyl(0, -.42, -.02, .09, .09, .84, C.amber));
+  }),
+  bot: part(() => {
+    box(0, -.56, -.02, 1, 1, .15, (x, y, z) => (z < -.06 ? C.amber : C.yel), .06); box(0, -.55, .055, .88, .86, .015, C.white, .05);
+    box(-.2, -.42, .08, .34, .11, .05, C.ink); box(-.2, -.42, .08, .11, .34, .05, C.ink);
+    for (const [x, y, c] of [[.17, -.5, C.cyan], [.32, -.35, C.red]]) put(mm(T(x, y, .06), RX(Math.PI / 2)), () => cyl(0, 0, 0, .085, .075, .05, c));
+    for (const [x, c] of [[-.25, C.lime], [0, C.cyan], [.25, C.lime]]) box(x, -.82, .075, .18, .07, .04, c);
+  }),
+  wave: part(() => { for (const [r, a] of [[.2, .5], [.36, .55], [.52, .6]]) ringT(r, .045, C.yel, -a, a, 4); }),
+  // ---- places ----
+  isle: part(() => { const R = PX.rng(4), k = circle(28, () => 1 + (R() - .5) * .07), o = (r, y) => circle(28, (c, s, i) => [c * r * k[i], y, s * r * k[i]]); MAT = 1; loft([o(.02, 0), o(.5, 0), o(.97, 0)], C.white, 1, 0); MAT = 2; loft([o(.97, 0), o(1, -.1), o(1.02, -.5), o(.92, -1.2)], C.white, 0, 0); }),
+  disc: part(() => { const o = (r) => circle(32, (c, s) => [c * r, 0, s * r]); MAT = 3; loft([o(.01), o(.5), o(1)], C.white, 1, 0); }),
+  fall: part(() => { MAT = 4; loft([circle(32, (c, s) => [c, 0, s]), circle(32, (c, s) => [c, -1, s])], C.white, 0, 0); }),
+  cube: part(() => box(0, 0, 0, 1, 1, 1, C.white)),
+};
+// nineteen sea objects, one per System, in System Order
+const OBJ = [
+  (c) => { for (let i = -3; i <= 3; i++) put(mm(T(0, .1, 0), RZ(-i * .3)), () => ball(0, .52, 0, .13, .5 - Math.abs(i) * .03, .15 - Math.abs(i) * .02, i % 2 ? mix(c, C.white, .55) : c, 6, 5)); box(0, .1, 0, .42, .16, .2, c, .04); }, // shell
+  (c) => put(mm(T(.05, .05, 0), RZ(.22)), () => { cyl(0, .1, 0, .075, .06, 1.15, c); put(T(0, 1.4, 0), () => ringT(.14, .045, c, 0, 6.2832, 8)); box(0, 1.08, 0, .62, .11, .11, C.wood); put(T(0, .62, 0), () => ringT(.5, .075, c, 3.5, 5.93, 8)); for (const s of [-1, 1]) put(mm(T(s * .49, .43, 0), RZ(s * -.35)), () => cyl(0, 0, 0, .17, .01, .28, c, 4)); }), // anchor
+  (c) => { cyl(0, 0, 0, .5, .45, .25, c); for (let i = 0; i < 4; i++) cyl(0, .25 + i * .22, 0, .38 - i * .07, .31 - i * .07, .22, i % 2 ? c : C.white); ball(0, 1.24, 0, .13, .15, .13, C.yel, 6, 4); }, // buoy
+  (c) => { const g = (p, a, l, r, n) => { const q = [p[0] + Math.sin(a) * l, p[1] + Math.cos(a) * l, p[2] + (n % 2 ? .08 : -.08)]; rod(p, q, r, r * .8, n > 1 ? c : n ? mix(c, C.pink, .5) : mix(c, C.white, .5), 6); if (n) { g(q, a - .5, l * .72, r * .78, n - 1); g(q, a + .45, l * .78, r * .78, n - 1); } else ball(...q, r, r, r, C.white, 5, 3); }; g([0, 0, 0], 0, .5, .13, 3); }, // coral
+  (c) => put(mm(T(0, .62, 0), RX(-.12)), () => { for (let i = 0; i < 5; i++) put(RZ(i * 1.2566), () => { loft([[0, .25, .15], [.35, .17, .11], [.66, .04, .03]].map(([y, a, b]) => circle(6, (x, z) => [x * a, y, z * b])), c); for (const y of [.16, .32, .46]) ball(0, y, .13 - y * .12, .035, .035, .03, C.white, 4, 2); }); }), // starfish
+  (c) => { cyl(0, 0, 0, .5, .46, .14, C.grey); for (let i = 0; i < 5; i++) cyl(0, .14 + i * .24, 0, .34 - i * .03, .31 - i * .03, .24, i % 2 ? C.white : c); cyl(0, 1.34, 0, .27, .27, .06, C.ink); cyl(0, 1.4, 0, .13, .13, .2, C.yel); cyl(0, 1.6, 0, .23, .01, .24, c); }, // lighthouse
+  (c) => { box(0, .27, 0, 1, .5, .62, C.wood, .02); put(mm(T(0, .52, -.28), RX(-.75)), () => put(T(0, 0, .31), () => put(RZ(Math.PI / 2), () => cyl(0, -.5, 0, .31, .31, 1, c, 10)))); for (const x of [-.3, .3]) box(x, .28, .01, .1, .53, .64, C.gold); for (let i = 0; i < 7; i++) ball(-.36 + i * .12, .56 + (i % 2) * .06, .06, .11, .1, .11, C.gold, 5, 3); }, // treasure chest
+  (c) => { loft([[0, .3, .1], [.12, .5, .2], [.34, .66, .27]].map(([y, a, b]) => circle(8, (x, z) => [x * a, y, z * b])), c); cyl(0, .3, 0, .035, .03, 1.2, C.wood, 5); for (const p of [[[.06, .45, 0], [.06, 1.45, 0], [.62, .5, 0]], [[-.06, .5, 0], [-.06, 1.3, 0], [-.45, .5, 0]]]) face(p, C.white); box(.12, 1.52, 0, .24, .12, .02, C.red); }, // sailing boat
+  (c) => { let p = [-.15, 0, 0]; for (let i = 0; i < 5; i++) { const q = [p[0] + .02 + i * .04, p[1] + .26, 0]; rod(p, q, .12 - i * .012, .09 - i * .008, i % 2 ? C.wood : C.dark); p = q; } for (let i = 0; i < 7; i++) put(mm(T(...p), RY(i * .9)), () => { face([[0, .02, 0], [.3, .2, .13], [.62, .02, 0], [.3, .2, -.13]], i % 2 ? C.green : C.leaf); face([[.3, .2, .13], [.62, .02, 0], [.3, .2, -.13], [.45, .02, 0]], C.green); }); for (const s of [-1, 1]) ball(p[0] + s * .1, p[1] - .06, .1, .09, .09, .09, c, 6, 4); }, // palm
+  (c) => { ball(0, .42, 0, .46, .28, .32, c, 9, 5); for (const s of [-1, 1]) { for (const z of [-.18, .02, .2]) rod([s * .35, .36, z], [s * .68, .02, z * 1.5], .06, .03, c, 4); rod([s * .36, .5, .12], [s * .62, .74, .22], .07, .07, c, 5); ball(s * .64, .92, .24, .19, .2, .11, c, 7, 4); box(s * .64, 1.07, .24, .07, .2, .26, C.white); rod([s * .14, .62, .16], [s * .16, .86, .2], .03, .03, c, 4); ball(s * .16, .9, .22, .075, .08, .07, C.ink, 6, 3); } }, // crab
+  (c) => put(mm(T(0, .62, 0), RX(-.14)), () => ringT(.44, .17, (i) => (i % 3 ? C.white : c), 0, 6.2832, 12)), // lifebuoy
+  (c) => put(mm(T(-.1, .06, 0), RZ(-.42)), () => { loft([[0, .22], [.08, .28], [.72, .28], [.92, .12], [1.2, .1]].map(([y, r]) => circle(8, (x, z) => [x * r, y, z * r], .5)), (x, y) => (y > .2 && y < .62 && x > -.3 ? C.white : C.glass)); cyl(0, 1.2, 0, .1, .11, .16, C.wood); cyl(0, .34, 0, .29, .29, .09, c); }), // message in a bottle
+  (c) => put(RZ(-.16), () => { cyl(0, 0, 0, .04, .04, 1.4, C.white, 5); const o = (r, y) => circle(10, (x, z) => [x * r, y, z * r]); const a = o(.05, 1.52), b = o(.42, 1.4), d = o(.72, 1.1); a.forEach((_, i) => { const j = (i + 1) % 10, k = i % 2 ? c : C.white; face([a[i], a[j], b[j], b[i]], k); face([b[i], b[j], d[j], d[i]], k); }); ball(.45, .15, .35, .17, .17, .17, (x) => (x > .45 ? C.cyan : C.yel), 8, 5); }), // parasol
+  (c) => put(T(0, .72, 0), () => { ringT(.4, .07, C.wood, 0, 6.2832, 12); for (let i = 0; i < 8; i++) put(RZ(i * .7854), () => { rod([0, 0, 0], [0, .62, 0], .035, .05, i % 2 ? c : C.dark, 5); }); put(mm(T(0, 0, -.1), RX(Math.PI / 2)), () => cyl(0, 0, 0, .13, .13, .22, C.gold)); box(0, -.5, -.12, .16, .5, .1, C.dark); }), // ship's wheel
+  (c) => { loft([[.72, .44], [.86, .48], [1.12, .4], [1.3, .2]].map(([y, r]) => circle(9, (x, z) => [x * r, y, z * r])), (x, y) => (y < .8 ? mix(c, C.white, .75) : mix(c, C.glass, .35))); for (let i = 0; i < 6; i++) { const a = i * 1.047, x = Math.cos(a) * .3, z = Math.sin(a) * .3; rod([x, .74, z], [x * 1.2 + .05, .4, z * 1.2], .05, .04, mix(c, C.white, .6), 4); rod([x * 1.2 + .05, .4, z * 1.2], [x * .9 - .04, .04, z], .04, .015, mix(c, C.white, .8), 4); } for (const s of [-1, 1]) ball(s * .16, .98, .43, .045, .065, .03, C.ink, 5, 3); }, // jellyfish
+  (c) => { ball(0, .4, 0, .78, .36, .36, C.yel, 10, 6); cyl(.05, .66, 0, .22, .18, .3, C.yel); rod([.05, .9, 0], [.05, 1.3, 0], .05, .05, c, 6); rod([.05, 1.3, -.05], [.05, 1.3, .22], .07, .08, c, 6); for (const x of [-.34, 0, .34]) { put(mm(T(x, .46, .28), RX(Math.PI / 2)), () => { cyl(0, 0, 0, .12, .12, .1, c); cyl(0, .1, 0, .075, .075, .02, C.glass); }); } box(-.78, .4, 0, .08, .5, .12, c); }, // submarine
+  (c) => { cyl(0, 0, 0, .52, .4, .22, C.brass); ball(0, .62, 0, .46, .48, .46, C.brass, 10, 6); put(mm(T(0, .64, .36), RX(Math.PI / 2)), () => { cyl(0, 0, 0, .28, .26, .12, c); cyl(0, .12, 0, .2, .2, .02, C.glass); }); for (const s of [-1, 1]) put(mm(T(s * .36, .64, .1), RZ(-s * Math.PI / 2)), () => { cyl(0, 0, 0, .16, .16, .12, c); }); cyl(0, 1.06, 0, .1, .1, .14, c); }, // diving helmet
+  (c) => { box(0, .22, 0, 1, .44, .6, C.sand); box(0, .16, .3, .24, .32, .04, C.wood); for (const [x, h] of [[-.42, .7], [.42, .7], [0, .95]]) { cyl(x, 0, x ? .1 : -.1, .2, .17, h, C.sand); for (let i = 0; i < 4; i++) box(x + Math.cos(i * 1.57 + .8) * .13, h + .05, (x ? .1 : -.1) + Math.sin(i * 1.57 + .8) * .13, .09, .12, .09, C.sand); } cyl(0, .95, -.1, .02, .02, .5, C.wood, 4); box(.16, 1.36, -.1, .3, .18, .02, c); }, // sand castle
+  (c) => { ball(0, .14, 0, .6, .14, .42, c, 10, 4); put(mm(T(0, .16, -.34), RX(-1.05)), () => put(T(0, 0, .42), () => ball(0, 0, 0, .6, .15, .42, (x) => (Math.round(x * 6) % 2 ? c : mix(c, C.white, .5)), 10, 4))); ball(0, .38, .02, .2, .2, .2, C.white, 9, 6); }, // clam with a pearl
+].map((f, i) => part(() => f(hex(PX.systems[i].color))));
+// the word: every A is the shark's fin
+const BIT = { P: ['xxxx.', 'xxxxx', 'xx.xx', 'xxxxx', 'xxxx.', 'xx...', 'xx...'], N: ['xx..xx', 'xxx.xx', 'xxxxxx', 'xxxxxx', 'xx.xxx', 'xx..xx', 'xx..xx'], T: ['xxxxxx', 'xxxxxx', '..xx..', '..xx..', '..xx..', '..xx..', '..xx..'], H: ['xx.xx', 'xx.xx', 'xxxxx', 'xxxxx', 'xx.xx', 'xx.xx', 'xx.xx'], L: ['xx...', 'xx...', 'xx...', 'xx...', 'xx...', 'xxxxx', 'xxxxx'], S: ['.xxxx', 'xxxxx', 'xx...', 'xxxxx', '...xx', 'xxxxx', 'xxxx.'] };
+const FIN = [[0, 0], [.3, 2.6], [1.6, 5.2], [4.6, 7], [4.4, 4.6], [4.9, 2.2], [6.4, 0]];
+const WORD = (() => { let x = 0; return [...'PANTHALASSA'].map((ch) => { const w = ch === 'A' ? 6.4 : BIT[ch][0].length, o = { ch, x, w }; x += w + .8; return o; }); })();
+const WW = WORD[10].x + WORD[10].w;
+const LET = Object.fromEntries([...'PANTHLS'].map((ch) => [ch, part(() => {
+  const front = ch === 'A' ? C.red : C.yel, side = ch === 'A' ? C.deep : C.amber;
+  if (ch === 'A') return put(T(-3.2, 0, 0), () => put(RY(Math.PI / 2), () => slab(FIN.map(([a, y]) => [a, y, .8]).map(([a, y, t]) => [a, y, t]), front, side)));
+  const w = BIT[ch][0].length; BIT[ch].forEach((row, y) => [...row].forEach((c, i) => { if (c === 'x') box(i - w / 2 + .5, 6.5 - y, 0, 1, 1, 1.6, (a, b, z) => (Math.abs(z) > .7 ? front : side)); }));
+})]));
+$('.logo').innerHTML = WORD.map((l) => `<path transform="translate(${l.x * 330 / WW} 2) scale(${330 / WW})" fill="${l.ch === 'A' ? '#e01f2b' : '#0b2350'}" d="${l.ch === 'A' ? 'M' + FIN.map(([a, y]) => `${a} ${7 - y}`).join('L') + 'Z' : BIT[l.ch].map((r, y) => [...r].map((c, i) => (c === 'x' ? `M${i} ${y}h1.03v1.03h-1.03z` : '')).join('')).join('')}"/>`).join('');
+</script>
+<script>
+// ---- WebGL: the world in a small buffer, everything that must be sharp on top of it ----------------------------------------
+const cv = $('#gl'), gl = cv.getContext('webgl2', { antialias: false, alpha: false, powerPreference: 'high-performance' });
+const FULL = 'void main(){vec2 p=vec2((gl_VertexID<<1)&2,gl_VertexID&2)*2.-1.;gl_Position=vec4(p,0,1);}';
+const HEAD_GL = `#version 300 es
+precision highp float;precision highp int;
+float bayer(vec2 p){ivec2 i=ivec2(p)&3;int k=i.x^i.y;return (float(((k&1)<<3)|((i.y&1)<<2)|((k&2))|((i.y&2)>>1))+.5)/16.;}
+float hash(vec2 p){return fract(sin(dot(p,vec2(41.3,289.1)))*43758.5);}
+`;
+function program(vs, fs) {
+  const p = gl.createProgram();
+  for (const [k, s] of [[gl.VERTEX_SHADER, vs], [gl.FRAGMENT_SHADER, fs]]) { const o = gl.createShader(k); gl.shaderSource(o, HEAD_GL + s); gl.compileShader(o); if (!gl.getShaderParameter(o, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(o)); gl.attachShader(p, o); }
+  gl.linkProgram(p); const u = {}; for (let i = gl.getProgramParameter(p, gl.ACTIVE_UNIFORMS); i--;) { const n = gl.getActiveUniform(p, i).name.replace('[0]', ''); u[n] = gl.getUniformLocation(p, n); } return { p, u };
+}
+const world = program(`layout(location=0) in vec3 p;layout(location=1) in vec3 c;layout(location=2) in float m;
+uniform mat4 uW,uVP;out vec3 wp,col;flat out int mat;void main(){vec4 w=uW*vec4(p,1);wp=w.xyz;col=c;mat=int(m+.5);gl_Position=uVP*w;}`, `
+in vec3 wp,col;flat in int mat;out vec4 o;
+uniform vec3 uEye,uL,uA,uB,uSea,uHaze;uniform vec4 uI,uTint;uniform float uT,uId,uSh;uniform vec4 uIs[20];uniform int uN;
+void main(){
+  vec3 n=normalize(cross(dFdx(wp),dFdy(wp))),v=normalize(uEye-wp);if(dot(n,v)<0.)n=-n;
+  float d=distance(uEye,wp),a=1.;vec3 c=col;
+  if(uSh>0.){ // the shadow on the island
+    float r=length(wp.xz-uI.xz)/uI.w;if(r>.98)discard;o=vec4(uB*.62,.62*(1.-smoothstep(.55,.95,r)));return;}
+  if(mat==1){
+    vec2 q=wp.xz-uI.xz;float r=length(q)/uI.w;q=mat2(.82,-.57,.57,.82)*q/.86;
+    c=mod(floor(q.x)+floor(q.y),2.)<.5?uA:uB;c=mix(c,vec3(1),smoothstep(.5,.96,r));
+  }else if(mat==2){c=mix(vec3(1),uB,.45)*(.9+.1*n.y);c=mix(c,uSea,(1.-smoothstep(-.7,-.25,wp.y-uI.y))*.7);
+  }else if(mat==3){ // water: a foam edge, a thin second line, then turquoise that runs out into white
+    float e=1e3;vec2 q;for(int i=0;i<uN;i++){vec2 k=wp.xz-uIs[i].xz;float l=length(k)-uIs[i].w;if(l<e){e=l;q=k;}}
+    float w=.5+.5*sin(atan(q.y,q.x)*9.+sin(uT*.7)*2.),by=bayer(gl_FragCoord.xy);
+    c=mix(uSea,mix(uSea,vec3(1),.45),smoothstep(.4,2.4,e)>by*.98?1.:0.);
+    c=mix(c,vec3(1),smoothstep(1.8,uN>1?9.:4.,e));
+    if(e<.14+.13*w||abs(e-.62-.12*w-.1*sin(uT*1.1))<.035)c=vec3(1);
+    vec2 g=vec2(floor(wp.x*1.6+floor(wp.z*5.)*.37),floor(wp.z*5.));if(hash(g)>.93&&sin(uT*1.4+hash(g+3.)*6.3)>.2)c=vec3(1);
+    a=.84;o=vec4(mix(c,uHaze,smoothstep(20.,60.,d)),a);return;
+  }else if(mat==4){float k=floor(atan(wp.x-uI.x,wp.z-uI.z)*uI.w*5.),y=fract(wp.y*.16+uT*(.5+.4*hash(vec2(k,1.)))+hash(vec2(k,2.)));c=mix(uSea,vec3(1),y<.55?.82:.62);
+    o=vec4(mix(c,vec3(1),(1.-smoothstep(-9.,0.,wp.y-uI.y))),0);return;
+  }else{ // two tones and a soft gradient, with a little light from below
+    float l=dot(n,uL),k=smoothstep(-.02,.2,l);c=c*mix(vec3(.60,.58,.80),vec3(.94)+.12*l,k);c+=vec3(.05,.10,.12)*max(0.,-n.y)+.10*pow(1.-max(dot(n,v),0.),3.)*k;}
+  c=mix(c,uTint.rgb,uTint.a);
+  o=vec4(mix(c,uHaze,smoothstep(20.,60.,d)),uId);}`);
+const sky = program(FULL, `uniform sampler2D uC;uniform mat3 uR;uniform vec4 uF;uniform vec3 uS0,uS1,uS2;uniform float uT;out vec4 o;
+void main(){vec3 d=normalize(uR*vec3((gl_FragCoord.xy-uF.xy)/uF.z,-1.));float el=asin(clamp(d.y,-1.,1.)),ya=atan(d.x,-d.z)/6.2832;
+  float g=el+(bayer(gl_FragCoord.xy)-.5)*.012;vec3 c=mix(uS2,uS1,smoothstep(.0,.13,g));c=mix(c,uS0,smoothstep(.10,.29,g));
+  float v=(el+.05)/.8;
+  if(v>0.){vec2 a=vec2(ya+uT*.0011,v),b=vec2(ya*1.+uT*.0004+.02,v);float k=texture(uC,a).r,e=texture(uC,a+vec2(-.0035,-.045)).r,l=texture(uC,b).b;
+    if(l>.5)c=vec3(1);if(k>.5)c=e>.5?vec3(1):mix(vec3(1),uS1,.42);}
+  o=vec4(c,0);}`);
+const blit = program(FULL, `uniform sampler2D uC,uD;uniform float uS;uniform vec3 uInk;out vec4 o;
+void main(){ivec2 p=ivec2(gl_FragCoord.xy/uS),m=textureSize(uC,0)-1;vec4 c=texelFetch(uC,p,0);float me=texelFetch(uD,p,0).r;
+  for(int i=0;i<4;i++){ivec2 q=clamp(p+ivec2((i-1)%2,(i-2)%2),ivec2(0),m);vec4 k=texelFetch(uC,q,0);if(k.a>c.a+.1&&texelFetch(uD,q,0).r<me){c.rgb=uInk;break;}}
+  o=vec4(c.rgb,1);}`);
+const card = program(`uniform mat4 uM,uVP;out vec2 uv;void main(){vec2 q=vec2(gl_VertexID&1,gl_VertexID>>1);uv=vec2(q.x,1.-q.y);gl_Position=uVP*uM*vec4(q-.5,0,1);}`, `
+in vec2 uv;uniform sampler2D uC,uD;uniform float uS,uB,uA;out vec4 o;
+void main(){float z=texelFetch(uD,ivec2(gl_FragCoord.xy/uS),0).r,s=2.*.1*200./(200.1-(z*2.-1.)*199.9);if(s<1./gl_FragCoord.w*.965)discard;
+  vec2 e=(.5-abs(uv-.5))/fwidth(uv),b=vec2(uB*1.5,uB),t=(uv-b)/(1.-2.*b),f=(.5-abs(t-.5))/fwidth(t);
+  vec3 c=mix(vec3(1),textureLod(uC,clamp(t,0.,1.),max(0.,log2(max(length(dFdx(t)*vec2(600,900)),length(dFdy(t)*vec2(600,900))))-.35)).rgb,clamp(min(f.x,f.y)+.5,0.,1.));
+  o=vec4(c,clamp(min(e.x,e.y)+.5,0.,1.)*uA);}`);
+const mosaic = program(FULL, `uniform sampler2D uC;uniform vec2 uR;uniform vec3 uA;uniform float uP,uK,uO;out vec4 o; // uP pixel size, uK how much has gone white, uO how much is gone
+void main(){vec2 g=floor(gl_FragCoord.xy/uP),q=(g+.5)*uP;if(uP<2.)q=gl_FragCoord.xy;float h=hash(g+7.);if(h<uO)discard;
+  vec2 t=(q/uR-.5)*vec2(1.,uR.y/uR.x/1.5);o=vec4(h<uK?(mod(g.x+g.y,2.)<1.?vec3(1):uA):textureLod(uC,vec2(.5+t.x,.5-t.y),0.).rgb,1);}`);
+
+const buf = gl.createBuffer(), vao = gl.createVertexArray(), none = gl.createVertexArray();
+gl.bindVertexArray(vao); gl.bindBuffer(gl.ARRAY_BUFFER, buf); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(VX), gl.STATIC_DRAW);
+[[3, 0], [3, 12], [1, 24]].forEach(([n, o], i) => { gl.enableVertexAttribArray(i); gl.vertexAttribPointer(i, n, gl.FLOAT, false, 28, o); });
+const tex = (min, mag, wrap = gl.CLAMP_TO_EDGE) => { const t = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, t); for (const [k, v] of [[gl.TEXTURE_MIN_FILTER, min], [gl.TEXTURE_MAG_FILTER, mag], [gl.TEXTURE_WRAP_S, wrap], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_2D, k, v); return t; };
+const low = { c: tex(gl.NEAREST, gl.NEAREST), d: tex(gl.NEAREST, gl.NEAREST), f: gl.createFramebuffer() };
+const F = 1158; // focal length in design pixels: 50 degrees over 1080
+let W, H, PXS, LW, LH, U, projLow, projFull;
+function resize() {
+  const r = Math.min(devicePixelRatio || 1, 2); U = PX.u * r; W = cv.width = Math.round(innerWidth * r); H = cv.height = Math.round(innerHeight * r);
+  PXS = Math.max(1, Math.round(H / 270)); LW = Math.ceil(W / PXS); LH = Math.ceil(H / PXS);
+  gl.bindTexture(gl.TEXTURE_2D, low.c); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, LW, LH, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+  gl.bindTexture(gl.TEXTURE_2D, low.d); gl.texImage2D(gl.TEXTURE_2D, 0, gl.DEPTH24_STENCIL8, LW, LH, 0, gl.DEPTH_STENCIL, gl.UNSIGNED_INT_24_8, null);
+  gl.bindFramebuffer(gl.FRAMEBUFFER, low.f); gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, low.c, 0); gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.DEPTH_STENCIL_ATTACHMENT, gl.TEXTURE_2D, low.d, 0);
+  const n = .1, f = 200, p = (sx, sy) => [2 * F * U / W * sx, 0, 0, 0, 0, 2 * F * U / H * sy, 0, 0, -(sx - 1), -(sy - 1), -(f + n) / (f - n), -1, 0, 0, -2 * f * n / (f - n), 0];
+  projFull = p(1, 1); projLow = p(W / (LW * PXS), H / (LH * PXS)); // the last small pixel may hang over the edge
+}
+addEventListener('resize', resize); resize();
+
+// the sky: puffy clouds in red, shapes drawn only as outlines in blue; x = all the way round, y = height
+function skyTexture() {
+  const w = 2048, h = 256, c = Object.assign(document.createElement('canvas'), { width: w, height: h }), g = c.getContext('2d'), R = PX.rng(12);
+  const puff = (x, y, s, n) => Array.from({ length: n }, (_, i) => { const k = (i + .5) / n * 2 - 1; return [x + k * s * 1.5, y - (1 - k * k) * s * .32 + (i % 2) * s * .1, s * (.34 + .3 * (1 - k * k) + R() * .12)]; });
+  const discs = (l, k) => { g.beginPath(); for (const o of [-w, 0, w]) for (const [x, y, r] of l) { g.moveTo(x + o + r + k, y); g.arc(x + o, y, r + k, 0, 7); } g.fill(); };
+  const outline = (l) => { g.fillStyle = '#00f'; discs(l, 4.6); g.globalCompositeOperation = 'destination-out'; discs(l, 0); g.globalCompositeOperation = 'source-over'; };
+  for (let i = 0; i < 8; i++) outline(puff(i * 256 + 40 + R() * 90, 84 + R() * 90, 44 + R() * 26, 5));
+  g.strokeStyle = '#00f'; g.lineWidth = 4.6; g.lineJoin = 'round';
+  for (let i = 0; i < 6; i++) for (const o of [0, w]) { const x = i * 341 + 170 - o, y = 214, s = .8 + (i % 3) * .22; g.beginPath(); g.moveTo(x - 120 * s, y); g.bezierCurveTo(x - 60 * s, y, x - 50 * s, y - 100 * s, x + 20 * s, y - 100 * s); g.bezierCurveTo(x + 75 * s, y - 100 * s, x + 78 * s, y - 34 * s, x + 38 * s, y - 34 * s); g.bezierCurveTo(x + 8 * s, y - 34 * s, x + 10 * s, y - 68 * s, x + 34 * s, y - 64 * s); g.stroke(); g.beginPath(); g.moveTo(x + 2 * s, y - 36 * s); g.bezierCurveTo(x + 6 * s, y - 8 * s, x + 40 * s, y, x + 110 * s, y); g.stroke(); }
+  g.globalCompositeOperation = 'lighter'; g.fillStyle = '#f00';
+  for (let i = 0; i < 9; i++) { const x = i * 228 + R() * 80, y = 128 + R() * 74, s = 34 + R() * 38; discs(puff(x, y, s, 5), 0); }
+  const t = tex(gl.LINEAR, gl.LINEAR, gl.REPEAT); gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, c); gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false); return t;
+}
+const texSky = skyTexture(), texOf = {};
+const aniso = gl.getExtension('EXT_texture_filter_anisotropic');
+const loadCovers = () => Promise.all(PX.games.map(async (g) => {
+  const im = new Image(); im.src = g.cover; await im.decode(); const c = Object.assign(document.createElement('canvas'), { width: 600, height: 900 }); c.getContext('2d').drawImage(im, 0, 0, 600, 900);
+  const t = (texOf[g.id] = tex(gl.LINEAR_MIPMAP_LINEAR, gl.LINEAR)); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, c); gl.generateMipmap(gl.TEXTURE_2D); if (aniso) gl.texParameterf(gl.TEXTURE_2D, aniso.TEXTURE_MAX_ANISOTROPY_EXT, 8);
+}));
+
+// ---- places: four terraces that pour into each other, and a ring of 19 islets in the sea below --------------------------------
+const TINT = [ // sky top, middle, horizon; floor a, b; sea
+  ['#2a9dff', '#8ed8ff', '#ffffff', '#fff48f', '#9fe04a', '#35d3e0'], ['#22bfe0', '#a0efe6', '#fffdf0', '#ffe778', '#58d6b4', '#2cc7b8'],
+  ['#ff8cc4', '#ffc9e3', '#fffafd', '#ffe3f0', '#ff9ccb', '#6fd6f2'], ['#ff9b45', '#ffd38a', '#fff6e2', '#ffe06a', '#ff9d62', '#5fc6e6'],
+  ['#35b4ff', '#a4e6ff', '#ffffff', '#ffffff', '#ffffff', '#35d3e0']].map((l) => l.map(hex));
+const TR = 3.3, SEAY = -12.45, RR = 14.2, RC = [-34, 0, 62];
+const tiers = PX.shelves.map((_, i) => ({ x: i * 9, y: i * -4, z: i * 12, yaw: 0, r: TR }));
+const isles = PX.systems.map((s, i) => { const a = i / 19 * 6.28319, k = hex(s.color); return { x: RC[0] + Math.sin(a) * RR, y: SEAY + .45, z: RC[2] + Math.cos(a) * RR, yaw: a, r: 1.75, a: mix(k, [1, 1, 1], .82), b: mix(k, [1, 1, 1], .3) }; });
+const fm = (p) => mul(T(p.x, p.y, p.z), RY(p.yaw));
+const near = (a, b) => a + ((b - a + Math.PI) % 6.28319 + 6.28319) % 6.28319 - Math.PI; // the turn from a to b, the short way
+
+// ---- state ---------------------------------------------------------------------------------------------------------------
+const INTRO = 3.1, PLAY = 2.7;
+let view = PX.view, root = 'home', shelf = 0, sys = 11, btn = 0, menu = -1, armed = false, note = '', playT = -1, introT = PX.skipIntro ? 99 : 0, ready = false, now = 0;
+const favs = new Set(PX.shelves[1].games.map((g) => g.id)), wiped = new Set();
+const list = (games, lev) => ({ games, idx: 0, o: games.map((_, k) => new Spring(k, 1.9, .72)), lev: new Spring(lev, 1.5, .8) });
+const lists = PX.shelves.map((s, i) => list(s.games, i ? 1 : 0)); let sysList = null, oldList = null;
+const cur = () => (root === 'system' ? sysList : lists[shelf]), game = () => cur().games[cur().idx];
+const inIntro = () => introT < INTRO;
+const place = () => (view === 'systems' || root === 'system' ? isles[sys] : tiers[shelf]);
+
+// camera: turn round the place, position, tilt. The Home camera also carries the handheld and the cards.
+const CAM = { home: [0, 2.22, 2.3, 5, -.105], system: [0, 2.22, 2.3, 5, -.105], systems: [0, .1, 3.1, 8.9, -.13], details: [-.75, .25, .72, TR + 5.3, .165], intro: [0, 0, 1.7, 8.4, .06] };
+const camOf = () => (inIntro() && introT < 2.5 ? CAM.intro : view === 'details' && root === 'system' ? [-.75, .25, .72, 1.75 + 5.3, .165] : CAM[view]);
+const cam = camOf().map((v) => new Spring(v, .95, 1)), base = Object.fromEntries(['x', 'y', 'z', 'yaw'].map((k) => [k, new Spring(place()[k], 1.2, 1)]));
+const camM = (c) => mm(RY(c[0]), T(c[1], c[2], c[3]), RX(c[4]));
+const at = (px, py, d) => T((px - 960) / F * d, (540 - py) / F * d, -d); // a spot on the design's 1920x1080, d away from the camera
+const tint = TINT[0].map((c) => c.slice());
+
+// ---- the shark's pose: every number is a spring, so poses run into each other -----------------------------------------------
+const J = Object.fromEntries(Object.entries({ py: .66, lean: 0, roll: 0, tw: 0, sq: 1, hx: 0, hy: 0, hz: 0, jaw: .3, lx: -.26, ly: 0, lz: .05, lp: 0, rx: .28, ry: 0, rz: .1, rp: 0, ax: -.85, ay: 1.0, az: .3, hold: 1, tx: 0, ty: .5 }).map(([k, v]) => [k, new Spring(v, 2.3, .5)]));
+J.hold = new Spring(1, 1.5, 1);
+const HOME_POSES = [
+  { lean: .06, roll: -.1, tw: .1, hx: -.02, hz: .12, lx: -.3, rx: .3, rz: .12, ax: -.78, ay: 1.72, az: .35 },
+  { lean: .14, roll: -.24, tw: .3, hx: -.04, hz: .2, lx: -.62, ly: .5, lz: -.42, lp: .9, rx: .1, rz: .06, ax: -1.02, ay: 1.3, az: -.25 },
+  { lean: -.06, roll: .1, tw: -.12, hx: .04, hz: -.14, lx: -.44, rx: .34, rz: .2, ax: -.62, ay: .74, az: .34, py: .62 },
+  { lean: .02, roll: -.16, tw: .22, hz: .06, lx: -.2, rx: .42, ry: .34, rz: .42, rp: -.5, ax: -.95, ay: 1.9, az: .1 },
+  { lean: .24, roll: -.04, tw: .16, hx: -.16, hz: .16, lx: -.5, lz: -.12, rx: .42, rz: .16, ax: -1.0, ay: .95, az: -.35, py: .52 },
+];
+const REST = { py: .66, lean: 0, roll: 0, tw: 0, sq: 1, hx: 0, hy: 0, hz: 0, jaw: .3, lx: -.26, ly: 0, lz: .05, lp: 0, rx: .28, ry: 0, rz: .1, rp: 0, ax: -.8, ay: .95, az: .35, tx: 0, ty: .5 };
+let poseI = 0, blink = 1.5, wave = 6, waveT = 9, lookX = 0;
+const hop = { from: null, to: null, t: 1, dur: .7, h: 1 }, me = { x: 0, y: 0, z: 0, yaw: 0 };
+// where it stands (or sits) in each view
+function stand() {
+  const p = place(); let l = [0, 0, 0], y = .3;
+  if (view === 'details') { const a = CAM.details[0], r = p.r; l = tp(RY(a), [-2.95, -.5, r - .42]); y = a + .42; } else if (view === 'systems') { l = [.62, 0, .5]; y = .08; }
+  if (inIntro()) y = 0;
+  const q = tp(fm(p), l); return { x: q[0], y: q[1], z: q[2], yaw: p.yaw + y };
+}
+function jump(h = 1.1, dur = .62) {
+  const s = stand(); if (RED) { Object.assign(me, s); hop.t = 1; return; }
+  hop.from = { ...me }; s.yaw = near(me.yaw, s.yaw); hop.to = s; hop.t = 0; hop.h = h; hop.dur = dur; J.sq.v -= 3; J.jaw.v += 4;
+}
+Object.assign(me, stand());
+const bits = Array.from({ length: 48 }, () => ({ t: 9 })); let bitI = 0;
+const burst = (x, y, z, n, s, col) => { if (!RED) for (let i = 0; i < n; i++) { const a = i / n * 6.28 + Math.random(), r = s * (.6 + Math.random() * .6); Object.assign(bits[bitI++ % 48], { t: 0, x, y: y + .05, z, vx: Math.cos(a) * r, vy: s * (.7 + Math.random() * .8), vz: Math.sin(a) * r, k: .07 + Math.random() * .08, col }); } };
+
+// ---- the handheld: it travels between four places ----------------------------------------------------------------------------
+const HH = { m: S(1), from: S(1), p: 1, open: new Spring(.62, 1.6, .7), kick: new Spring(0, 2.6, .34), sq: new Spring(1, 2.8, .4), vis: PX.skipIntro ? 1 : 0, sig: 9, dir: 1 };
+const send = () => { HH.from = HH.m; HH.p = RED ? 1 : 0; };
+const holdM = () => mm(fm(base0), camM(CAM.home), at(905, 452, 3), RY(-.22), RX(-.04), RZ(.1), T(0, -.69, 0));
+const base0 = {}; // the place frame the camera hangs on, this frame
+function handTarget() {
+  if (view === 'details') { const p = place(), s = mm(fm(p), RY(CAM.details[0]), T(-1.02, .13, p.r - 2.05), RY(.14), RX(-.12), S(2.5)); return s; }
+  if (view === 'systems' || inIntro()) return mm(fm(me), T(.72, .92 + J.py.x - .66, .52), RY(-.35), RX(-.3), RZ(-.15), S(.5));
+  return holdM();
+}
+
+// ---- cards: the place of the k-th neighbour in the sky, on the 1920x1080 design: x, y, height, turn, roll ------------------------
+const SLOT = { '-3': [505, 190, 40, .5, .1], '-2': [492, 205, 160, .45, .08], '-1': [652, 236, 232, .35, .05], 1: [1292, 338, 384, -.3, -.05], 2: [1538, 306, 312, -.36, -.03], 3: [1742, 318, 256, -.42, .02], 4: [1905, 352, 212, -.45, .06], 5: [2040, 400, 180, -.5, .1] };
+const CH = 1.24, SCREEN = mm(T(0, .72, .1), S(.8, 1.2, 1));
+const slotM = (k, bob) => { const [x, y, h, ry, rz] = SLOT[clamp(k, -3, 5)]; return mm(at(x, y + bob, CH * F / h), RY(ry), RZ(rz), S(CH / 1.5, CH, 1)); };
+function cardM(o, bob, B, scr) {
+  const i = Math.floor(o), f = o - i, g = (k) => (k ? mul(B, slotM(k, bob)) : scr);
+  if (!f) return g(clamp(i, -3, 5)); const m = lerpM(g(clamp(i, -3, 5)), g(clamp(i + 1, -3, 5)), f);
+  return m;
+}
+
+// ---- words -----------------------------------------------------------------------------------------------------------------
+const plural = (n) => (n === 1 ? '1 Game' : n + ' Games');
+const box2 = (c) => `<b class="sw px" style="--g:.3rem;--fill:${c}"></b>`;
+const fit = (el, max, w) => { el.style.fontSize = max + 'rem'; const k = el.scrollWidth / (PX.u * 10); if (k > w) el.style.fontSize = (max * w / k).toFixed(2) + 'rem'; };
+const poke = (el, x = 0, y = 0) => { if (!RED) el.animate([{ transform: `translate(${x}rem,${y}rem) scale(.96,1.04)` }, { transform: `translate(${-x * .16}rem,${-y * .16}rem) scale(1.02,.98)`, offset: .55 }, { transform: 'none' }], { duration: 340, easing: 'ease-out' }); };
+const show = (id, on) => $(id).classList.toggle('on', on);
+$('#shelves').innerHTML = PX.shelves.map((s, i) => `<button class="px" data-i="${i}">${s.name}</button>`).join('');
+$('#map').innerHTML = PX.systems.map((s, i) => `<button data-i="${i}" aria-label="${s.name}"><b style="background:${s.color}"></b></button>`).join('');
+$('#tags').innerHTML = PX.systems.map((s) => `<span class="px">${s.name}</span>`).join(''); const tags = [...document.querySelectorAll('#tags span')];
+function words() {
+  const ui = introT > INTRO - .5 || PX.skipIntro, on = ui && playT < 0, s = PX.systems[sys], g = view === 'systems' ? null : game(), h = view === 'home' || view === 'system';
+  document.body.classList.toggle('ui', on);
+  show('#shelves', on && view === 'home'); show('#sysh', on && view === 'system'); show('#bub', on && h); show('#sys', on && view === 'systems'); show('#map', on && view === 'systems'); show('#det', on && view === 'details'); show('#opt', on && view === 'details' && menu >= 0); show('#hints', on); $('#det dl').style.visibility = menu >= 0 ? 'hidden' : '';
+  document.querySelectorAll('nav button').forEach((b) => b.classList.toggle('on', (b.dataset.v === 'home') === (root === 'home' && view !== 'systems')));
+  [...$('#shelves').children].forEach((b, i) => b.classList.toggle('on', i === shelf)); [...$('#map').children].forEach((b, i) => b.classList.toggle('on', i === sys));
+  if (view === 'systems') { $('#sys h1').textContent = s.name; $('#sys p').textContent = `${s.maker}, ${s.year}. ${plural(s.count)}.`; }
+  if (view === 'system') { $('#sysh h2').textContent = s.name; const n = sysList.games.length; $('#sysh p').textContent = `${plural(s.count)}, ${n || 'none'} with a cover`; }
+  if (h) {
+    $('#bub h1').textContent = g ? g.title : 'No covers yet';
+    $('#bub .s').innerHTML = g ? box2(g.system.color) + g.system.name : box2(s.color) + s.name;
+    $('#bub dl').innerHTML = g ? `<div><dt>Playtime</dt><dd>${g.playtime}</dd></div><div><dt>Last played</dt><dd>${g.last}</dd></div>` : `<div><dt>In this System</dt><dd>${plural(s.count)}</dd></div>`; fit($('#bub h1'), 6, 60);
+  }
+  if (view === 'details') {
+    $('#det h1').textContent = g.title; fit($('#det h1'), 8, 77); $('#det .s').innerHTML = box2(g.system.color) + g.system.name;
+    $('#det dl').innerHTML = [['Playtime', g.playtime], ['Last played', g.last], ['Released', g.year], ['Save states', wiped.has(g.id) ? 'none' : g.states], ['Core', g.core], ['Size', g.size]].map(([a, b]) => `<div><dt>${a}</dt><dd>${b}</dd></div>`).join('');
+    [...document.querySelectorAll('#det .b button')].forEach((b, i) => b.classList.toggle('on', i === btn));
+    $('#opt').innerHTML = [['Favorite', favs.has(g.id) ? 'Yes' : 'No'], ['Change cover', note === 'cover' ? 'Only one found' : ''], ['Restart game', ''], [armed ? 'Press A again to delete' : 'Delete save data', wiped.has(g.id) ? 'Deleted' : '']].map(([a, b], i) => `<button class="px${i === menu ? ' on' : ''}" data-i="${i}"><span>${a}</span><b>${b}</b></button>`).join('');
+  }
+  const k = (b, t) => `<span><kbd class="px">${b}</kbd>${t}</span>`;
+  $('#hints').innerHTML = view === 'systems' ? k('A', 'Show Games') + k('B', 'Home') : view === 'details' ? k('A', 'Select') + k('B', 'Back') : (g ? k('A', 'Details') : '') + (view === 'system' ? k('B', 'Systems') : '');
+  if (!$('#hints').innerHTML) show('#hints', false);
+}
+
+// ---- actions ---------------------------------------------------------------------------------------------------------------
+function pose() {
+  const t = { ...REST };
+  if (view === 'home' || view === 'system') Object.assign(t, HOME_POSES[poseI]);
+  if (view === 'details') Object.assign(t, { py: .62, lean: -.1, hy: .22, hz: -.08, lx: -.24, rx: .24, ly: -.02, ry: -.02, lz: .62, rz: .62, lp: .3, rp: .3, ax: -.72, ay: .56, az: -.1, ty: .7 });
+  if (view === 'systems') Object.assign(t, { ax: -.9, ay: 1.25, az: .3, hz: .06 });
+  for (const k in t) J[k].to = t[k]; J.hold.to = view === 'details' ? 0 : 1; HH.open.to = view === 'details' ? 1.42 : view === 'systems' ? .5 : .62;
+}
+function aimBase() { const p = place(); for (const k of ['x', 'y', 'z']) base[k].to = p[k]; base.yaw.to = near(base.yaw.x, p.yaw); camOf().forEach((v, i) => (cam[i].to = v)); }
+function go(v, r = root) {
+  const was = view; if (v === was && r === root) return; oldList = root === 'system' && r !== 'system' ? sysList : null;
+  view = v; root = r; menu = -1; armed = false; note = ''; if (v === 'details') btn = 0;
+  aimBase(); send(); pose(); levels(); jump(was === 'details' || v === 'details' ? .9 : (was === 'home') !== (v === 'home') ? 3 : 1, (was === 'home') !== (v === 'home') && was !== 'details' && v !== 'details' ? .95 : .66); words();
+}
+function levels() { lists.forEach((l, i) => (l.lev.to = root === 'home' && view !== 'systems' ? clamp(i - shelf, -1, 1) : 1)); if (sysList) sysList.lev.to = root === 'system' && view !== 'systems' ? 0 : 1; }
+function move(d) {
+  const l = cur(), n = clamp(l.idx + d, 0, Math.max(0, l.games.length - 1));
+  if (n === l.idx) { l.o.forEach((o) => (o.v -= d * 2)); HH.kick.v -= d * 2.5; J.hy.v -= d * 5; return; }
+  l.idx = n; l.o.forEach((o, k) => (o.to = k - n)); HH.kick.v += d * 9; HH.sq.v -= 5; HH.sig = 0; HH.dir = d; poseI = (poseI + 1) % HOME_POSES.length; pose(); J.py.v -= 2.4; J.hy.v += d * 7; J.jaw.v += 5; lookX = d; blink = Math.min(blink, .12); words(); poke($('#bub'), d * 2.4);
+}
+function level(d, n = shelf + d) {
+  if (n < 0 || n > 3) { J.py.v -= 3; HH.sq.v -= 2; return; }
+  shelf = n; poseI = (poseI + 2) % HOME_POSES.length; aimBase(); pose(); levels(); jump(1.3, .52); HH.kick.v += 4; HH.sq.v -= 4; words(); poke($('#bub'), 0, d * 3);
+}
+function flyTo(n) { const d = Math.sign(near(0, (n - sys) / 19 * 6.28319)) || 1; sys = (n + 19) % 19; aimBase(); jump(1.35, .56); lookX = d; words(); poke($('#sys'), d * 4); }
+function openSystem() { sysList = list(PX.gamesOf(PX.systems[sys].id), 1); if (RED) sysList.lev.set(0); poseI = 0; go('system', 'system'); }
+function play() { playT = 0; playM = null; $('#start').innerHTML = `Starting<h1>${game().title}</h1>`; J.jaw.v += 6; words(); }
+let playM = null;
+function endPlay() { playT = -1; show('#start', false); HH.m = handTarget(); HH.p = 1; pose(); words(); }
+function option() {
+  const id = game().id; if (menu !== 3) armed = false;
+  if (menu === 0) favs.has(id) ? favs.delete(id) : favs.add(id); if (menu === 1) note = 'cover'; if (menu === 2) { menu = -1; return play(); }
+  if (menu === 3 && !wiped.has(id)) { if (armed) wiped.add(id); armed = !armed; } J.py.v -= 1.6; words();
+}
+function endIntro() { introT = INTRO; HH.vis = 1; aimBase(); send(); pose(); if (hop.t < 1 || hop.wait) { hop.wait = 0; hop.t = 1; } Object.assign(me, stand()); words(); }
+function act(a) {
+  if (!ready) return; if (inIntro()) return endIntro();
+  if (playT >= 0) { if (a === 'b') endPlay(); return; }
+  if (a === 'l1' || a === 'r1') return root === 'home' && view !== 'systems' ? go('systems') : go('home', 'home');
+  if (view === 'details') {
+    if (menu >= 0) { if (a === 'up' || a === 'down') { menu = clamp(menu + (a === 'up' ? -1 : 1), 0, 3); armed = false; words(); } else if (a === 'a') option(); else if (a === 'b') { menu = -1; armed = false; words(); } return; }
+    if (a === 'left' || a === 'right') { btn = a === 'left' ? 0 : 1; J.hy.v += btn ? 4 : -4; words(); } else if (a === 'a') { if (btn) { menu = 0; words(); } else play(); } else if (a === 'b') go(root === 'system' ? 'system' : 'home'); return;
+  }
+  if (view === 'systems') { if (a === 'left' || a === 'right') flyTo(sys + (a === 'left' ? -1 : 1)); else if (a === 'a') openSystem(); else if (a === 'b') go('home', 'home'); else if (a === 'up' || a === 'down') J.py.v -= 2.5; return; }
+  if (a === 'left' || a === 'right') move(a === 'left' ? -1 : 1); else if ((a === 'up' || a === 'down') && view === 'home') level(a === 'up' ? -1 : 1);
+  else if (a === 'a') { if (game()) go('details'); else J.hy.v += 9; } else if (a === 'b' && view === 'system') go('systems', 'home');
+}
+PX.input(act); PX.clock($('#clock'));
+
+// ---- mouse: moving over something focuses it, a click opens it ------------------------------------------------------------------
+let quads = [], spots = [], hov = { t: 0, x: 0, y: 0 };
+const inside = (x, y, q) => { let s = 0; q.forEach((a, i) => { const b = q[(i + 1) % 4]; s += Math.sign((b[0] - a[0]) * (y - a[1]) - (b[1] - a[1]) * (x - a[0])); }); return Math.abs(s) === 4; };
+const under = (e) => (view === 'systems' ? spots.find((s) => Math.hypot((e.clientX - s.x) / 1.2, e.clientY - s.y) < s.r) : quads.find((q) => inside(e.clientX, e.clientY, q.p)));
+addEventListener('mousemove', (e) => {
+  if (!ready || inIntro() || playT >= 0 || (!e.movementX && !e.movementY)) return; const b = e.target.closest && e.target.closest('button');
+  if (b) { const p = b.parentNode, i = +b.dataset.i; if (p.id === 'opt') { if (i !== menu) { menu = i; armed = false; words(); } } else if (p.className === 'b' && menu < 0) { const n = b.classList.contains('play') ? 0 : 1; if (n !== btn) { btn = n; words(); } } return; }
+  if (view === 'details' || e.timeStamp - hov.t < 420 || Math.hypot(e.clientX - hov.x, e.clientY - hov.y) < 30 * PX.u) return;
+  const h = under(e); if (h && h.d) { hov = { t: e.timeStamp, x: e.clientX, y: e.clientY }; view === 'systems' ? flyTo(sys + h.d) : move(h.d); }
+});
+addEventListener('click', (e) => {
+  if (!ready) return; if (inIntro()) return endIntro(); if (playT >= 0) return; const b = e.target.closest('button');
+  if (b) { const p = b.parentNode, i = +b.dataset.i; if (b.dataset.v) { if (b.dataset.v === 'systems' ? view !== 'systems' : root !== 'home' || view !== 'home') go(b.dataset.v, 'home'); } else if (p.id === 'shelves') { if (i !== shelf) level(Math.sign(i - shelf), i); } else if (p.id === 'map') { if (i !== sys) flyTo(i); } else if (p.id === 'opt') { menu = i; option(); } else { menu = -1; btn = b.classList.contains('play') ? 0 : 1; words(); act('a'); } return; }
+  if (menu >= 0) { menu = -1; armed = false; return words(); }
+  const h = view !== 'details' && under(e); if (h) { if (h.d) view === 'systems' ? flyTo(sys + h.d) : move(h.d); else act('a'); }
+});
+
+// ---- drawing the shark ----------------------------------------------------------------------------------------------------------
+let DL = [];
+const draw = (p, m, id = .5, tintv = null) => DL.push([p, m, id, tintv]);
+function limb(a, b, l1, l2, pole, A, B, r) { // two bones from a to b, the joint towards pole; they stretch when the way is too long
+  const d = sub(b, a), D = len(d) || .01, k = Math.max(1, D / (l1 + l2) * 1.001); l1 *= k; l2 *= k;
+  const x = (l1 * l1 - l2 * l2 + D * D) / (2 * D), h = Math.sqrt(Math.max(0, l1 * l1 - x * x)), u = nrm(d), q = nrm(sub(pole, u.map((v) => v * dot(pole, u)))), e = a.map((v, i) => v + u[i] * x + q[i] * h);
+  draw(A, aim(a, sub(e, a), q, r)); draw(P.joint, mm(T(...e), S(r))); draw(B, aim(e, sub(b, e), q, r)); return e;
+}
+function shark(t) {
+  const R = mm(T(me.x, me.y, me.z), RY(me.yaw)), idle = RED ? 0 : 1, sit = 1 - J.hold.x, beat = Math.sin(t * 5.2) * idle, sq = clamp(J.sq.x + beat * .012, .6, 1.4), w = 1 / Math.sqrt(sq);
+  const B = mm(R, T(0, J.py.x + beat * .018, 0), RY(J.tw.x), RX(J.lean.x), RZ(J.roll.x), S(w, sq, w));
+  draw(P.body, B);
+  // head: looks at you, or for a moment towards the Game you move to
+  const Hd = mm(B, T(0, 1.02, .06), RY(J.hy.x - J.tw.x * .6 + Math.sin(t * .7) * .05 * idle), RX(J.hx.x - .2 + Math.sin(t * 5.2 + .9) * .02 * idle), RZ(J.hz.x)); draw(P.head, Hd);
+  draw(P.jaw, mm(Hd, T(0, -.1, .06), RX(clamp(J.jaw.x, .1, .6)), T(0, .1, -.06)));
+  const shut = blink < .11 ? 1 : 0, px = clamp(lookX * .05, -.045, .045);
+  for (const s of [-1, 1]) { const E = mm(Hd, T(s * .385, .25, .56), RY(s * .6), RX(-.3), RZ(s * -.12), S(1.12)); if (shut) draw(P.lid, E); else { draw(P.eye, E); const Q = mm(E, T(px + s * -.018, .005, .05)); draw(P.pupil, Q); draw(P.spark, Q); } }
+  // tail: three joints, each a little later than the one before
+  let M = mm(B, T(0, .06, -.28), RY(-.62 + J.tx.x), RX(J.ty.x * .7)); const sw = (k) => Math.sin(t * 2.6 - k * .7) * .3 * idle - J.hy.v * .02;
+  draw(P.tail1, mul(M, RY(sw(0)))); M = mm(M, RY(sw(0)), T(0, 0, -.46), RY(-.2 + sw(1)), RX(.3)); draw(P.tail2, M); M = mm(M, T(0, 0, -.38), RY(-.2 + sw(2)), RX(.3)); draw(P.tail3, mul(M, S(1.15)));
+  const swing = (k) => sit * Math.sin(t * 2.1 + k) * .13 * idle;
+  for (const [s, k] of [[-1, 'l'], [1, 'r']]) { const hip = tp(B, [s * .22, -.06, .03]), f = tp(R, [J[k + 'x'].x, J[k + 'y'].x + .2 + swing(s) * .5, J[k + 'z'].x + swing(s)]); limb(hip, f, .3, .3, tp(RY(me.yaw), [s * .25, .2, 1]), P.leg, P.leg, 1); draw(P.shoe, mm(T(...f), RY(me.yaw + s * .22), RX(J[k + 'p'].x - swing(s) * 2), S(1.12))); }
+  // arms: the left one waves now and then, the right one goes to the handheld
+  const wv = waveT < 1.6 ? Math.sin(waveT / 1.6 * Math.PI) : 0;
+  const free = tp(R, [J.ax.x, lerp(J.ay.x, 2.05, wv) + beat * .02, J.az.x]); free[0] += Math.sin(waveT * 13) * .13 * wv;
+  arm(-1, free, P.hand, B, R);
+  const bot = mm(HH.m, RX(-HH.open.x), T(0, -.6, 0)), sc = len(bot.slice(0, 3)), grip = mm(bot, S(Math.min(1, .62 / sc) / (sc > 1 ? sc : 1) * (sc < .9 ? 1 / (.62 + .38 * sc) : 1))), rest = tp(R, [.78, .6 - sit * .02, .1]);
+  const h = J.hold.x;
+  if (h > .5 && HH.vis > .3) { const gm = mm(bot, S(1.02)), wr = tp(gm, [.02, -.2, -.24]); arm(1, wr, null, B, R); draw(P.grip, gm); } else arm(1, h > .02 && HH.vis > .3 ? rest.map((v, i) => lerp(v, tp(bot, [0, -.2, -.24])[i], h)) : rest, P.hand, B, R);
+}
+function arm(s, to, hand, B, R) {
+  const sh = tp(B, [s * .37, .6, .02]), e = limb(sh, to, .36, .36, tp(RY(me.yaw), [s * .6, -1, -.4]), P.arm, P.fore, 1); draw(P.joint, mm(T(...sh), S(1.15)));
+  const d = nrm(sub(to, e)), f = tp(RY(me.yaw), [0, 0, 1]); draw(P.strap, aim(add(to, d, hand ? -.1 : -.16), d, f)); if (hand) draw(hand, aim(add(to, d, -.03), d, f, s));
+}
+
+// ---- one frame -------------------------------------------------------------------------------------------------------------------
+const isBuf = new Float32Array(80), v3 = (l, a) => gl.uniform3f(l, a[0], a[1], a[2]);
+function frame(dt, t) {
+  now = RED ? 0 : t; if (!ready) return;
+  if (inIntro()) intro(dt); else introT += dt;
+  if (playT >= 0) playT += dt;
+  for (const k in base) base0[k] = base[k].step(dt); cam.forEach((c) => c.step(dt)); for (const k in J) J[k].step(dt); HH.open.step(dt); HH.kick.step(dt); HH.sq.step(dt); HH.sig += dt;
+  for (const l of [...lists, sysList, oldList]) if (l) { l.o.forEach((o) => o.step(dt)); l.lev.step(dt); }
+  blink -= dt; if (blink < 0) blink = RED ? 9e9 : 1.6 + Math.random() * 3; if (RED) blink = 9; waveT += dt; if ((wave -= dt) < 0 && !RED) { wave = 9 + Math.random() * 7; if (view !== 'details') waveT = 0; } lookX = PX.follow(lookX, 0, 1.6, dt);
+  // the hop
+  if (hop.t < 1 && !hop.wait) { hop.t = Math.min(1, hop.t + dt / hop.dur); const k = hop.t, e = k * k * (3 - 2 * k), a = hop.from, b = hop.to; for (const q of ['x', 'y', 'z', 'yaw']) me[q] = lerp(a[q], b[q], e); me.y += 4 * k * (1 - k) * hop.h + 0; if (k < .85) { J.ly.x = Math.max(J.ly.x, .16 * Math.sin(k * 3.1)); J.lz.x = lerp(J.lz.x, -.25, dt * 6); J.rz.x = lerp(J.rz.x, .3, dt * 6); }
+    if (k === 1) { J.sq.v -= 6.5; J.py.v -= 3; J.jaw.v += 3; HH.kick.v += .8; view === 'details' ? burst(me.x, me.y - .1, me.z, 14, 2.1, C.white) : burst(me.x, me.y, me.z, 12, 1.7, C.white); } }
+  else if (!hop.wait && !inIntro()) Object.assign(me, stand());
+  // colours of the light and the floor
+  const want = view === 'systems' || root === 'system' ? TINT[4] : TINT[shelf]; tint.forEach((c, i) => c.forEach((v, j) => (c[j] = RED ? want[i][j] : PX.follow(v, want[i][j], 3.2, dt))));
+
+  const c = cam.map((s) => s.x), B0 = fm(base0), CM = mul(B0, camM(c)), V = rigidInv(CM), eye = [CM[12], CM[13], CM[14]], VPl = mul(projLow, V), VPf = mul(projFull, V), hold = mul(B0, camM(CAM.home));
+  // the handheld
+  HH.p = Math.min(1, HH.p + dt / .62); const pe = back(HH.p); let hm = lerpM(HH.from, handTarget(), HH.p < 1 ? pe : 1);
+  if (HH.vis < 1) hm = mul(hm, S(Math.max(.001, HH.vis)));
+  HH.m = hm; if (playT >= 0) hm = HH.m = thrown(dt, CM, hm);
+  const sq = HH.sq.x, HM = mm(hm, T(0, .7, 0), RY(HH.kick.x * .5), RZ(-HH.kick.x * .12), S(1 / Math.sqrt(sq), sq, 1), T(0, -.7, 0), T(0, RED || view === 'details' ? 0 : Math.sin(t * 2.6) * .012, 0));
+  HH.m = HM; DL = []; shark(now); const nShark = DL.length; HH.m = hm;
+  draw(P.top, HM, 1); draw(P.bot, mul(HM, RX(-HH.open.x)), 1);
+  if (HH.sig < .5 && !RED && view !== 'systems') { const k = HH.sig / .5; draw(P.wave, mm(HM, T(HH.dir * (.62 + k * .12), 1.25, 0), RY(HH.dir > 0 ? 0 : Math.PI), S(.35 + k * .55)), 1); }
+  for (const b of bits) if (b.t < .55) { b.t += dt; b.vy -= 9 * dt; b.x += b.vx * dt; b.y += b.vy * dt; b.z += b.vz * dt; draw(P.cube, mm(T(b.x, b.y, b.z), RY(b.t * 6), S(b.k * (1 - b.t / .55))), .05, [...b.col, 1]); }
+  if (inIntro() && introT > .9) letters(CM);
+
+  gl.bindFramebuffer(gl.FRAMEBUFFER, low.f); gl.viewport(0, 0, LW, LH); gl.disable(gl.BLEND); gl.depthMask(true); gl.clearStencil(0); gl.clear(gl.DEPTH_BUFFER_BIT | gl.STENCIL_BUFFER_BIT);
+  gl.disable(gl.DEPTH_TEST); gl.bindVertexArray(none); gl.useProgram(sky.p); gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, texSky);
+  gl.uniformMatrix3fv(sky.u.uR, false, [CM[0], CM[1], CM[2], CM[4], CM[5], CM[6], CM[8], CM[9], CM[10]]); gl.uniform4f(sky.u.uF, W / PXS / 2, H / PXS / 2, F * U / PXS, 0); v3(sky.u.uS0, tint[0]); v3(sky.u.uS1, tint[1]); v3(sky.u.uS2, tint[2]); gl.uniform1f(sky.u.uT, now); gl.drawArrays(gl.TRIANGLES, 0, 3);
+  gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LEQUAL); gl.bindVertexArray(vao); gl.useProgram(world.p); const u = world.u, L = tp(RY(base0.yaw + c[0]), nrm([-.5, .78, .5]));
+  gl.uniformMatrix4fv(u.uVP, false, VPl); v3(u.uEye, eye); v3(u.uL, L); v3(u.uHaze, tint[2]); v3(u.uSea, tint[5]); gl.uniform1f(u.uT, now); gl.uniform1f(u.uSh, 0); gl.uniform4f(u.uTint, 0, 0, 0, 0); gl.uniform1f(u.uId, 0);
+  const put3 = (p, m) => { gl.uniformMatrix4fv(u.uW, false, m); gl.drawArrays(gl.TRIANGLES, p[0], p[1]); }, isl = (q, a, b, m) => { gl.uniform4f(u.uI, q.x, q.y, q.z, q.r); v3(u.uA, a); v3(u.uB, b); put3(P.isle, m); };
+  const lowDown = base0.y < SEAY + 9 || view === 'systems', rise = inIntro() ? (1 - back((introT - .1) / .85)) * -2.4 : 0;
+  tiers.forEach((q, i) => { if (Math.abs(q.y - base0.y) > 9) return; const k = i === shelf ? tint : TINT[i]; isl({ ...q, y: q.y + rise }, root === 'home' && view !== 'systems' ? k[3] : TINT[i][3], root === 'home' && view !== 'systems' ? k[4] : TINT[i][4], mm(T(q.x, q.y + rise, q.z), S(q.r, 1, q.r))); if (i < 3) { gl.uniform4f(u.uI, q.x, q.y - .45, q.z, 7.4); put3(P.fall, mm(T(q.x, q.y - .5, q.z), S(7.3, 12, 7.3))); } });
+  if (lowDown) isles.forEach((q, i) => { isl(q, q.a, q.b, mm(T(q.x, q.y, q.z), S(q.r, 1, q.r))); const hopk = i === sys && view === 'systems' ? Math.max(0, Math.sin(now * 2.6)) * .05 : 0; put3(OBJ[i], mm(T(q.x, q.y + hopk, q.z), RY(q.yaw + .12), T(-.72, 0, -.35), S(1.18))); });
+  // shadow of the shark on the island it is over
+  const pl = place(), fy = pl.y + .012; if (me.y - fy < 6 && rise === 0) {
+    gl.enable(gl.BLEND); gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ZERO, gl.ONE); gl.enable(gl.STENCIL_TEST); gl.stencilFunc(gl.EQUAL, 0, 255); gl.stencilOp(gl.KEEP, gl.KEEP, gl.INCR); gl.depthMask(false); gl.uniform1f(u.uSh, 1); gl.uniform4f(u.uI, pl.x, pl.y, pl.z, pl.r); v3(u.uB, root === 'home' && view !== 'systems' ? tint[4] : isles[sys].b);
+    const kx = -L[0] / L[1], kz = -L[2] / L[1], sm = [1, 0, 0, 0, kx, 0, kz, 0, 0, 0, 1, 0, -kx * fy, fy, -kz * fy, 1]; for (let i = 0; i < nShark + (view === 'details' ? 2 : 0); i++) put3(DL[i][0], mul(sm, DL[i][1]));
+    gl.disable(gl.STENCIL_TEST); gl.disable(gl.BLEND); gl.depthMask(true); gl.uniform1f(u.uSh, 0); }
+  for (const [p, m, id, k] of DL) { gl.uniform1f(u.uId, id); k ? gl.uniform4f(u.uTint, ...k) : gl.uniform4f(u.uTint, 0, 0, 0, 0); put3(p, m); } gl.uniform4f(u.uTint, 0, 0, 0, 0); gl.uniform1f(u.uId, 0);
+  // water last: what is in it shows through
+  gl.enable(gl.BLEND); gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ZERO, gl.ONE);
+  tiers.forEach((q, i) => { if (i === 3 || Math.abs(q.y - base0.y) > 9) return; gl.uniform4fv(u.uIs, [q.x, 0, q.z, q.r]); gl.uniform1i(u.uN, 1); if (i !== shelf) v3(u.uSea, TINT[i][5]); put3(P.disc, mm(T(q.x, q.y - .45, q.z), S(7.4))); v3(u.uSea, tint[5]); });
+  if (lowDown) { [...isles, tiers[3]].forEach((q, i) => isBuf.set([q.x, 0, q.z, q.r], i * 4)); gl.uniform4fv(u.uIs, isBuf); gl.uniform1i(u.uN, 20); put3(P.disc, mm(T(RC[0] + 20, SEAY, RC[2] - 6), S(110))); }
+  gl.disable(gl.BLEND);
+
+  // up to the window in whole pixels, with a one pixel ink line round the shark and the handheld
+  gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.viewport(0, 0, W, H); gl.disable(gl.DEPTH_TEST); gl.bindVertexArray(none); gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, low.d); gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, low.c);
+  gl.useProgram(blit.p); gl.uniform1i(blit.u.uD, 1); gl.uniform1f(blit.u.uS, PXS); v3(blit.u.uInk, [.16, .05, .24]); gl.drawArrays(gl.TRIANGLES, 0, 3);
+
+  // the covers, sharp
+  gl.enable(gl.BLEND); gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA); gl.useProgram(card.p); gl.uniformMatrix4fv(card.u.uVP, false, VPf); gl.uniform1i(card.u.uD, 1); gl.uniform1f(card.u.uS, PXS);
+  const scr = mul(HM, SCREEN), all = []; quads = [];
+  if (HH.vis > .5) for (const l of new Set([...lists, sysList, oldList])) { if (!l || Math.abs(l.lev.x) > .97) continue; const lv = l.lev.x, act1 = l === cur() && view !== 'systems';
+    l.games.forEach((g, k) => { const o = l.o[k].x; if (o < -3.4 || o > 5) return; const nearS = 1 - clamp(Math.abs(o), 0, 1), bob = RED ? 0 : Math.sin(t * 1.5 + k * 1.3) * 6;
+      const away = view === 'details' && act1 && k !== l.idx ? 1 : 0, sh = (l.fade = PX.follow(l.fade || 0, view === 'details' && root !== 'none' ? 1 : 0, 9 / l.games.length, dt)); if (away && (RED || sh > .9)) return;
+      let m = cardM(o, bob, hold, scr); const lift = lv * -5.2 * (.55 + .45 * smooth(0, 1, Math.abs(lv))) + (1 - nearS) * sh * 7; if (Math.abs(lift) > .001) m = mul(T(0, lift, 0), m);
+      all.push({ g, m, o, d: k - l.idx, a: act1, z: dot([m[12] - eye[0], m[13] - eye[1], m[14] - eye[2]], [-CM[8], -CM[9], -CM[10]]) }); }); }
+  if (!(playT >= .95 && playT < 2.1)) for (const q of all.sort((a, b) => b.z - a.z)) { if (q.z < .2) continue; gl.bindTexture(gl.TEXTURE_2D, texOf[q.g.id]); gl.uniformMatrix4fv(card.u.uM, false, q.m); gl.uniform1f(card.u.uB, .022 * clamp(Math.abs(q.o) * 3, 0, 1)); gl.uniform1f(card.u.uA, 1); gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    if (q.a) quads.unshift({ d: q.d, p: [[-.5, -.5], [.5, -.5], [.5, .5], [-.5, .5]].map(([x, y]) => spot(VPf, tp(q.m, [x, y, 0]))) }); }
+  if (playT >= .95) starting();
+  gl.disable(gl.BLEND);
+  names(VPf);
+}
+const spot = (vp, p) => { const w = vp[3] * p[0] + vp[7] * p[1] + vp[11] * p[2] + vp[15], q = tp(vp, p); return [(q[0] / w * .5 + .5) * innerWidth, (.5 - q[1] / w * .5) * innerHeight, w]; };
+function names(vp) { // the names of the islets left and right
+  spots = []; const x0 = innerWidth / 2 - 960 * PX.u, y0 = innerHeight / 2 - 540 * PX.u;
+  tags.forEach((e, i) => { const d = ((i - sys + 28) % 19) - 9, on = view === 'systems' && playT < 0 && Math.abs(d) <= 2; e.style.visibility = on && d ? 'visible' : 'hidden'; if (!on) return;
+    const q = isles[i], [x, y] = spot(vp, tp(fm(q), [0, 0, 1.75])), [cx, cy, w] = spot(vp, tp(fm(q), [0, .6, 0])); spots.push({ d, x: cx, y: cy, r: 1.9 * F * PX.u / w }); if (d) e.style.transform = `translate(${x - x0}px,${y - y0 + 26 * PX.u}px) translateX(-50%)`; });
+}
+
+// ---- opening: the island comes up, the shark lands on it, the fins rise, the letters pop up between them -------------------------
+function intro(dt) {
+  const a = introT; introT += dt; const hit = (x) => a < x && introT >= x;
+  if (!hop.wait && a === 0) { hop.wait = 1; Object.assign(me, stand()); me.y = 9; }
+  if (hop.wait === 1) { const k = clamp((introT - .75) / .5, 0, 1); me.y = 8 * (1 - k * k); J.ay.to = 2; J.jaw.to = .55; if (k === 1) { hop.wait = 2; me.y = 0; J.sq.v -= 9; J.py.v -= 5; burst(0, 0, 0, 20, 2.6, C.white); } }
+  if (hit(1.3)) { J.ax.to = -.95; J.ay.to = 1.9; }
+  if (hit(1.9)) waveT = 0;
+  if (hit(2.45)) { aimBase(); CAM.home.forEach((v, i) => (cam[i].to = v)); }
+  if (hit(2.6)) { HH.vis = 1; HH.from = mul(HH.m, S(.02)); words(); }
+  if (introT >= INTRO) { hop.wait = 0; hop.t = 1; aimBase(); HH.from = HH.m; HH.p = 0; pose(); jump(.5, .4); words(); }
+}
+function letters(CM) {
+  const s = 1500 / WW, out = smooth(2.42, 2.75, introT); WORD.forEach((l, i) => {
+    const fin = l.ch === 'A', t0 = fin ? 1.0 + i * .03 : 1.35 + i * .045, k = back((introT - t0) / .38); if (introT < t0) return;
+    const x = 960 + (l.x + l.w / 2 - WW / 2) * s, d = 5.4, u = s / F * d; draw(LET[l.ch], mm(CM, at(x, 330 - out * out * 620 - (1 - k) * (fin ? -160 : 40) + Math.sin(introT * 5 + i) * 5, d), RY(-(x - 960) / 2600 + (1 - k) * (fin ? 0 : 1.6)), RX(.12), S(u, u * Math.max(.02, fin ? k : k * 1.0), u), T(0, -3.5, 0)), .75); });
+}
+
+// ---- starting a Game: the handheld is thrown at you, its screen fills the window, the pixels grow and dissolve ---------------------
+function thrown(dt, CM, m) {
+  if (playT > PLAY) { endPlay(); return handTarget(); } if (RED) { show('#start', playT > .05); return m; }
+  J.lean.to = playT < .3 ? -.25 : playT < .8 ? .35 : -.1; J.ax.to = J.ax.x; J.ay.to = playT < .8 ? 1.75 : .9; J.az.to = playT < .3 ? -.2 : .8; J.jaw.to = .55; HH.open.to = playT < 1.6 ? .1 : 1.42; show('#start', playT > 1 && playT < 2.15);
+  const k = playT < 1.7 ? smooth(.12, .92, playT) : 0, e = k * k * (.4 + .6 * k); if (!k) return m;
+  const d = 1.0, w = W / U / F * d / .8 * 1.03, to = mm(CM, T(0, 0, -d), S(w), T(0, -.72, -.1)), q = lerpM(m, to, e), up = Math.sin(k * Math.PI) * .9;
+  return mm(T(0, up, 0), q, T(0, .72, 0), RX(-6.2832 * smooth(0, .86, k)), T(0, -.72, 0));
+}
+function starting() {
+  if (RED) return; const t = playT, step = Math.floor(clamp((t - 1.0) / .1, 0, 6));
+  gl.bindTexture(gl.TEXTURE_2D, texOf[game().id]); gl.useProgram(mosaic.p); gl.uniform2f(mosaic.u.uR, W, H); v3(mosaic.u.uA, mix(tint[root === 'home' ? 3 : 1], [1, 1, 1], .35)); gl.uniform1f(mosaic.u.uP, t < 1 ? 1 : Math.max(2, Math.round(3 * Math.pow(2, step * .9) * U))); gl.uniform1f(mosaic.u.uK, clamp((t - 1.3) / .45, 0, 1.01)); gl.uniform1f(mosaic.u.uO, clamp((t - 2.1) / .45, 0, 1.01)); gl.drawArrays(gl.TRIANGLES, 0, 3);
+}
+
+Promise.all([document.fonts.load('800 40px Rounded'), document.fonts.load('600 40px Gabarito'), loadCovers()]).then(() => {
+  for (const k in base) base[k].set(place()[k]); camOf().forEach((v, i) => cam[i].set(v)); levels(); lists.forEach((l) => l.lev.set(l.lev.to)); if (PX.skipIntro) pose(); for (const k in J) J[k].set(J[k].to); Object.assign(base0, place()); Object.assign(me, stand()); HH.open.set(HH.open.to); HH.m = HH.from = handTarget(); ready = true; words();
+});
+PX.loop(frame);
+</script>
+</body>
+</html>

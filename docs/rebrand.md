@@ -8,7 +8,10 @@ checks), so that the owner checks the app that will become 1.0. All work happens
 Seafloor (9), Superocean (11), Sixteen-Bit (18) and Lagoon Current (30), which combines the earlier White
 Current and Lagoon. The others are in the git history (the last commit that has them is `3e65e99`). In Lagoon Current
 the red shark of the owner's organization, redshark-dev, is the animal of the design, modelled after the one on
-redshark.online. The start page shows the four sorted by part (Home, Systems, Details, opening, starting a Game):
+redshark.online. On the same day the
+owner asked for designs in the style of two pictures and a video (early-2000s phones, chunky pixels, signal rings).
+They became Flip (31), Checker Bay (32), Signal Pond (33) and a pixel look in Lagoon Current (Y, or `?pixel` in the
+address). All their characters are our own. The start page shows all of them sorted by part (Home, Systems, Details, opening, starting a Game):
 `python3 -m http.server 4625 --directory design/panthalassa`. Stages R2 to R7 start when the owner has settled on one
 of them or a combination, and are adapted to it then. It gets its own ADR.
 
