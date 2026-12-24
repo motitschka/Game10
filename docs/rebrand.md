@@ -11,6 +11,12 @@ handheld that always shows what is chosen, in a world of chunky pixels with shar
 `?screen=<name>` opens one screen (the names are at the end of the screens file). The app icon is the shark's face,
 made from the prototype's own pixels by `design/panthalassa/tools/icon.py`.
 
+**The owner's first changes (2026-12-24), built into the prototype.** More of the prehistoric: volcanoes on the horizon, fliers,
+long-necked swimmers, a trilobite, plants, fossils in the floor, one thing from the old sea per System, and a shark with
+stripes, bone spines and a necklace of teeth. When the shark jumps between islands it turns to the side, with a crouch, a leap and
+a landing. On the way to another section it lets go of the handheld and grabs it again after landing, so the arm never
+stretches. The app icon still shows the face without the spine and the stripes; it is redrawn in R7.
+
 **How it got there.** Of 30 prototypes, the owner kept four on 2026-12-24, in `design/panthalassa/`:
 Seafloor (9), Superocean (11), Sixteen-Bit (18) and Lagoon Current (30), which combines the earlier White
 Current and Lagoon. The others are in the git history (the last commit that has them is `3e65e99`). In Lagoon Current
@@ -25,7 +31,7 @@ can still be borrowed. The look gets its own ADR when R3 starts.
 | Stage | What | Status |
 |---|---|---|
 | R1 | The name in code, texts and packages | Done 2026-12-23 |
-| R2 | The Checker Bay prototype, then designs for the screens it lacks | Built 2026-12-24, waits for the owner's look at them |
+| R2 | The Checker Bay prototype, then designs for the screens it lacks | Built 2026-12-24, with the owner's first changes; waits for the owner's look |
 | R3 | The drawing toolkit: palette, font, shapes, effects | Not started |
 | R4 | Home, the Systems scroll and the Details Page | Not started |
 | R5 | Every other screen | Not started |

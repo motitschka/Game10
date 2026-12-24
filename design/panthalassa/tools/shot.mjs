@@ -1,6 +1,7 @@
 // Screenshots of a prototype in headless Chromium, with key presses, page errors and the frame rate.
 //   node tools/shot.mjs 01-abyss.html <out dir> [--size 1920x1080] [--hash home] [--reduce] [--steps "wait:3500 shot:home right right wait:700 shot:moved r1 wait:900 shot:systems"]
-// Steps: wait:<ms>, shot:<name>, fps, move:<x>,<y>, click:<x>,<y>, eval:<js without spaces>, or an action: left right up down a b x y l1 r1.
+// With --clock the page's animation stands still and only tick:<ms> moves it, 1/60 s at a time, so a jump can be looked at picture by picture.
+// Steps: wait:<ms>, tick:<ms>, shot:<name>, fps, move:<x>,<y>, click:<x>,<y>, eval:<js without spaces>, or an action: left right up down a b x y l1 r1.
 import { spawn } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync, readdirSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
@@ -38,15 +39,17 @@ await cdp('Page.enable'); await cdp('Runtime.enable'); await cdp('Log.enable');
 await cdp('Emulation.setDeviceMetricsOverride', { width: w, height: h, deviceScaleFactor: 1, mobile: false });
 if (args.includes('--reduce')) await cdp('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
 mkdirSync(out, { recursive: true });
+if (args.includes('--clock')) await cdp('Page.addScriptToEvaluateOnNewDocument', { source: `(() => { let q = [], t = 0; window.requestAnimationFrame = (f) => q.push(f); window.__tick = (ms) => { for (let n = Math.round(ms * .06); n-- > 0;) { t += 1000 / 60; const l = q; q = []; l.forEach((f) => f(t)); } }; })()` });
 await cdp('Page.navigate', { url: 'file://' + resolve(file.split('?')[0]) + (file.includes('?') ? '?' + file.split('?')[1] : '') + (hash ? '#' + hash : '') });
 for (const s of steps) {
   const [k, v] = [s.split(':')[0], s.slice(s.indexOf(':') + 1)];
   if (k === 'wait') await sleep(+v);
+  else if (k === 'tick') await run(`__tick(${v})`);
   else if (k === 'shot') { const r = await cdp('Page.captureScreenshot', { format: 'png' }); writeFileSync(join(out, v + '.png'), Buffer.from(r.data, 'base64')); }
   else if (k === 'fps') console.log('frames in 1 s:', await run('new Promise(r=>{let n=0,t=performance.now();const f=()=>{n++;performance.now()-t<1000?requestAnimationFrame(f):r(n)};f()})'));
   else if (k === 'eval') console.log('eval', await run(v));
   else if (k === 'move' || k === 'click') { const [x, y] = v.split(',').map(Number); await cdp('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y }); if (k === 'click') for (const type of ['mousePressed', 'mouseReleased']) await cdp('Input.dispatchMouseEvent', { type, x, y, button: 'left', clickCount: 1 }); }
-  else if (K[k]) { for (const type of ['keyDown', 'keyUp']) await cdp('Input.dispatchKeyEvent', { type, key: K[k] }); await sleep(120); }
+  else if (K[k]) { for (const type of ['keyDown', 'keyUp']) await cdp('Input.dispatchKeyEvent', { type, key: K[k] }); if (!args.includes('--clock')) await sleep(120); }
   else console.log('unknown step', s);
 }
 console.log('errors:', errors);

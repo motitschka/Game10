@@ -188,7 +188,7 @@ function resume() { while (tip() && tip().name !== 'run') shut(); RUN.cv.classNa
 
 // ---- the shark in front of a screen ------------------------------------------------------------------------------------------------
 const asleep = () => stack.some((l) => l.sleep) && tip().name !== 'run';
-const deskHold = () => mm(fm(base0), camM(CAM.desk), at(1660, 470, 4), RY(-.5), RX(-.03), RZ(.07), T(0, -.69, 0));
+const deskHold = () => mm(fm(base0), camM(CAM.desk), at(1660, 470, 4 * HD), RY(-.5), RX(-.03), RZ(.07), S(HD), T(0, -.69, 0));
 const SLEEP = { py: .5, lean: .16, roll: -.1, hx: .24, hy: .12, hz: -.24, jaw: .1, lx: -.3, rx: .3, lz: .7, rz: .66, lp: .1, rp: .1, ax: -.5, ay: .28, az: .5, ty: .2 };
 function gaze() { // it looks at what is chosen
   const e = tip() && tip().at2; if (!e || !desk()) return; const r = e.getBoundingClientRect(); J.hy.to = -.95 + .75 * clamp((r.x + r.width / 2) / innerWidth / .6, 0, 1); J.hx.to = -.12 + .5 * clamp((r.y + r.height / 2) / innerHeight, 0, 1); lookX = -1;

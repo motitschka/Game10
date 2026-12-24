@@ -4,13 +4,19 @@
 <meta charset="utf-8">
 <title>Panthalassa: Checker Bay</title>
 <!--
-Idea     A small red shark lives on a checkered island in a low-poly world of chunky pixels. It holds a big yellow handheld up to
-         your face, and the chosen Game is on its screen. The world is drawn small and scaled up in whole pixels; the covers are
-         laid into the same 3D space at full resolution, so the only sharp things in the picture are the Games and the words.
-Motion   Everything hops: anticipation, a jump, a squash on landing. Shelves are terraces of one fountain island, Systems are
-         19 islets in a ring, Details is a seat at the water's edge. A cover flies from the sky into the handheld and back.
-Palette  ink #0B2350, white #FFFFFF, shark #EE2B33, belly #FFE8D6, handheld #FFD21F, cyan #22C3EE, lime #B7F03C.
-         Shelves: noon #2A9DFF, afternoon #22BFE0, candy pink #FF8CC4, sunset #FF9B45 (skies), each with two floor colours.
+Idea     A small red shark of the old sea Panthalassa lives on a checkered island in a low-poly world of chunky pixels. It holds a
+         big yellow handheld up to your face, and the chosen Game is on its screen. The world is drawn small and scaled up in
+         whole pixels; the covers are laid into the same 3D space at full resolution, so the only sharp things in the picture
+         are the Games and the words.
+Old sea  Volcanoes smoke on the horizon, fliers circle, long-necked swimmers look out of the water, a trilobite walks round the
+         island, plants sprout where the shark lands, and some floor tiles carry a fossil. The shark has stripes, spines of
+         bone before its fins and a necklace of teeth. Each System's islet carries one thing from that world.
+Motion   Everything hops. Between islands the shark crouches, turns to the side, leaps and lands feet first, and the islet dips.
+         Shelves are terraces of one fountain island, Systems are 19 islets in a ring, Details is a seat at the water's edge.
+         On the way to another section the shark lets go of the handheld and grabs it again after landing: the arm never stretches.
+Palette  ink #0B2350, white #FFFFFF, shark #EE2B33, stripes #9C0F22, belly #FFE8D6, bone #FFF3D6, handheld #FFD21F, cyan #22C3EE,
+         lime #B7F03C, lava #FF7A1F. Shelves: noon #2A9DFF, afternoon #22BFE0, candy pink #FF8CC4, sunset #FF9B45 (skies), each
+         with two floor colours.
 Fonts    M PLUS Rounded 1c 800 for names, Gabarito for everything else.
 In Rust  SDL3 GPU: one vertex buffer of coloured triangles, one small colour + depth target (window height / 270, rounded, is the
          pixel size), nearest-neighbour blit, then the covers as textured quads at window resolution that read the small depth
@@ -186,7 +192,7 @@ const slab = (pts, col, edge = col) => { // [z, y, half thickness] seen from the
 };
 const ringT = (R, r, col, a0 = 0, a1 = 6.2832, n = 12) => { for (let i = 0; i < n; i++) { const p = (k) => { const a = lerp(a0, a1, k / n); return [Math.cos(a) * R, Math.sin(a) * R, 0]; }; rod(p(i), p(i + 1), r, r, typeof col === 'function' ? col(i) : col, 6); } };
 
-const C = Object.fromEntries(Object.entries({ red: '#ee2b33', deep: '#b8121f', belly: '#fff1e4', cream: '#ffd9b8', ink: '#0b2350', mouth: '#5d0b22', tongue: '#ff7d8c', white: '#ffffff', off: '#e9f4ff', cyan: '#22c3ee', yel: '#ffd21f', amber: '#f2a900', lime: '#b7f03c', lcd: '#9be36a', grey: '#8a97ad', sand: '#ffe39c', wood: '#b8743a', dark: '#7c4a22', green: '#38b85a', leaf: '#7fdc4a', pink: '#ff8fb8', gold: '#ffc629', glass: '#8fe9e0', brass: '#d99a2b' }).map(([k, v]) => [k, hex(v)]));
+const C = Object.fromEntries(Object.entries({ red: '#ee2b33', deep: '#b8121f', belly: '#fff1e4', cream: '#ffd9b8', ink: '#0b2350', mouth: '#5d0b22', tongue: '#ff7d8c', white: '#ffffff', off: '#e9f4ff', cyan: '#22c3ee', yel: '#ffd21f', amber: '#f2a900', lime: '#b7f03c', lcd: '#9be36a', grey: '#8a97ad', sand: '#ffe39c', wood: '#b8743a', dark: '#7c4a22', green: '#38b85a', leaf: '#7fdc4a', pink: '#ff8fb8', gold: '#ffc629', glass: '#8fe9e0', brass: '#d99a2b', bone: '#fff3d6', bone2: '#dcc394', stone: '#9b93b8', stone2: '#6f6790', lava: '#ff7a1f', stripe: '#9c0f22', cord: '#7a4a2a', ptero: '#4b3f8f', ptero2: '#8f7fd6', swim: '#4f6fe0', swim2: '#c9dcff' }).map(([k, v]) => [k, hex(v)]));
 
 // ---- the red shark, in parts that hang on joints. It faces +z. ---------------------------------------------------------------
 const HEAD = [[-.66, .26, -.22, .24], [-.5, .5, -.38, .5], [-.2, .65, -.45, .64], [.05, .68, -.43, .63], [.09, .68, .1, .62], [.36, .62, -.03, .54], [.62, .5, -.14, .41], [.84, .33, -.19, .27], [.97, .16, -.13, .12]]; // z, half width, low, top
@@ -194,6 +200,12 @@ const JAW = [[-.12, .58, -.47, .02], [.1, .665, -.49, .09], [.36, .615, -.5, .03
 const dome = ([z, w, lo, hi], down) => { const p = []; for (let i = 0; i <= 8; i++) { const a = i / 8 * Math.PI, c = Math.cos(a), s = Math.sin(a); p.push([w * Math.sign(c) * Math.pow(Math.abs(c), .8), down ? hi + (lo - hi) * s : lo + (hi - lo) * s, z]); } for (const k of [-.4, .4]) p.push([w * k, down ? hi - .05 : lo + .05, z]); return p; };
 const along = (R, z) => { let i = 1; while (i < R.length - 1 && R[i][0] < z) i++; const t = (z - R[i - 1][0]) / (R[i][0] - R[i - 1][0]); return R[i - 1].map((v, k) => lerp(v, R[i][k], t)); };
 const tooth = (R, x, z, h, k) => { const [, w, lo, hi] = along(R, z); put(T(x * w * .93, k > 0 ? hi - .03 : lo + .03, z), () => { const b = circle(4, (c, s) => [c * .08, 0, s * .08], .5); b.forEach((p, i) => face([p, b[(i + 1) % 4], [0, h * k, 0]], C.white)); }); };
+// ---- shapes of the old world, used by several models -----------------------------------------------------------------------------
+const fern = (x, y, z, k, a, b, n = 9) => { for (let i = 0; i < n; i++) put(mm(T(x, y, z), RY(i / n * 6.2832 + (i % 2) * .2), S(k)), () => { // a frond: a rib that bends down, with leaflets on both sides
+  const rib = [[.05, 0], [.3, .34], [.6, .42], [.86, .26], [1.0, .02]].map(([d, h]) => [d, h + (i % 2) * .1]); for (let j = 1; j < 5; j++) for (const s of [-1, 1]) { const [d0, h0] = rib[j - 1], [d1, h1] = rib[j], w = [.12, .2, .19, .12][j - 1]; face([[d0, h0, 0], [d1, h1, 0], [d1 - .02, h1 - .09, s * w]], (i + j) % 2 ? a : b); } }); };
+const reed = (x, z, n, a, b) => { for (let i = 0; i < n; i++) { cyl(x, i * .3, z, .07 - i * .006, .062 - i * .006, .3, i % 2 ? b : a, 6); for (let q = 0; q < 7; q++) { const g = q / 7 * 6.2832 + i, d = .3 - i * .035; rod([x, i * .3 + .28, z], [x + Math.cos(g) * d, i * .3 + .44, z + Math.sin(g) * d], .022, .01, b, 3); } } ball(x, n * .3 + .06, z, .07, .12, .07, C.brass, 5, 3); };
+const spiral = (a, b) => { let q = null; for (let i = 0; i < 27; i++) { const g = i * .52, d = .1 * Math.exp(g * .155), p = [Math.cos(g) * d, Math.sin(g) * d, 0]; if (q) rod(q, p, d * .3, d * .34, i % 2 ? a : b, 6); q = p; } }; // an ammonite, 1 = its radius
+const trilobite = (a, b) => { const n = 8; loft([[.34, .02], [.3, .1], [.12, .17]].map(([d, y]) => circle(10, (c, s) => [c * d, y, .34 + s * d * .8])), a); for (const s of [-1, 1]) ball(s * .17, .15, .42, .06, .05, .06, C.ink, 5, 3); for (let i = 0; i < n; i++) { const w = .3 - i * .026, z = .12 - i * .095; box(0, .09, z, w * .5, .15 - i * .008, .085, i % 2 ? a : b, .02); for (const s of [-1, 1]) put(mm(T(s * w * .62, .07, z), RZ(-s * .35)), () => box(0, 0, 0, w * .75, .06, .07, i % 2 ? b : a)); } };
 const P = {
   head: part(() => {
     loft(HEAD.map((r) => dome(r)), (x, y, z) => (z > .05 && y < .14 && Math.abs(x) < .45 && y < along(HEAD, clamp(z, .1, .9))[2] + .05 ? C.mouth : z < .1 && z > .06 && y < .12 ? C.mouth : z < .05 && y < -.2 ? C.belly : C.red));
@@ -201,22 +213,24 @@ const P = {
       for (const [z, f] of [[.56, .1], [.76, .14], [.93, .12]]) tooth(HEAD, s, z, f, -1);
       for (let i = 0; i < 5; i++) { const z = -.02 - i * .088, w = along(HEAD, z)[1]; put(mm(T(s * w * .985, .02 + i * .012, z), RY(s * -.06 * i), RX(-.16)), () => box(0, 0, 0, .05, .34 - i * .03, .034, C.deep)); }
       box(s * .13, .13, .895, .05, .045, .06, C.deep);
+      for (const [x, z, w] of [[.3, -.02, .3], [.34, -.24, .24]]) { const [, , , hi] = along(HEAD, z), top = hi * Math.sqrt(1 - Math.pow(x / along(HEAD, z)[1], 2)); put(mm(T(s * x, top * .97, z), RZ(-s * .62)), () => box(0, 0, 0, w, .05, .075, C.stripe)); }
     }
-    put(mm(T(0, 0, -.2), RY(-.75), T(0, 0, .2)), () => slab([[-.34, .5, .09], [.2, .56, .05], [-.02, .8, .06], [-.3, 1.02, .04], [-.56, 1.13, .02], [-.5, .88, .05], [-.52, .4, .09]], C.red, C.deep)); // turned a little, so that it reads from the front too
+    put(mm(T(0, 0, -.2), RY(-.75), T(0, 0, .2)), () => { slab([[-.34, .5, .09], [.2, .56, .05], [-.02, .8, .06], [-.3, 1.02, .04], [-.56, 1.13, .02], [-.5, .88, .05], [-.52, .4, .09]], C.red, C.deep); rod([0, .52, .22], [0, .8, .05], .075, .06, C.bone, 5); rod([0, .8, .05], [0, 1.0, -.2], .06, .012, C.bone, 5); for (const [z, y, h] of [[-.02, .66, .2], [-.2, .76, .3]]) box(0, y, z, .125, h, .05, C.stripe); }); // turned a little, so that it reads from the front too
   }),
   jaw: part(() => { loft(JAW.map((r) => dome(r, 1)), (x, y, z) => (y > along(JAW, z)[3] - .054 ? C.mouth : C.belly)); ball(0, -.2, .46, .24, .07, .3, C.tongue, 8, 3); for (const s of [-1, 1]) for (const [x, z] of [[.95, .72]]) tooth(JAW, x * s, z, .1, 1); }),
   eye: part(() => { ball(0, 0, 0, .165, .205, .07, C.white, 10, 5); }),
   pupil: part(() => { ball(0, 0, 0, .12, .16, .05, C.ink, 10, 5); }),
   spark: part(() => { ball(.045, .065, .05, .045, .05, .02, C.white, 6, 3); ball(-.045, -.07, .05, .022, .025, .01, C.white, 4, 2); }),
   lid: part(() => { ball(0, 0, 0, .185, .225, .085, (x, y) => (y < -.13 ? C.deep : C.red), 10, 6); }),
-  body: part(() => { loft([[-.22, .24, .22, 0], [-.1, .4, .36, 0], [.1, .47, .43, .02], [.34, .45, .41, .03], [.6, .37, .33, 0], [.84, .28, .25, -.03]].map(([y, a, b, z]) => circle(12, (c, s) => [a * c, y, z + b * s], .5)), (x, y, z) => (z > .16 && y < .52 && Math.abs(x) < .33 ? C.cream : y > .5 ? C.deep : C.red)); for (const s of [-1, 1]) for (let i = 0; i < 5; i++) put(mm(T(s * .385, .14 + i * .085, .25 - i * .012), RY(s * .95), RZ(s * .3)), () => box(0, 0, 0, .2, .032, .06, C.deep)); }),
-  tail1: part(() => loft([[.12, .3], [-.2, .27], [-.48, .19]].map(([z, r]) => circle(8, (c, s) => [r * c, r * s, z], .5)), (x, y) => (y < -.1 ? C.belly : C.red))),
-  tail2: part(() => { loft([[.06, .2], [-.4, .12]].map(([z, r]) => circle(8, (c, s) => [r * c, r * s, z], .5)), (x, y) => (y < -.05 ? C.belly : C.red)); }),
+  body: part(() => { loft([[-.22, .24, .22, 0], [-.1, .4, .36, 0], [.1, .47, .43, .02], [.34, .45, .41, .03], [.6, .37, .33, 0], [.84, .28, .25, -.03]].map(([y, a, b, z]) => circle(12, (c, s) => [a * c, y, z + b * s], .5)), (x, y, z) => (z > .16 && y < .52 && Math.abs(x) < .33 ? C.cream : y > .5 ? C.deep : C.red)); for (const s of [-1, 1]) for (let i = 0; i < 5; i++) put(mm(T(s * .385, .14 + i * .085, .25 - i * .012), RY(s * .95), RZ(s * .3)), () => box(0, 0, 0, .2, .032, .06, C.deep));
+    put(mm(T(0, .47, .02), RX(.2)), () => { const n = 14; for (let i = 0; i < n; i++) { const a = (k) => [Math.cos(k / n * 6.2832) * .445, 0, Math.sin(k / n * 6.2832) * .435]; rod(a(i), a(i + 1), .03, .03, C.cord, 4); } for (const [x, h, z] of [[-.21, .2, .42], [0, .32, .47], [.21, .2, .42]]) { put(T(x, -.03, z), () => { const b = circle(4, (c, q) => [c * h * .4, 0, q * .06], .5); b.forEach((v, i) => face([v, b[(i + 1) % 4], [0, -h, .03]], C.white)); face(b, C.bone2); }); } for (const x of [-.1, .1, -.29, .29]) ball(x, -.01, Math.sqrt(1 - x * x / .2) * .45, .045, .045, .045, x * x > .05 ? C.cyan : C.lava, 5, 3); }); }),
+  tail1: part(() => loft([[.12, .3], [-.1, .28], [-.21, .265], [-.32, .24], [-.48, .19]].map(([z, r]) => circle(8, (c, s) => [r * c, r * s, z], .5)), (x, y, z) => (y < -.1 ? C.belly : z < -.2 && z > -.32 ? C.stripe : C.red))),
+  tail2: part(() => { loft([[.06, .2], [-.08, .18], [-.18, .16], [-.4, .12]].map(([z, r]) => circle(8, (c, s) => [r * c, r * s, z], .5)), (x, y, z) => (y < -.05 ? C.belly : z < -.1 && z > -.17 ? C.stripe : C.red)); rod([0, .1, -.1], [0, .36, -.26], .05, .01, C.bone, 5); }),
   tail3: part(() => { loft([[.05, .125], [-.24, .07]].map(([z, r]) => circle(6, (c, s) => [r * c, r * s, z], .5)), C.red); slab([[-.12, 0, .07], [-.2, .2, .05], [-.52, .62, .02], [-.7, .74, .01], [-.56, .3, .04], [-.42, .02, .06], [-.52, -.24, .03], [-.6, -.42, .01], [-.34, -.3, .03], [-.16, -.12, .05]], C.red, C.deep); }),
   arm: part(() => cyl(0, 0, 0, .135, .12, 1, C.red)),
   fore: part(() => cyl(0, 0, 0, .12, .15, 1, C.red)),
   joint: part(() => ball(0, 0, 0, .125, .125, .125, C.red, 8, 4)),
-  strap: part(() => { cyl(0, -.05, 0, .165, .17, .1, C.yel); box(0, 0, .16, .12, .13, .06, C.lime); }),
+  strap: part(() => { cyl(0, -.04, 0, .16, .165, .08, C.cord); for (let i = 0; i < 6; i++) { const a = i * 1.047 + .52; ball(Math.cos(a) * .165, 0, Math.sin(a) * .165, .05, .062, .05, i % 2 ? C.bone : C.yel, 5, 3); } }),
   leg: part(() => cyl(0, 0, 0, .165, .13, 1, C.red)),
   hand: part(() => { ball(0, .1, 0, .17, .17, .12, C.red, 8, 4); for (const x of [-1, 0, 1]) rod([x * .09, .18, 0], [x * .15, .38 - Math.abs(x) * .03, .02], .068, .05, C.red); rod([.1, .06, .04], [.27, .16, .06], .06, .045, C.red); }),
   grip: part(() => { // holds the lower half of the handheld from behind: three fingers left, the thumb right
@@ -244,33 +258,45 @@ const P = {
     for (const [x, c] of [[-.25, C.lime], [0, C.cyan], [.25, C.lime]]) box(x, -.82, .075, .18, .07, .04, c);
   }),
   wave: part(() => { for (const [r, a] of [[.2, .5], [.36, .55], [.52, .6]]) ringT(r, .045, C.yel, -a, a, 4); }),
+  // ---- the old sea and its animals ----
+  fern: part(() => fern(0, 0, 0, 1, C.green, C.leaf)),
+  cycad: part(() => { let y = 0; for (let i = 0; i < 5; i++) { cyl(0, y, 0, .2 - i * .012, .15 - i * .012, .3, i % 2 ? C.dark : C.wood, 7); y += .27; } put(T(0, y, 0), () => { fern(0, 0, 0, 1.25, C.green, C.leaf); ball(0, .1, 0, .15, .24, .15, C.lava, 6, 4); }); }),
+  reeds: part(() => { for (const [x, z, h] of [[0, 0, 5], [.3, .16, 3], [-.24, .22, 4]]) reed(x, z, h, C.green, C.leaf); }),
+  rock: part(() => { ball(0, .3, 0, .62, .48, .42, (x, y) => (y > .5 ? mix(C.stone, C.white, .3) : C.stone), 8, 4); put(mm(T(-.04, .42, .36), RX(-.18), S(.36)), () => spiral(C.bone, C.bone2)); }),
+  trilo: part(() => trilobite(C.wood, C.brass)),
+  ptero: part(() => { ball(0, 0, 0, .13, .13, .36, C.ptero, 7, 4); rod([0, .04, .28], [0, .16, .52], .07, .06, C.ptero2, 5); ball(0, .19, .58, .1, .1, .14, C.ptero, 6, 4); rod([0, .18, .66], [0, .06, 1.16], .06, .012, C.brass, 4); rod([0, .22, .52], [0, .46, .1], .055, .012, C.red, 4); for (const s of [-1, 1]) rod([s * .06, 0, -.3], [s * .1, -.04, -.62], .03, .02, C.ptero2, 4); }),
+  wing: part(() => { face([[0, 0, .22], [.95, .03, .34], [.95, 0, -.16], [0, 0, -.3]], C.ptero2); rod([0, 0, .22], [.95, .03, .34], .04, .035, C.ptero, 4); }),
+  tip: part(() => { face([[0, .03, .34], [1.15, 0, -.42], [0, 0, -.16]], C.ptero2); rod([0, .03, .34], [1.15, 0, -.42], .035, .012, C.ptero, 4); }),
+  plesio: part(() => { ball(0, -.12, 0, .62, .52, 1.15, (x, y) => (y < -.05 ? C.swim2 : C.swim), 9, 6); for (const z of [-.5, 0, .5]) box(0, .37 - Math.abs(z) * .16, z, .3, .06, .16, mix(C.swim, C.ink, .4)); for (const s of [-1, 1]) for (const z of [.55, -.6]) face([[s * .4, -.2, z + .2], [s * 1.25, -.42, z - .1], [s * .4, -.2, z - .22]], C.swim); rod([0, -.1, -1], [0, .02, -1.8], .2, .03, C.swim, 6); }),
+  neck: part(() => { const k = [[0, .05, .85], [0, .55, 1.2], [0, 1.15, 1.32], [0, 1.72, 1.26], [0, 2.1, 1.36]]; for (let i = 1; i < 5; i++) { rod(k[i - 1], k[i], .27 - i * .035, .235 - i * .035, i % 2 ? C.swim : mix(C.swim, C.ink, .16), 7); ball(...k[i], .2 - i * .02, .2 - i * .02, .2 - i * .02, C.swim, 6, 4); } ball(0, 2.16, 1.55, .2, .165, .32, (x, y) => (y < 2.1 ? C.swim2 : C.swim), 8, 5); for (const s of [-1, 1]) { ball(s * .16, 2.24, 1.56, .05, .07, .07, C.white, 6, 3); ball(s * .19, 2.24, 1.58, .03, .045, .045, C.ink, 5, 3); } }),
+  puff: part(() => ball(0, 0, 0, 1, .85, 1, C.white, 7, 4)),
   // ---- places ----
   isle: part(() => { const R = PX.rng(4), k = circle(28, () => 1 + (R() - .5) * .07), o = (r, y) => circle(28, (c, s, i) => [c * r * k[i], y, s * r * k[i]]); MAT = 1; loft([o(.02, 0), o(.5, 0), o(.97, 0)], C.white, 1, 0); MAT = 2; loft([o(.97, 0), o(1, -.1), o(1.02, -.5), o(.92, -1.2)], C.white, 0, 0); }),
   disc: part(() => { const o = (r) => circle(32, (c, s) => [c * r, 0, s * r]); MAT = 3; loft([o(.01), o(.5), o(1)], C.white, 1, 0); }),
   fall: part(() => { MAT = 4; loft([circle(32, (c, s) => [c, 0, s]), circle(32, (c, s) => [c, -1, s])], C.white, 0, 0); }),
   cube: part(() => box(0, 0, 0, 1, 1, 1, C.white)),
 };
-// nineteen sea objects, one per System, in System Order
+// nineteen things from the old world, one per System, in System Order; c is the System's colour
 const OBJ = [
-  (c) => { for (let i = -3; i <= 3; i++) put(mm(T(0, .1, 0), RZ(-i * .3)), () => ball(0, .52, 0, .13, .5 - Math.abs(i) * .03, .15 - Math.abs(i) * .02, i % 2 ? mix(c, C.white, .55) : c, 6, 5)); box(0, .1, 0, .42, .16, .2, c, .04); }, // shell
-  (c) => put(mm(T(.05, .05, 0), RZ(.22)), () => { cyl(0, .1, 0, .075, .06, 1.15, c); put(T(0, 1.4, 0), () => ringT(.14, .045, c, 0, 6.2832, 8)); box(0, 1.08, 0, .62, .11, .11, C.wood); put(T(0, .62, 0), () => ringT(.5, .075, c, 3.5, 5.93, 8)); for (const s of [-1, 1]) put(mm(T(s * .49, .43, 0), RZ(s * -.35)), () => cyl(0, 0, 0, .17, .01, .28, c, 4)); }), // anchor
-  (c) => { cyl(0, 0, 0, .5, .45, .25, c); for (let i = 0; i < 4; i++) cyl(0, .25 + i * .22, 0, .38 - i * .07, .31 - i * .07, .22, i % 2 ? c : C.white); ball(0, 1.24, 0, .13, .15, .13, C.yel, 6, 4); }, // buoy
-  (c) => { const g = (p, a, l, r, n) => { const q = [p[0] + Math.sin(a) * l, p[1] + Math.cos(a) * l, p[2] + (n % 2 ? .08 : -.08)]; rod(p, q, r, r * .8, n > 1 ? c : n ? mix(c, C.pink, .5) : mix(c, C.white, .5), 6); if (n) { g(q, a - .5, l * .72, r * .78, n - 1); g(q, a + .45, l * .78, r * .78, n - 1); } else ball(...q, r, r, r, C.white, 5, 3); }; g([0, 0, 0], 0, .5, .13, 3); }, // coral
-  (c) => put(mm(T(0, .62, 0), RX(-.12)), () => { for (let i = 0; i < 5; i++) put(RZ(i * 1.2566), () => { loft([[0, .25, .15], [.35, .17, .11], [.66, .04, .03]].map(([y, a, b]) => circle(6, (x, z) => [x * a, y, z * b])), c); for (const y of [.16, .32, .46]) ball(0, y, .13 - y * .12, .035, .035, .03, C.white, 4, 2); }); }), // starfish
-  (c) => { cyl(0, 0, 0, .5, .46, .14, C.grey); for (let i = 0; i < 5; i++) cyl(0, .14 + i * .24, 0, .34 - i * .03, .31 - i * .03, .24, i % 2 ? C.white : c); cyl(0, 1.34, 0, .27, .27, .06, C.ink); cyl(0, 1.4, 0, .13, .13, .2, C.yel); cyl(0, 1.6, 0, .23, .01, .24, c); }, // lighthouse
-  (c) => { box(0, .27, 0, 1, .5, .62, C.wood, .02); put(mm(T(0, .52, -.28), RX(-.75)), () => put(T(0, 0, .31), () => put(RZ(Math.PI / 2), () => cyl(0, -.5, 0, .31, .31, 1, c, 10)))); for (const x of [-.3, .3]) box(x, .28, .01, .1, .53, .64, C.gold); for (let i = 0; i < 7; i++) ball(-.36 + i * .12, .56 + (i % 2) * .06, .06, .11, .1, .11, C.gold, 5, 3); }, // treasure chest
-  (c) => { loft([[0, .3, .1], [.12, .5, .2], [.34, .66, .27]].map(([y, a, b]) => circle(8, (x, z) => [x * a, y, z * b])), c); cyl(0, .3, 0, .035, .03, 1.2, C.wood, 5); for (const p of [[[.06, .45, 0], [.06, 1.45, 0], [.62, .5, 0]], [[-.06, .5, 0], [-.06, 1.3, 0], [-.45, .5, 0]]]) face(p, C.white); box(.12, 1.52, 0, .24, .12, .02, C.red); }, // sailing boat
-  (c) => { let p = [-.15, 0, 0]; for (let i = 0; i < 5; i++) { const q = [p[0] + .02 + i * .04, p[1] + .26, 0]; rod(p, q, .12 - i * .012, .09 - i * .008, i % 2 ? C.wood : C.dark); p = q; } for (let i = 0; i < 7; i++) put(mm(T(...p), RY(i * .9)), () => { face([[0, .02, 0], [.3, .2, .13], [.62, .02, 0], [.3, .2, -.13]], i % 2 ? C.green : C.leaf); face([[.3, .2, .13], [.62, .02, 0], [.3, .2, -.13], [.45, .02, 0]], C.green); }); for (const s of [-1, 1]) ball(p[0] + s * .1, p[1] - .06, .1, .09, .09, .09, c, 6, 4); }, // palm
-  (c) => { ball(0, .42, 0, .46, .28, .32, c, 9, 5); for (const s of [-1, 1]) { for (const z of [-.18, .02, .2]) rod([s * .35, .36, z], [s * .68, .02, z * 1.5], .06, .03, c, 4); rod([s * .36, .5, .12], [s * .62, .74, .22], .07, .07, c, 5); ball(s * .64, .92, .24, .19, .2, .11, c, 7, 4); box(s * .64, 1.07, .24, .07, .2, .26, C.white); rod([s * .14, .62, .16], [s * .16, .86, .2], .03, .03, c, 4); ball(s * .16, .9, .22, .075, .08, .07, C.ink, 6, 3); } }, // crab
-  (c) => put(mm(T(0, .62, 0), RX(-.14)), () => ringT(.44, .17, (i) => (i % 3 ? C.white : c), 0, 6.2832, 12)), // lifebuoy
-  (c) => put(mm(T(-.1, .06, 0), RZ(-.42)), () => { loft([[0, .22], [.08, .28], [.72, .28], [.92, .12], [1.2, .1]].map(([y, r]) => circle(8, (x, z) => [x * r, y, z * r], .5)), (x, y) => (y > .2 && y < .62 && x > -.3 ? C.white : C.glass)); cyl(0, 1.2, 0, .1, .11, .16, C.wood); cyl(0, .34, 0, .29, .29, .09, c); }), // message in a bottle
-  (c) => put(RZ(-.16), () => { cyl(0, 0, 0, .04, .04, 1.4, C.white, 5); const o = (r, y) => circle(10, (x, z) => [x * r, y, z * r]); const a = o(.05, 1.52), b = o(.42, 1.4), d = o(.72, 1.1); a.forEach((_, i) => { const j = (i + 1) % 10, k = i % 2 ? c : C.white; face([a[i], a[j], b[j], b[i]], k); face([b[i], b[j], d[j], d[i]], k); }); ball(.45, .15, .35, .17, .17, .17, (x) => (x > .45 ? C.cyan : C.yel), 8, 5); }), // parasol
-  (c) => put(T(0, .72, 0), () => { ringT(.4, .07, C.wood, 0, 6.2832, 12); for (let i = 0; i < 8; i++) put(RZ(i * .7854), () => { rod([0, 0, 0], [0, .62, 0], .035, .05, i % 2 ? c : C.dark, 5); }); put(mm(T(0, 0, -.1), RX(Math.PI / 2)), () => cyl(0, 0, 0, .13, .13, .22, C.gold)); box(0, -.5, -.12, .16, .5, .1, C.dark); }), // ship's wheel
-  (c) => { loft([[.72, .44], [.86, .48], [1.12, .4], [1.3, .2]].map(([y, r]) => circle(9, (x, z) => [x * r, y, z * r])), (x, y) => (y < .8 ? mix(c, C.white, .75) : mix(c, C.glass, .35))); for (let i = 0; i < 6; i++) { const a = i * 1.047, x = Math.cos(a) * .3, z = Math.sin(a) * .3; rod([x, .74, z], [x * 1.2 + .05, .4, z * 1.2], .05, .04, mix(c, C.white, .6), 4); rod([x * 1.2 + .05, .4, z * 1.2], [x * .9 - .04, .04, z], .04, .015, mix(c, C.white, .8), 4); } for (const s of [-1, 1]) ball(s * .16, .98, .43, .045, .065, .03, C.ink, 5, 3); }, // jellyfish
-  (c) => { ball(0, .4, 0, .78, .36, .36, C.yel, 10, 6); cyl(.05, .66, 0, .22, .18, .3, C.yel); rod([.05, .9, 0], [.05, 1.3, 0], .05, .05, c, 6); rod([.05, 1.3, -.05], [.05, 1.3, .22], .07, .08, c, 6); for (const x of [-.34, 0, .34]) { put(mm(T(x, .46, .28), RX(Math.PI / 2)), () => { cyl(0, 0, 0, .12, .12, .1, c); cyl(0, .1, 0, .075, .075, .02, C.glass); }); } box(-.78, .4, 0, .08, .5, .12, c); }, // submarine
-  (c) => { cyl(0, 0, 0, .52, .4, .22, C.brass); ball(0, .62, 0, .46, .48, .46, C.brass, 10, 6); put(mm(T(0, .64, .36), RX(Math.PI / 2)), () => { cyl(0, 0, 0, .28, .26, .12, c); cyl(0, .12, 0, .2, .2, .02, C.glass); }); for (const s of [-1, 1]) put(mm(T(s * .36, .64, .1), RZ(-s * Math.PI / 2)), () => { cyl(0, 0, 0, .16, .16, .12, c); }); cyl(0, 1.06, 0, .1, .1, .14, c); }, // diving helmet
-  (c) => { box(0, .22, 0, 1, .44, .6, C.sand); box(0, .16, .3, .24, .32, .04, C.wood); for (const [x, h] of [[-.42, .7], [.42, .7], [0, .95]]) { cyl(x, 0, x ? .1 : -.1, .2, .17, h, C.sand); for (let i = 0; i < 4; i++) box(x + Math.cos(i * 1.57 + .8) * .13, h + .05, (x ? .1 : -.1) + Math.sin(i * 1.57 + .8) * .13, .09, .12, .09, C.sand); } cyl(0, .95, -.1, .02, .02, .5, C.wood, 4); box(.16, 1.36, -.1, .3, .18, .02, c); }, // sand castle
-  (c) => { ball(0, .14, 0, .6, .14, .42, c, 10, 4); put(mm(T(0, .16, -.34), RX(-1.05)), () => put(T(0, 0, .42), () => ball(0, 0, 0, .6, .15, .42, (x) => (Math.round(x * 6) % 2 ? c : mix(c, C.white, .5)), 10, 4))); ball(0, .38, .02, .2, .2, .2, C.white, 9, 6); }, // clam with a pearl
+  (c) => put(mm(T(0, .62, 0), RY(.25), S(.8)), () => { spiral(c, mix(c, C.white, .6)); }), // ammonite
+  (c) => put(mm(T(0, .52, .05), RX(1.0), RY(Math.PI), S(1.35)), () => trilobite(c, mix(c, C.white, .45))), // trilobite, reared up
+  (c) => { loft([[0, .66], [.35, .46], [.75, .29], [1.05, .22]].map(([y, d], k) => circle(9, (x, z, i) => [x * d * (1 + (i % 2) * .1), y, z * d * (1 + (i % 3) * .06)])), (x, y, z) => (y > .8 ? mix(c, C.white, .5) : c)); cyl(0, 1.0, 0, .17, .17, .07, C.lava, 7); for (const g of [.9, 2.3, 4.4]) { let q = [Math.cos(g) * .23, 1.05, Math.sin(g) * .23]; for (const [d, y] of [[.33, .74], [.5, .4]]) { const p = [Math.cos(g + d) * d, y, Math.sin(g + d) * d]; rod(q, p, .055, .06, C.lava, 4); q = p; } } for (const [x, y, k] of [[.03, 1.25, .13], [.14, 1.46, .17]]) ball(x, y, 0, k, k, k, C.off, 6, 4); }, // a small volcano
+  (c) => { for (const [x, z, h] of [[0, 0, 5], [.34, .14, 3], [-.3, .12, 4]]) reed(x, z, h, c, mix(c, C.lime, .5)); }, // horsetails
+  (c) => { put(mm(T(0, .6, 0), RX(-.22), RZ(.06)), () => { box(0, 0, 0, 1.05, 1.15, .22, C.sand, .05); put(T(0, -.12, .11), () => { ball(0, -.12, 0, .17, .2, .05, c, 7, 4); for (const g of [-.6, 0, .6]) rod([Math.sin(g) * .1, 0, .01], [Math.sin(g) * .46, .08 + Math.cos(g) * .42, .01], .085, .03, c, 5); }); }); }, // a footprint in stone
+  (c) => { let y = 0; for (let i = 0; i < 6; i++) { cyl(Math.sin(i * .5) * .06, y, 0, .17 - i * .012, .12 - i * .01, .2, i % 2 ? C.dark : C.wood, 7); y += .18; } fern(.03, y, 0, .8, c, mix(c, C.lime, .5)); }, // tree fern
+  (c) => { for (let k = 0; k < 2; k++) { const d = .56 - k * .06, n = 11; for (let i = 0; i < n; i++) { const g = (q) => [Math.cos(q / n * 6.2832 + k) * d, .08 + k * .13 + (q % 2) * .05, Math.sin(q / n * 6.2832 + k) * d]; rod(g(i), g(i + 1), .085, .07, (i + k) % 2 ? C.wood : C.dark, 5); } } for (const [x, z, h, g] of [[-.2, .1, .42, .18], [.22, .02, .46, -.2], [.02, -.2, .5, 0]]) put(mm(T(x, .16, z), RZ(g)), () => { ball(0, .24, 0, .21, h * .7, .21, C.bone, 8, 6); for (const [q, v] of [[.4, .3], [1.5, .12], [2.4, .36], [1.0, .46]]) ball(Math.cos(q) * .17, v, Math.sin(q) * .17, .06, .065, .06, c, 5, 3); }); }, // a nest of eggs
+  (c) => put(mm(T(-.1, .3, 0), RZ(.62), RY(-.3)), () => { const k = [.27, .235, .2, .165, .13, .09, .05, .01]; for (let i = 1; i < 8; i++) cyl(0, .12 + (i - 1) * .19, 0, k[i - 1], k[i], .19, i % 2 ? c : C.bone, 9); ball(0, .02, 0, .23, .2, .23, C.pink, 8, 4); for (const s of [-1, 1]) { ball(s * .17, .0, .15, .07, .075, .05, C.white, 6, 3); ball(s * .18, .0, .19, .035, .045, .03, C.ink, 5, 3); } for (let i = 0; i < 6; i++) { const g = i * 1.05; rod([Math.cos(g) * .12, -.1, Math.sin(g) * .12], [Math.cos(g) * .26, -.34 + (i % 2) * .08, Math.sin(g) * .26], .05, .025, C.pink, 4); } }), // a straight-shelled nautiloid
+  (c) => put(RY(.5), () => { ball(0, .36, 0, .5, .24, .24, C.wood, 9, 5); for (const x of [-.32, .32]) for (const z of [-.2, .2]) rod([x, .34, z * .7], [x + .06, 0, z * 1.3], .085, .07, C.dark, 5); rod([-.42, .36, 0], [-.98, .12, 0], .14, .02, C.wood, 6); ball(.6, .5, 0, .24, .17, .16, C.wood, 7, 4); box(.74, .43, 0, .22, .05, .2, C.bone); for (const q of [-1, 1]) ball(.64, .58, q * .14, .04, .05, .03, C.ink, 5, 3); const f = [[-.5, .5], [-.36, 1.05], [-.14, 1.36], [.1, 1.42], [.3, 1.2], [.44, .56]]; for (let i = 1; i < 6; i++) face([[0, .4, 0], [...f[i - 1], 0], [...f[i], 0]], i % 2 ? c : mix(c, C.white, .35)); f.forEach(([x, y]) => rod([x * .75, .5, 0], [x, y + .06, 0], .03, .02, C.bone, 4)); }), // sail-back
+  (c) => put(mm(T(0, .1, -.05), RX(-.5), S(1.1)), () => { ball(0, .12, .5, .27, .12, .22, c, 8, 4); for (let i = 0; i < 7; i++) box(0, .1, .3 - i * .15, .5 - i * .06, .15 - i * .01, .13, i % 2 ? c : mix(c, C.white, .35), .02); rod([0, .1, -.7], [0, .22, -1.05], .06, .01, c, 4); for (const s of [-1, 1]) { ball(s * .13, .22, .56, .055, .05, .05, C.ink, 5, 3); rod([s * .22, .12, .56], [s * .56, .16, .76], .06, .05, c, 5); rod([s * .56, .16, .76], [s * .5, .22, 1.06], .06, .06, c, 5); for (const q of [-1, 1]) rod([s * .5, .22, 1.04], [s * .5 + q * .1, .24, 1.3], .055, .015, mix(c, C.white, .3), 4); for (let i = 0; i < 3; i++) rod([s * .24, .08, .25 - i * .16], [s * .58, -.02, .3 - i * .24], .04, .02, c, 4); } }), // sea scorpion
+  (c) => put(mm(T(0, .1, 0), RX(-.12)), () => { for (let i = 0; i < 9; i++) { const g = (q) => { const w = (q / 9 - .5) * 3.5; return [Math.sin(w) * .72, .62 + Math.cos(w) * .62, -.2]; }; face([[0, .5, 0], g(i), g(i + 1)], i % 2 ? c : mix(c, C.white, .4)); ball(...g(i + .5), .09, .09, .07, C.bone, 5, 3); } ball(0, .46, .12, .32, .28, .3, C.bone, 8, 5); rod([0, .36, .3], [0, .16, .74], .2, .09, C.bone, 6); for (const s of [-1, 1]) { rod([s * .2, .62, .2], [s * .44, 1.12, .56], .08, .012, C.bone2, 5); ball(s * .2, .46, .34, .085, .1, .06, C.ink, 6, 3); } rod([0, .36, .62], [0, .62, .78], .07, .012, C.bone2, 5); }), // a horned skull
+  (c) => put(T(0, .62, 0), () => { put(RZ(.12), () => loft([[-.58, .26], [-.42, .44], [0, .54], [.36, .46], [.6, .22]].map(([y, d]) => circle(7, (x, z) => [x * d, y, z * d * .62])), (x, y, z) => mix(C.gold, y > .1 ? C.yel : C.lava, .35))); put(T(0, 0, .36), () => { ball(0, .04, 0, .07, .16, .04, C.ink, 5, 4); ball(0, .24, 0, .07, .07, .04, C.ink, 5, 3); for (const s of [-1, 1]) { face([[0, .14, .02], [s * .3, .3, .0], [s * .24, .06, .0]], mix(c, C.white, .5)); for (const y of [.1, 0, -.08]) rod([s * .04, y, 0], [s * .22, y - .16, 0], .018, .014, C.ink, 3); } }); cyl(0, -.62, 0, .5, .42, .14, c); }), // an insect in amber
+  (c) => { cyl(0, 0, 0, .16, .12, .85, C.bone, 8); loft([[.72, .5], [.86, .58], [1.08, .46], [1.26, .2]].map(([y, d]) => circle(10, (x, z) => [x * d, y, z * d])), (x, y) => (y < .8 ? C.bone2 : c)); for (const [g, y, d] of [[1.2, 1.02, .5], [2.1, 1.16, .36], [.4, 1.13, .38], [1.7, .92, .56], [2.8, 1.0, .5]]) ball(Math.cos(g) * d, y, Math.sin(g) * d, .085, .07, .085, C.white, 6, 3); cyl(.42, 0, .2, .07, .05, .3, C.bone, 6); ball(.42, .34, .2, .18, .11, .18, c, 7, 4); }, // giant mushrooms
+  (c) => put(RY(.5), () => { rod([-.7, .1, 0], [-.35, .82, 0], .08, .1, C.bone2, 5); rod([-.35, .82, 0], [.35, .9, 0], .1, .1, C.bone2, 5); rod([.35, .9, 0], [.8, .62, 0], .1, .06, C.bone2, 5); for (let i = 0; i < 5; i++) { const x = -.4 + i * .23, h = .84 - Math.abs(i - 2) * .05; for (const s of [-1, 1]) { rod([x, h, 0], [x + .02, h * .72, s * .4], .06, .055, i % 2 ? C.bone : mix(c, C.white, .45), 5); rod([x + .02, h * .72, s * .4], [x + .06, 0, s * .3], .055, .03, i % 2 ? C.bone : mix(c, C.white, .45), 5); } } ball(.92, .5, 0, .22, .16, .16, C.bone, 7, 4); for (const s of [-1, 1]) ball(.9, .56, s * .13, .05, .055, .04, C.ink, 5, 3); }), // ribs in the sand
+  (c) => { loft([[.72, .44], [.86, .48], [1.12, .4], [1.3, .2]].map(([y, r]) => circle(9, (x, z) => [x * r, y, z * r])), (x, y) => (y < .8 ? mix(c, C.white, .75) : mix(c, C.glass, .35))); for (let i = 0; i < 6; i++) { const a = i * 1.047, x = Math.cos(a) * .3, z = Math.sin(a) * .3; rod([x, .74, z], [x * 1.2 + .05, .4, z * 1.2], .05, .04, mix(c, C.white, .6), 4); rod([x * 1.2 + .05, .4, z * 1.2], [x * .9 - .04, .04, z], .04, .015, mix(c, C.white, .8), 4); } for (const s of [-1, 1]) ball(s * .16, .98, .43, .045, .065, .03, C.ink, 5, 3); }, // jellyfish, older than all the others
+  (c) => put(mm(T(.05, .1, 0), RY(.9)), () => { ball(0, .16, 0, .42, .32, .62, c, 9, 5); for (const s of [-1, 1]) for (const z of [.32, -.34]) face([[s * .3, .14, z + .14], [s * .86, .0, z - .12], [s * .3, .12, z - .16]], mix(c, C.ink, .25)); rod([0, .16, -.5], [0, .1, -1.0], .16, .02, c, 5); const k = [[0, .22, .45], [0, .62, .7], [0, 1.05, .72], [0, 1.34, .66]]; for (let i = 1; i < 4; i++) { rod(k[i - 1], k[i], .17 - i * .025, .15 - i * .025, i % 2 ? c : mix(c, C.white, .3), 6); } ball(0, 1.42, .78, .13, .11, .22, c, 7, 4); for (const s of [-1, 1]) ball(s * .11, 1.48, .8, .035, .045, .045, C.white, 5, 3); }), // a long-necked swimmer
+  (c) => { cyl(0, 0, 0, .46, .4, .2, C.stone, 7); put(mm(T(0, .24, 0), RX(-.08)), () => { const o = [[-.44, .1], [-.3, .4], [-.16, .8], [0, 1.2], [.16, .8], [.3, .4], [.44, .1]]; for (const z of [-1, 1]) for (let i = 1; i < 7; i++) face([[0, .1, z * .15], [...o[i - 1], z * .05], [...o[i], z * .05]], C.bone); o.forEach((p, i) => { if (i) rod([...o[i - 1], 0], [...p, 0], .055, .055, C.bone2, 4); }); box(0, .06, 0, .92, .24, .3, c, .05); }); }, // the tooth of a giant
+  (c) => { for (const s of [-1, 1]) box(s * .42, .46, 0, .3, .94, .36, s > 0 ? C.stone : mix(C.stone, C.white, .16), .05); box(0, 1.04, 0, 1.36, .26, .44, mix(C.stone, C.white, .3), .05); put(mm(T(0, 1.05, .24), S(.105)), () => spiral(c, c)); for (const s of [-1, 1]) for (const y of [.3, .5, .7]) box(s * .42, y, .185, .16, .055, .03, c); }, // stone gate with painted signs
+  (c) => { let p = [0, 0, 0]; for (let i = 0; i < 6; i++) { const q = [Math.sin(i * .7) * .09, .13 + i * .13, 0]; rod(p, q, .06, .06, i % 2 ? C.bone : C.bone2, 6); p = q; } put(T(...p), () => { ball(0, .1, 0, .17, .16, .17, c, 7, 4); for (let i = 0; i < 9; i++) { const g = i * .698, d = (r, y) => [Math.cos(g) * r, y, Math.sin(g) * r]; rod(d(.1, .16), d(.36, .4), .055, .045, c, 4); rod(d(.36, .4), d(.44, .72), .045, .04, mix(c, C.white, .4), 4); rod(d(.44, .72), d(.32, .92), .04, .015, mix(c, C.white, .7), 4); } }); for (const g of [.5, 2.6, 4.7]) rod([0, .03, 0], [Math.cos(g) * .3, .0, Math.sin(g) * .3], .05, .02, C.bone2, 4); }, // sea lily
 ].map((f, i) => part(() => f(hex(PX.systems[i].color))));
 // the word: every A is the shark's fin
 const BIT = { P: ['xxxx.', 'xxxxx', 'xx.xx', 'xxxxx', 'xxxx.', 'xx...', 'xx...'], N: ['xx..xx', 'xxx.xx', 'xxxxxx', 'xxxxxx', 'xx.xxx', 'xx..xx', 'xx..xx'], T: ['xxxxxx', 'xxxxxx', '..xx..', '..xx..', '..xx..', '..xx..', '..xx..'], H: ['xx.xx', 'xx.xx', 'xxxxx', 'xxxxx', 'xx.xx', 'xx.xx', 'xx.xx'], L: ['xx...', 'xx...', 'xx...', 'xx...', 'xx...', 'xxxxx', 'xxxxx'], S: ['.xxxx', 'xxxxx', 'xx...', 'xxxxx', '...xx', 'xxxxx', 'xxxx.'], Z: ['xxxxx', 'xxxxx', '...xx', '.xxx.', 'xx...', 'xxxxx', 'xxxxx'] };
@@ -309,7 +335,11 @@ void main(){
     float r=length(wp.xz-uI.xz)/uI.w;if(r>.98)discard;o=vec4(uB*.62,.62*(1.-smoothstep(.55,.95,r)));return;}
   if(mat==1){
     vec2 q=wp.xz-uI.xz;float r=length(q)/uI.w;q=mat2(.82,-.57,.57,.82)*q/.86;
-    c=mod(floor(q.x)+floor(q.y),2.)<.5?uA:uB;c=mix(c,uWh,smoothstep(.5,.96,r));
+    c=mod(floor(q.x)+floor(q.y),2.)<.5?uA:uB;{ // some tiles carry a fossil: an ammonite or a footprint
+      vec2 t=floor(q),f=fract(q)-.5;float h=hash(t+13.);if(h>.72&&r<.86){float g=h*57.;f=mat2(cos(g),-sin(g),sin(g),cos(g))*f;float l=length(f),k=0.;
+        if(h>.83){float s=fract(log(max(l,.03))*1.45-atan(f.y,f.x)/6.2832);k=l<.36&&l>.035&&s<.42?1.:0.;}
+        else{k=length((f-vec2(0,-.12))/vec2(.11,.14))<1.?1.:0.;for(int i=-1;i<2;i++){vec2 d=normalize(vec2(float(i)*.62,1.)),p=f-vec2(float(i)*.05,-.04);float m=clamp(dot(p,d),0.,.34);if(length(p-d*m)<.062-.09*m)k=1.;}}
+        c=mix(c,uB*.72,k*.62);}}c=mix(c,uWh,smoothstep(.5,.96,r));
   }else if(mat==2){c=mix(uWh,uB,.45)*(.9+.1*n.y);c=mix(c,uSea,(1.-smoothstep(-.7,-.25,wp.y-uI.y))*.7);
   }else if(mat==3){ // water: a foam edge, a thin second line, then turquoise that runs out into white
     float e=1e3;vec2 q;for(int i=0;i<uN;i++){vec2 k=wp.xz-uIs[i].xz;float l=length(k)-uIs[i].w;if(l<e){e=l;q=k;}}
@@ -325,14 +355,18 @@ void main(){
     float l=dot(n,uL),k=smoothstep(-.02,.2,l);c=c*mix(vec3(.60,.58,.80),vec3(.94)+.12*l,k);c+=vec3(.05,.10,.12)*max(0.,-n.y)+.10*pow(1.-max(dot(n,v),0.),3.)*k;c*=uId>.9?mix(uAm,vec3(1),.75):uAm;}
   c=mix(c,uTint.rgb,uTint.a);
   o=vec4(mix(c,uHaze,smoothstep(20.,60.,d)),uId);}`);
-const sky = program(FULL, `uniform sampler2D uC;uniform mat3 uR;uniform vec4 uF;uniform vec3 uS0,uS1,uS2,uCl,uCo;uniform float uT,uE,uMo;out vec4 o;
+const sky = program(FULL, `uniform sampler2D uC;uniform mat3 uR;uniform vec4 uF;uniform vec3 uS0,uS1,uS2,uCl,uCo;uniform float uT,uE,uMo;uniform sampler2D uG;uniform float uQ;uniform vec3 uV[4],uLd,uLl,uSm;out vec4 o;
 void main(){vec3 d=normalize(uR*vec3((gl_FragCoord.xy-uF.xy)/uF.z,-1.));float el=asin(clamp(d.y,-1.,1.)),ya=atan(d.x,-d.z)/6.2832;
   float g=el+(bayer(gl_FragCoord.xy)-.5)*.012;vec3 c=mix(uS2,uS1,smoothstep(.0,.13,g));c=mix(c,uS0,smoothstep(.10,.29,g));
   if(uE>0.){ // stars that twinkle, and a moon low over the sea
     vec2 q=vec2(ya*150.,el*24.),k=floor(q);float h=hash(k);if(h>.80&&length(fract(q)-.2-.6*vec2(hash(k+5.),hash(k+9.)))<.10+.07*hash(k+2.))c=mix(c,vec3(1.,.96,.85),uE*smoothstep(.03,.2,el)*(.6+.4*sin(uT*1.7+h*90.)));
-    vec2 m=vec2((ya-uMo)*6.2832,el-.175);float r=length(m)/.066;if(r<1.35)c=mix(c,vec3(1.,.93,.74),uE*.16);if(r<1.){float t=min(min(length(m-vec2(-.02,.016))/.017,length(m-vec2(.02,-.012))/.012),length(m-vec2(-.008,-.03))/.01);c=mix(c,t<1.?vec3(.93,.80,.58):vec3(1.,.95,.80),uE);}}
+    vec2 m=vec2((ya-uMo)*6.2832,el-.262);float r=length(m)/.058;if(r<1.35)c=mix(c,vec3(1.,.93,.74),uE*.16);if(r<1.){float t=min(min(length(m-vec2(-.02,.016))/.017,length(m-vec2(.02,-.012))/.012),length(m-vec2(-.008,-.03))/.01);c=mix(c,t<1.?vec3(.93,.80,.58):vec3(1.,.95,.80),uE);}}
+  float land=0.;if(el<.5){vec4 k=el>0.?textureLod(uG,vec2(ya,1.-el/.5),0.):vec4(0);land=step(.5,k.r);
+    for(int i=0;i<4;i++){float w=(fract(ya-uV[i].x+.5)-.5)*6.2832,y=el-uV[i].y;if(abs(w)<.4&&y>-.05)for(int j=0;j<6;j++){float q=fract(uT*.045+float(j)/6.),z=uV[i].z*(.018+.062*q)*(1.-.5*smoothstep(.75,1.,q));
+      vec2 m=vec2(w-(.02+.24*q*q)*uV[i].z-.012*sin(float(j)*2.4),y-(.012+.2*q)*uV[i].z);if(length(m)<z){land=max(land,.4);c=mix(c,m.y>z*.05-m.x*.5?mix(uSm,vec3(1),.35*(1.-uE)):uSm,q>.85?step(bayer(gl_FragCoord.xy),(1.-q)*6.6):1.);}}}
+    if(k.r>.5){vec3 b=k.g>.5?uLl:uLd;b=mix(uS2,b,smoothstep(-.02,.11,el));if(k.b>.5){vec3 l=mix(vec3(1.,.45,.12),vec3(1.,.82,.25),step(.55,hash(floor(vec2(ya*700.,el*90.-uT*1.3)))));b=mix(b,l,gl_FragCoord.x/uF.x*.5<uQ?.18:1.);}c=b; /* only embers behind words */}}
   float v=(el+.05)/.8;
-  if(v>0.){vec2 a=vec2(ya+uT*.0011,v),b=vec2(ya*1.+uT*.0004+.02,v);float k=texture(uC,a).r,e=texture(uC,a+vec2(-.0035,-.045)).r,l=texture(uC,b).b;
+  if(v>0.&&land<.3){vec2 a=vec2(ya+uT*.0011,v),b=vec2(ya*1.+uT*.0004+.02,v);float k=texture(uC,a).r,e=texture(uC,a+vec2(-.0035,-.045)).r,l=texture(uC,b).b;
     if(l>.5)c=uCo;if(k>.5)c=e>.5?uCl:mix(uCl,uS1,.42);}
   o=vec4(c,0);}`);
 const blit = program(FULL, `uniform sampler2D uC,uD;uniform float uS;uniform vec3 uInk;out vec4 o;
@@ -380,7 +414,22 @@ function skyTexture() {
   for (let i = 0; i < 9; i++) { const x = i * 228 + R() * 80, y = 128 + R() * 74, s = 34 + R() * 38; discs(puff(x, y, s, 5), 0); }
   const t = tex(gl.LINEAR, gl.LINEAR, gl.REPEAT); gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, c); gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false); return t;
 }
-const texSky = skyTexture(), texOf = {};
+// the horizon, 2048 small pixels all the way round and half a radian high: red = land, green = its sunny side, blue = lava
+const VOLC = [[-.064, .2, .8], [.22, .16, .65], [.455, .19, .75], [.73, .18, .7]]; // where (0 = straight ahead at Home, 1 = all the way round), how high, how large
+function landTexture() {
+  const w = 2048, h = 163, c = Object.assign(document.createElement('canvas'), { width: w, height: h }), g = c.getContext('2d'), R = PX.rng(21), Y = (el) => h - el / .5 * h, X = (a) => a / 6.2832 * w;
+  const poly = (p, col) => { g.fillStyle = col; for (const o of [-w, 0, w]) { g.beginPath(); p.forEach(([x, y], i) => g[i ? 'lineTo' : 'moveTo'](Math.round(x + o), Math.round(y))); g.fill(); } };
+  for (let i = 0; i < 15; i++) { const x = i * 137 + R() * 70, t = .035 + R() * .05, l = 60 + R() * 90; poly([[x - l, h], [x - l * .5, Y(t * .7)], [x - 8, Y(t)], [x + l * .3, Y(t * .8)], [x + l, h]], '#f00'); poly([[x - l, h], [x - l * .5, Y(t * .7)], [x - 8, Y(t)], [x - l * .2, h]], '#ff0'); }
+  for (const [a, top, k] of VOLC) {
+    const x = ((a + 1) % 1) * w, lip = X(.042 * k), side = (s, n = 9) => Array.from({ length: n + 1 }, (_, i) => { const q = i / n; return [x + s * (lip + X(.52 * k) * Math.pow(q, 1.75) + (i && i < n ? (R() - .5) * 7 : 0)), Y(top * (1 - q))]; }), L = side(-1), E = side(1);
+    poly([...L.slice().reverse(), [x - lip * .4, Y(top - .014)], [x + lip * .5, Y(top - .01)], ...E], '#f00');
+    poly([...L.slice().reverse(), [x - lip * .4, Y(top - .014)], [x - lip * .1, Y(top * .72)], [x - lip * .9, Y(top * .55)], [x - lip * .3, Y(top * .3)], [x - lip * 1.8, h]], '#ff0');
+    g.lineJoin = 'round'; for (const [d, to, b] of [[.1, .42, 4], [.75, .62, 3], [-.7, .7, 3]]) { g.strokeStyle = '#f0f'; g.lineWidth = b * k; for (const o of [-w, 0, w]) { g.beginPath(); g.moveTo(x + o + d * lip * .6, Y(top - .008)); for (let i = 1; i < 6; i++) { const q = i / 5 * (1 - to); g.lineTo(x + o + d * (lip + X(.5 * k) * Math.pow(q, 1.7) * .8) + (i % 2 ? 4 : -3) * k, Y(top * (1 - q))); } g.stroke(); } }
+    poly([[x - lip * .92, Y(top)], [x - lip * .4, Y(top - .016)], [x + lip * .5, Y(top - .013)], [x + lip * .92, Y(top)], [x + lip * .5, Y(top - .028)], [x - lip * .4, Y(top - .03)]], '#f0f');
+  }
+  const t = tex(gl.NEAREST, gl.NEAREST, gl.REPEAT); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, c); return t;
+}
+const texSky = skyTexture(), texLand = landTexture(), texOf = {};
 const aniso = gl.getExtension('EXT_texture_filter_anisotropic');
 const loadCovers = () => Promise.all(PX.games.map(loadCover));
 async function loadCover(g) {
@@ -420,7 +469,7 @@ const cur = () => (root === 'system' ? sysList : lists[shelf]), game = () => cur
 const inIntro = () => introT < INTRO;
 // the screens over the scene (32-checker-bay-screens.js) are layers on this stack; a desk layer moves the camera aside
 const stack = [], tip = () => stack[stack.length - 1], desk = () => stack.some((l) => l.desk);
-let handQuad = [], zz = 0, moon = -.0555;
+let handQuad = [], zz = 0, moon = -.045;
 const place = () => (view === 'systems' || root === 'system' ? isles[sys] : tiers[shelf]);
 
 // camera: turn round the place, position, tilt. The Home camera also carries the handheld and the cards.
@@ -451,9 +500,34 @@ function stand() {
   if (inIntro()) y = 0;
   const q = tp(fm(p), l); return { x: q[0], y: q[1], z: q[2], yaw: p.yaw + y };
 }
-function jump(h = 1.1, dur = .62, ride = false) { // ride: the camera (and the handheld in front of it) goes along, so the arm keeps its length
-  const s = stand(); hop.b = ride && Object.fromEntries(Object.entries(base).map(([k, v]) => [k, [v.x, v.to]])); if (RED) { Object.assign(me, s); hop.t = 1; return; }
-  hop.from = { ...me }; s.yaw = near(me.yaw, s.yaw); hop.to = s; hop.t = 0; hop.h = h; hop.dur = dur; J.sq.v -= 3; J.jaw.v += 4;
+// A jump has three parts: a crouch with the head already turned, a leap seen from the side, and a landing with the feet first.
+// opt.ride: the camera and the handheld go along, and the shark lets go of the handheld until it has landed. opt.flip: a somersault.
+// opt.dir: -1 or 1 to face left or right; without it the shark faces the way it travels, and on the spot it doesn't turn.
+const LEAP = { // the pose at takeoff, at the top and just before landing; b* is the right hand when it is free
+  go: { lean: .5, hx: -.3, lx: -.2, ly: .44, lz: .44, lp: -.35, rx: .2, ry: .08, rz: -.5, rp: .95, ax: -.5, ay: 1.45, az: .62, bx: .62, by: .75, bz: -.55, tx: .5, ty: .1 },
+  top: { lean: .16, hx: -.16, lx: -.22, ly: .5, lz: .34, lp: -.1, rx: .24, ry: .38, rz: -.34, rp: .8, ax: -1.0, ay: 1.42, az: -.05, bx: 1.0, by: 1.42, bz: -.05, tx: .55, ty: .55 },
+  end: { lean: -.26, hx: .16, lx: -.24, ly: .2, lz: .5, lp: -.5, rx: .24, ry: .26, rz: .42, rp: -.45, ax: -.8, ay: 1.68, az: -.3, bx: .8, by: 1.68, bz: -.3, tx: .5, ty: 1.15 } };
+const TUCK = { lean: .06, hx: -.12, lx: -.3, ly: .26, lz: .16, lp: .5, rx: .3, ry: .26, rz: .16, rp: .5, ax: -.95, ay: 1.6, az: .1, bx: .95, by: 1.6, bz: .1, tx: 0, ty: .9 };
+const AIR = {}; let air = 0, flip = 0, handBig = 0, grab = 1, DT = 0; // the leap's pose, how much of it counts, the somersault's angle, the size of a hand that just let go, 1 = has the handheld
+const turn = new Spring(0, 3.1, .62), dip = new Spring(0, 1.5, .26), body = () => mul(fm(me), RY(turn.x));
+const flight = (t = hop.t) => clamp((t - hop.wind) / (1 - hop.wind), 0, 1);
+function jump(h = 1.1, dur = .62, opt = {}) {
+  const s = stand(), up = me.y > s.y + .25; hop.b = opt.ride && Object.fromEntries(Object.entries(base).map(([k, v]) => [k, [v.x, v.to]])); if (RED) { Object.assign(me, s); hop.t = 1; return; }
+  const face = s.yaw - .3 + (view === 'systems' ? .22 : 0), dx = s.x - me.x, dz = s.z - me.z, side = dx * Math.cos(face) - dz * Math.sin(face); s.yaw = near(me.yaw, s.yaw);
+  hop.dir = opt.dir || (Math.abs(side) > .8 ? Math.sign(side) : 0); hop.flip = opt.flip ? 1 : 0; hop.free = !!opt.ride; hop.off = 0;
+  hop.wind = up || !hop.dir ? 0 : .11 / (dur + .11); hop.from = { ...me }; hop.to = s; hop.t = 0; hop.h = up ? h * .45 : h; hop.dur = hop.wind ? dur + .11 : dur;
+  if (hop.dir) { turn.to = hop.dir * 1.22; J.hy.v += hop.dir * 9; J.hy.to = hop.dir * -.12; lookX = hop.dir; } J.sq.v -= hop.wind ? 7 : 3; J.py.v -= hop.wind ? 3.4 : 0; J.jaw.v += 4;
+}
+const rideY = (a, b, e) => lerp(a, b, b < a ? e * e * e : 1 - Math.pow(1 - e, 3)) + Math.sin(e * Math.PI) * .9; // over the edge first, then down
+function leap(dt) { // moves the shark along the jump and sets the pose in the air
+  hop.t = Math.min(1, hop.t + dt / hop.dur); const k = flight(), e = hop.b ? k * k * (3 - 2 * k) : k * (1.12 - .12 * k), a = hop.from, b = hop.to;
+  for (const q of ['x', 'y', 'z', 'yaw']) me[q] = lerp(a[q], b[q], e); if (hop.b) me.y = rideY(a.y, b.y, e); me.y += (1 - Math.pow(Math.abs(2 * k - 1), 2.3)) * hop.h; // hangs a little at the top
+  if (!hop.off && k > 0) { hop.off = 1; J.sq.v += 5.5; if (hop.wind) burst(a.x, a.y, a.z, 7, 1.2, C.white); }
+  air = smooth(0, .16, k) * (1 - smooth(.88, 1, k)); const A = hop.dir ? LEAP : null; for (const q in TUCK) AIR[q] = !A ? TUCK[q] : k < .5 ? lerp(A.go[q], A.top[q], smooth(.1, .5, k)) : lerp(A.top[q], A.end[q], smooth(.5, .86, k));
+  flip = hop.flip ? 6.2832 * smooth(.14, .8, k) : 0;
+  if (hop.dir && k > .9) turn.to = 0; // turns back to you while it lands
+  if (hop.t < 1) return; air = flip = 0; turn.to = 0; if (hop.dir) pose(); J.sq.v -= hop.dir ? 9 : 6.5; J.py.v -= hop.dir ? 4.2 : 3; J.jaw.v += 3; HH.kick.v += .8; if (view === 'systems') dip.v -= 1.5;
+  view === 'details' ? burst(me.x, me.y - .1, me.z, 14, 2.1, C.white) : burst(me.x, me.y, me.z, hop.dir ? 18 : 12, hop.dir ? 2.1 : 1.7, C.white);
 }
 Object.assign(me, stand());
 const bits = Array.from({ length: 48 }, () => ({ t: 9 })); let bitI = 0;
@@ -461,13 +535,14 @@ const burst = (x, y, z, n, s, col) => { if (!RED) for (let i = 0; i < n; i++) { 
 
 // ---- the handheld: it travels between four places ----------------------------------------------------------------------------
 const HH = { m: S(1), from: S(1), p: 1, open: new Spring(.62, 1.6, .7), kick: new Spring(0, 2.6, .34), sq: new Spring(1, 2.8, .4), vis: PX.skipIntro ? 1 : 0, sig: 9, dir: 1 };
-const send = () => { HH.from = HH.m; HH.p = RED ? 1 : 0; };
-const holdM = () => mm(fm(base0), camM(CAM.home), at(905, 452, 3), RY(-.22), RX(-.04), RZ(.1), T(0, -.69, 0));
+const send = () => { HH.from = mul(rigidInv(fm(base0)), HH.m); HH.p = RED ? 1 : 0; }; // from is kept relative to the place, so the handheld travels along with the camera
+const HD = 1.58; // the handheld hangs this much further away and is this much larger: the same picture, but the arm can reach it
+const holdM = () => mm(fm(base0), camM(CAM.home), at(905, 452, 3 * HD), RY(-.22), RX(-.04), RZ(.1), S(HD), T(0, -.69, 0));
 const base0 = {}; // the place frame the camera hangs on, this frame
 function handTarget() {
   if (desk()) return deskHold();
   if (view === 'details') { const p = place(), s = mm(fm(p), RY(CAM.details[0]), T(-1.02, .13, p.r - 2.05), RY(.14), RX(-.12), S(2.5)); return s; }
-  if (view === 'systems' || inIntro()) return mm(fm(me), T(.72, .92 + J.py.x - .66, .52), RY(-.35), RX(-.3), RZ(-.15), S(.5));
+  if (view === 'systems' || inIntro()) return mm(body(), T(.68, .92 + J.py.x - .66, .5), RY(-.35), RX(-.3), RZ(-.15), S(.5));
   return holdM();
 }
 
@@ -527,7 +602,7 @@ function aimBase() { const p = place(); for (const k of ['x', 'y', 'z']) base[k]
 function go(v, r = root) {
   const was = view; if (v === was && r === root) return; oldList = root === 'system' && r !== 'system' ? sysList : null;
   view = v; root = r; menu = -1; armed = false; note = ''; if (v === 'details') btn = 0; else if (backTo && !desk()) backTo = null;
-  aimBase(); send(); pose(); levels(); jump(was === 'details' || v === 'details' ? .9 : (was === 'home') !== (v === 'home') ? 3 : 1, (was === 'home') !== (v === 'home') && was !== 'details' && v !== 'details' ? .95 : .66); words();
+  aimBase(); send(); pose(); levels(); const far = (was === 'systems' || v === 'systems') && (was === 'home' || v === 'home') || (r === 'home' && v === 'home' && was !== 'details'); far ? jump(v === 'systems' ? 1.9 : 1.1, .92, { ride: true, flip: true, dir: v === 'systems' ? -1 : 1 }) : jump(was === 'details' || v === 'details' ? .9 : 1, .66); words();
 }
 function levels() { lists.forEach((l, i) => (l.lev.to = root === 'home' && view !== 'systems' ? clamp(i - shelf, -1, 1) : 1)); if (sysList) sysList.lev.to = root === 'system' && view !== 'systems' ? 0 : 1; }
 function move(d) {
@@ -536,13 +611,14 @@ function move(d) {
   l.idx = n; l.o.forEach((o, k) => (o.to = k - n)); HH.kick.v += d * 9; HH.sq.v -= 5; HH.sig = 0; HH.dir = d; poseI = (poseI + 1) % HOME_POSES.length; pose(); J.py.v -= 2.4; J.hy.v += d * 7; J.jaw.v += 5; lookX = d; blink = Math.min(blink, .12); words(); poke($('#bub'), d * 2.4);
 }
 function level(d, n = shelf + d) {
+  d = Math.sign(n - shelf) || d;
   if (n < 0 || n > 3) { J.py.v -= 3; HH.sq.v -= 2; return; }
-  shelf = n; poseI = (poseI + 2) % HOME_POSES.length; aimBase(); pose(); levels(); jump(.14, .62, true); HH.kick.v += 4; HH.sq.v -= 4; words(); poke($('#bub'), 0, d * 3);
+  shelf = n; poseI = (poseI + 2) % HOME_POSES.length; aimBase(); pose(); levels(); jump(.8, .64, { ride: true, dir: d > 0 ? 1 : -1 }); HH.kick.v += 4; HH.sq.v -= 4; words(); poke($('#bub'), 0, d * 3);
 }
-function flyTo(n) { const d = Math.sign(near(0, (n - sys) / 19 * 6.28319)) || 1; sys = (n + 19) % 19; aimBase(); jump(1.35, .56); lookX = d; words(); poke($('#sys'), d * 4); }
+function flyTo(n) { const d = Math.sign(near(0, (n - sys) / 19 * 6.28319)) || 1; sys = (n + 19) % 19; aimBase(); jump(1.5, .56, { dir: d }); words(); poke($('#sys'), d * 4); }
 function openSystem() { sysList = list(gamesIn(PX.systems[sys]), 1); if (RED) sysList.lev.set(0); poseI = 0; go('system', 'system'); }
 function play() { if (!PX.auto && held(game())) return; playT = 0; playM = null; $('#start').innerHTML = `Starting<h1>${game().title}</h1>`; J.jaw.v += 6; words(); }
-let playM = null;
+let playM = null, away = 0; // away: how far the thing on an islet has made room for the shark in front
 function endPlay() { playT = -1; show('#start', false); HH.m = handTarget(); HH.p = 1; pose(); words(); }
 function endIntro() { introT = INTRO; HH.vis = 1; aimBase(); send(); pose(); if (hop.t < 1 || hop.wait) { hop.wait = 0; hop.t = 1; } Object.assign(me, stand()); words(); }
 function act(a) {
@@ -585,53 +661,78 @@ function limb(a, b, l1, l2, pole, A, B, r) { // two bones from a to b, the joint
   const x = (l1 * l1 - l2 * l2 + D * D) / (2 * D), h = Math.sqrt(Math.max(0, l1 * l1 - x * x)), u = nrm(d), q = nrm(sub(pole, u.map((v) => v * dot(pole, u)))), e = a.map((v, i) => v + u[i] * x + q[i] * h);
   draw(A, aim(a, sub(e, a), q, r)); draw(P.joint, mm(T(...e), S(r))); draw(B, aim(e, sub(b, e), q, r)); return e;
 }
+const ARM = .4; // one bone of an arm; the arm is never drawn longer than reach() allows, the hand lets go instead
+const reach = () => (view === 'details' && !desk() || view === 'systems' && !desk() || inIntro() ? 1.2 : 2.75);
 function shark(t) {
-  const R = mm(T(me.x, me.y, me.z), RY(me.yaw)), idle = RED ? 0 : 1, sit = 1 - J.hold.x, beat = lerp(Math.sin(t * 5.2), Math.sin(t * 1.5) * 2.6, zz) * idle, sq = clamp(J.sq.x + beat * .012, .6, 1.4), w = 1 / Math.sqrt(sq);
-  const B = mm(R, T(0, J.py.x + beat * .018, 0), RY(J.tw.x), RX(J.lean.x), RZ(J.roll.x), S(w, sq, w));
+  const G = mm(T(0, dip.x * .16, 0), body()), R = flip ? mm(G, T(0, .8, 0), RX(flip), T(0, -.8, 0)) : G, turnR = [...R.slice(0, 12), 0, 0, 0, 1], dirR = (v) => tp(turnR, v), j = (k) => lerp(J[k].x, k in AIR ? AIR[k] : 0, k in AIR ? air : 0);
+  const idle = RED ? 0 : 1, sit = 1 - J.hold.x, beat = lerp(Math.sin(t * 5.2), Math.sin(t * 1.5) * 2.6, zz) * idle * (1 - air), sq = clamp(J.sq.x + beat * .012, .6, 1.4), w = 1 / Math.sqrt(sq);
+  const B = mm(R, T(0, J.py.x + beat * .018, 0), RY(J.tw.x * (1 - air)), RX(j('lean')), RZ(J.roll.x * (1 - air)), S(w, sq, w));
   draw(P.body, B);
   // head: looks at you, or for a moment towards the Game you move to
-  const Hd = mm(B, T(0, 1.02, .06), RY(J.hy.x - J.tw.x * .6 + Math.sin(t * .7) * .05 * idle), RX(J.hx.x - .2 + Math.sin(t * 5.2 + .9) * .02 * idle), RZ(J.hz.x)); draw(P.head, Hd);
-  draw(P.jaw, mm(Hd, T(0, -.1, .06), RX(clamp(J.jaw.x, .1, .6)), T(0, .1, -.06)));
+  const Hd = mm(B, T(0, 1.02, .06), RY(J.hy.x - J.tw.x * .6 + Math.sin(t * .7) * .05 * idle), RX(j('hx') - .2 + Math.sin(t * 5.2 + .9) * .02 * idle), RZ(J.hz.x)); draw(P.head, Hd);
+  draw(P.jaw, mm(Hd, T(0, -.1, .06), RX(clamp(J.jaw.x + air * .16, .1, .6)), T(0, .1, -.06)));
   const shut = blink < .11 || zz > .5 ? 1 : 0, px = clamp(lookX * .05, -.045, .045);
   for (const s of [-1, 1]) { const E = mm(Hd, T(s * .385, .25, .56), RY(s * .6), RX(-.3), RZ(s * -.12), S(1.12)); if (shut) { draw(P.lid, E); if (zz > .5) draw(P.pupil, mm(E, T(0, -.05, .1), S(1.5, .3, 1))); } else { draw(P.eye, E); const Q = mm(E, T(px + s * -.018, .005, .05)); draw(P.pupil, Q); draw(P.spark, Q); } }
   // tail: three joints, each a little later than the one before
-  let M = mm(B, T(0, .06, -.28), RY(-.62 + J.tx.x), RX(J.ty.x * .7)); const sw = (k) => Math.sin(t * 2.6 - k * .7) * .3 * idle - J.hy.v * .02;
+  let M = mm(B, T(0, .06, -.28), RY(-.62 + j('tx')), RX(j('ty') * .7)); const sw = (k) => Math.sin(t * 2.6 - k * .7) * .3 * idle * (1 - air * .7) - J.hy.v * .02;
   draw(P.tail1, mul(M, RY(sw(0)))); M = mm(M, RY(sw(0)), T(0, 0, -.46), RY(-.2 + sw(1)), RX(.3)); draw(P.tail2, M); M = mm(M, T(0, 0, -.38), RY(-.2 + sw(2)), RX(.3)); draw(P.tail3, mul(M, S(1.15)));
-  const swing = (k) => sit * Math.sin(t * 2.1 + k) * .13 * idle;
-  for (const [s, k] of [[-1, 'l'], [1, 'r']]) { const hip = tp(B, [s * .22, -.06, .03]), f = tp(R, [J[k + 'x'].x, J[k + 'y'].x + .2 + swing(s) * .5, J[k + 'z'].x + swing(s)]); limb(hip, f, .3, .3, tp(RY(me.yaw), [s * .25, .2, 1]), P.leg, P.leg, 1); draw(P.shoe, mm(T(...f), RY(me.yaw + s * .22), RX(J[k + 'p'].x - swing(s) * 2), S(1.12))); }
+  const swing = (k) => sit * Math.sin(t * 2.1 + k) * .13 * idle * (1 - air);
+  for (const [s, k] of [[-1, 'l'], [1, 'r']]) { const hip = tp(B, [s * .22, -.06, .03]), f = tp(R, [j(k + 'x'), j(k + 'y') + .2 + swing(s) * .5, j(k + 'z') + swing(s)]); limb(hip, f, .3, .3, dirR([s * .25, .2, 1]), P.leg, P.leg, 1); draw(P.shoe, mm(T(...f), turnR, RY(s * .22), RX(j(k + 'p') - swing(s) * 2), S(1.12))); }
   // arms: the left one waves now and then, the right one goes to the handheld
-  const wv = waveT < 1.6 ? Math.sin(waveT / 1.6 * Math.PI) : 0;
-  const free = tp(R, [J.ax.x, lerp(J.ay.x, 2.05, wv) + beat * .02, J.az.x]); free[0] += Math.sin(waveT * 13) * .13 * wv;
-  arm(-1, free, P.hand, B, R);
-  const bot = mm(HH.m, RX(-HH.open.x), T(0, -.6, 0)), sc = len(bot.slice(0, 3)), grip = mm(bot, S(Math.min(1, .62 / sc) / (sc > 1 ? sc : 1) * (sc < .9 ? 1 / (.62 + .38 * sc) : 1))), rest = tp(R, [.78, .6 - sit * .02, .1]);
-  const h = J.hold.x;
-  if (h > .5 && HH.vis > .3) { const gm = mm(bot, S(1.02)), wr = tp(gm, [.02, -.2, -.24]); arm(1, wr, null, B, R); draw(P.grip, gm); } else arm(1, h > .02 && HH.vis > .3 ? rest.map((v, i) => lerp(v, tp(bot, [0, -.2, -.24])[i], h)) : rest, P.hand, B, R);
+  const wv = waveT < 1.6 ? Math.sin(waveT / 1.6 * Math.PI) * (1 - air) : 0;
+  const free = tp(R, [j('ax'), lerp(j('ay'), 2.05, wv) + beat * .02, j('az')]); free[0] += Math.sin(waveT * 13) * .13 * wv;
+  arm(-1, free, P.hand, B, dirR, 1.1);
+  const bot = mm(HH.m, RX(-HH.open.x), T(0, -.6, 0)), gm = mm(bot, S(1.02)), wr = tp(gm, [.02, -.2, -.24]), sh = tp(B, [.37, .6, .02]), h = J.hold.x, there = h > .02 && HH.vis > .3, size = len(bot.slice(0, 3)) * 1.7;
+  const far = len(sub(wr, sh)), can = h > .5 && HH.vis > .3 && far <= reach() && !(hop.free && hop.t < 1 && air > .05); grab = !can ? 0 : RED ? 1 : Math.min(1, grab + DT / .13);
+  if (grab === 1) { handBig = size; arm(1, wr, null, B, dirR, 9); draw(P.grip, gm); }
+  else { // free: at rest, in the air, or on its way back to the handheld
+    handBig = RED ? 1 : 1 + (handBig - 1) * .86; const rest = tp(R, [.78, .6 - sit * .02, .1]), to = there ? rest.map((v, i) => lerp(v, wr[i], h)) : rest, fly = tp(R, [AIR.bx || .8, AIR.by || .6, AIR.bz || 0]);
+    arm(1, hop.free ? to.map((v, i) => lerp(v, fly[i], air)) : to, P.hand, B, dirR, Math.max(1, lerp(1, far, grab * grab)), Math.max(1, handBig, lerp(1, size, grab)));
+  }
 }
-function arm(s, to, hand, B, R) {
-  const sh = tp(B, [s * .37, .6, .02]), e = limb(sh, to, .36, .36, tp(RY(me.yaw), [s * .6, -1, -.4]), P.arm, P.fore, 1); draw(P.joint, mm(T(...sh), S(1.15)));
-  const d = nrm(sub(to, e)), f = tp(RY(me.yaw), [0, 0, 1]); draw(P.strap, aim(add(to, d, hand ? -.1 : -.16), d, f)); if (hand) draw(hand, aim(add(to, d, -.03), d, f, s));
+function arm(s, to, hand, B, dirR, max, size = 1) {
+  const sh = tp(B, [s * .37, .6, .02]), way = sub(to, sh), D = len(way); if (D > max) to = add(sh, way, max / D);
+  const e = limb(sh, to, ARM, ARM, dirR([s * .6, -1, -.4]), P.arm, P.fore, 1); draw(P.joint, mm(T(...sh), S(1.15)));
+  const d = nrm(sub(to, e)), f = dirR([0, 0, 1]); draw(P.strap, aim(add(to, d, hand ? -.1 : -.16), d, f)); if (hand) draw(hand, mul(aim(add(to, d, -.03), d, f, s), S(size)));
 }
+
+// ---- the old world round the shark: plants on the shelves' islands, swimmers in the water, fliers in the sky -----------------------------
+const PLANTS = [['cycad', -2.55, -1.35, 1.05, .4], ['fern', -1.75, -2.3, .85, 1.2], ['reeds', 2.5, -1.5, 1, .2], ['rock', 2.0, -2.25, .9, .35], ['fern', 2.75, -.5, .6, 2]];
+const grown = tiers.map((_, i) => new Spring(i ? 0 : 1, 1.3, .55)); // plants sprout on the island the shark comes to, and make room on the one it leaves
+let hush = 0; // 1 = a screen with words covers the left side: the palm, the fern and the swimmer there go away
+function life(t, dt) {
+  hush = RED ? +desk() : PX.follow(hush, +desk(), 7, dt);
+  const flat = (p) => mm(T(p.x, p.y, p.z), RY(p.yaw));
+  tiers.forEach((q, i) => { grown[i].to = i === shelf && place() === q ? 1 : 0; const g = Math.max(0, grown[i].step(dt)); if (g < .02) return; const h = g * (1 - hush);
+    PLANTS.forEach(([k, x, z, s, r], n) => (n > 1 ? g : h) > .02 && draw(P[k], mm(flat(q), T(x, 0, z), RY(r + i), S(s * Math.min(1, n > 1 ? g : h), s * (n > 1 ? g : h) * (1 + Math.sin(t * 1.3 + n) * .012), s * Math.min(1, n > 1 ? g : h))), .2));
+    const a = t * .16 + i * 2 + .9, w = Math.sin(t * 9) * .05; draw(P.trilo, mm(flat(q), T(Math.sin(a) * 2.72, 0, Math.cos(a) * 2.72), RY(a + 1.571 + w), S(.62 * g)), .2);
+    if (i < 3) swimmer(mm(flat(q), T(-4.7 + Math.sin(t * .21) * .5, -.62 - (1 - Math.min(1, h)) * 3, -4.6), RY(1.15 + Math.sin(t * .21 + 1.6) * .3), S(.95)), t + i * 2); });
+  if (base0.y < SEAY + 9 || view === 'systems') for (const [k, s, h] of [[0, 1.05, 7.4], [2.4, .72, 8.6], [4.4, .85, 6.2]]) { const a = t * .07 + k; swimmer(mm(T(RC[0] + Math.sin(a) * h, SEAY - .1, RC[2] + Math.cos(a) * h), RY(a + 1.571), S(s)), t + k * 3); }
+  for (let i = 0; i < 7; i++) { // fliers, always at the same distance, so some are in every view
+    const a = -.75 + i * .9 + t * (.045 + (i % 3) * .008), y = 3.6 + (i * 1.7) % 3.1 + Math.sin(t * .5 + i) * .3, d = 14 + (i % 3) * 2.2, up = Math.sin(t * .37 + i * 1.9) > .1, f = up ? Math.sin(t * 5.5 + i) * .5 : .12 + Math.sin(t * 1.2 + i) * .05, B = mm(T(base0.x + Math.sin(a) * d, base0.y + y, base0.z - Math.cos(a) * d), RY(1.571 - a + .25), RZ(-.16), S(.95));
+    const far = [...tint[1], .42]; draw(P.ptero, B, .05, far); for (const s of [1, -1]) { const w = mm(B, S(s, 1, 1), T(.08, .05, 0), RZ(f)); draw(P.wing, w, .05, far); draw(P.tip, mm(w, T(.95, 0, 0), RZ(up ? Math.sin(t * 5.5 + i - .9) * .55 : -.1)), .05, far); } }
+}
+function swimmer(m, t) { const b = mm(m, T(0, Math.sin(t * .9) * .07, 0), RX(Math.sin(t * .9 + 1) * .04)); draw(P.plesio, b, .2); draw(P.neck, mm(b, T(0, 0, .85), RY(Math.sin(t * .43) * .35), RX(Math.sin(t * .6) * .07), T(0, 0, -.85)), .2); }
 
 // ---- one frame -------------------------------------------------------------------------------------------------------------------
 const isBuf = new Float32Array(80), v3 = (l, a) => gl.uniform3f(l, a[0], a[1], a[2]);
 function frame(dt, t) {
-  now = RED ? 0 : t; if (!ready) return;
+  DT = dt; now = RED ? 0 : t; if (!ready) return;
   if (inIntro()) intro(dt); else introT += dt;
   if (playT >= 0) playT += dt;
-  if (hop.b && hop.t < 1) { const k = Math.min(1, hop.t + dt / hop.dur), e = k * k * (3 - 2 * k); for (const q in base) { const [a, b] = hop.b[q]; base[q].set(lerp(a, b, e)); base[q].to = b; } }
-  for (const k in base) base0[k] = base[k].step(dt); cam.forEach((c) => c.step(dt)); for (const k in J) J[k].step(dt); HH.open.step(dt); HH.kick.step(dt); HH.sq.step(dt); HH.sig += dt;
+  if (hop.b && hop.t < 1) { const k = flight(Math.min(1, hop.t + dt / hop.dur)), e = k * k * (3 - 2 * k); for (const q in base) { const [a, b] = hop.b[q]; base[q].set(q === 'y' ? rideY(a, b, e) : lerp(a, b, e)); base[q].to = b; } }
+  for (const k in base) base0[k] = base[k].step(dt); cam.forEach((c) => c.step(dt)); for (const k in J) J[k].step(dt); HH.open.step(dt); HH.kick.step(dt); HH.sq.step(dt); HH.sig += dt; turn.step(dt); dip.step(dt);
   for (const l of [...lists, sysList, oldList]) if (l) { l.o.forEach((o) => o.step(dt)); l.lev.step(dt); }
   blink -= dt; if (blink < 0) blink = RED ? 9e9 : 1.6 + Math.random() * 3; if (RED) blink = 9; waveT += dt; if ((wave -= dt) < 0 && !RED) { wave = 9 + Math.random() * 7; if (view !== 'details' && !desk()) waveT = 0; } lookX = PX.follow(lookX, 0, 1.6, dt);
   // the hop
-  if (hop.t < 1 && !hop.wait) { hop.t = Math.min(1, hop.t + dt / hop.dur); const k = hop.t, e = k * k * (3 - 2 * k), a = hop.from, b = hop.to; for (const q of ['x', 'y', 'z', 'yaw']) me[q] = lerp(a[q], b[q], e); me.y += 4 * k * (1 - k) * hop.h + 0; if (k < .85) { J.ly.x = Math.max(J.ly.x, .16 * Math.sin(k * 3.1)); J.lz.x = lerp(J.lz.x, -.25, dt * 6); J.rz.x = lerp(J.rz.x, .3, dt * 6); }
-    if (k === 1) { J.sq.v -= 6.5; J.py.v -= 3; J.jaw.v += 3; HH.kick.v += .8; view === 'details' ? burst(me.x, me.y - .1, me.z, 14, 2.1, C.white) : burst(me.x, me.y, me.z, 12, 1.7, C.white); } }
+  if (hop.t < 1 && !hop.wait) leap(dt);
   else if (!hop.wait && !inIntro()) Object.assign(me, stand());
   // colours of the light and the floor
   ev.x = RED ? +dark() : PX.follow(ev.x, +dark(), 3, dt); const wi = view === 'systems' || root === 'system' ? 4 : shelf; tint.forEach((c, i) => { const w = tone(wi, i); c.forEach((v, j) => (c[j] = RED ? w[j] : PX.follow(v, w[j], 3.2, dt))); });
 
   const c = cam.map((s) => s.x), B0 = fm(base0), CM = mul(B0, camM(c)), V = rigidInv(CM), eye = [CM[12], CM[13], CM[14]], VPl = mul(projLow, V), VPf = mul(projFull, V), hold = mul(B0, camM(CAM.home));
   // the handheld
-  HH.p = Math.min(1, HH.p + dt / .62); const pe = back(HH.p); let hm = lerpM(HH.from, handTarget(), HH.p < 1 ? pe : 1);
+  HH.p = Math.min(1, HH.p + dt / .62); const pe = back(HH.p); let hm = lerpM(mul(fm(base0), HH.from), handTarget(), HH.p < 1 ? pe : 1);
   if (HH.vis < 1) hm = mul(hm, S(Math.max(.001, HH.vis)));
   HH.m = hm; if (playT >= 0) hm = HH.m = thrown(dt, CM, hm);
   const sq = HH.sq.x, HM = mm(hm, T(0, .7, 0), RY(HH.kick.x * .5), RZ(-HH.kick.x * .12), S(1 / Math.sqrt(sq), sq, 1), T(0, -.7, 0), T(0, RED || view === 'details' ? 0 : Math.sin(t * 2.6) * .012, 0));
@@ -639,20 +740,22 @@ function frame(dt, t) {
   draw(P.top, HM, 1); draw(P.bot, mul(HM, RX(-HH.open.x)), 1);
   if (HH.sig < .5 && !RED && view !== 'systems') { const k = HH.sig / .5; draw(P.wave, mm(HM, T(HH.dir * (.62 + k * .12), 1.25, 0), RY(HH.dir > 0 ? 0 : Math.PI), S(.35 + k * .55)), 1); }
   for (const b of bits) if (b.t < .55) { b.t += dt; b.vy -= 9 * dt; b.x += b.vx * dt; b.y += b.vy * dt; b.z += b.vz * dt; draw(P.cube, mm(T(b.x, b.y, b.z), RY(b.t * 6), S(b.k * (1 - b.t / .55))), .05, [...b.col, 1]); }
+  if (!inIntro() || introT > .9) life(now, dt);
   if (inIntro() && introT > .9) letters(CM);
   zz = RED ? +asleep() : PX.follow(zz, +asleep(), 4, dt); if (zz > .5) for (let i = 0; i < 3; i++) { const k = RED ? .3 + i * .25 : (t * .28 + i / 3) % 1; draw(LET.Z, mm(T(me.x, me.y, me.z), RY(me.yaw), T(-.15 - k * .55 + Math.sin(k * 9) * .08, 1.7 + k * 1.5, .5), RZ(.2 - k * .3), S(.05 * Math.sin(k * 3.1) + .012), T(0, -3.5, 0)), .8); }
 
   gl.bindFramebuffer(gl.FRAMEBUFFER, low.f); gl.viewport(0, 0, LW, LH); gl.disable(gl.BLEND); gl.depthMask(true); gl.clearStencil(0); gl.clear(gl.DEPTH_BUFFER_BIT | gl.STENCIL_BUFFER_BIT);
   gl.disable(gl.DEPTH_TEST); gl.bindVertexArray(none); gl.useProgram(sky.p); gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, texSky);
-  gl.uniformMatrix3fv(sky.u.uR, false, [CM[0], CM[1], CM[2], CM[4], CM[5], CM[6], CM[8], CM[9], CM[10]]); gl.uniform4f(sky.u.uF, W / PXS / 2, H / PXS / 2, F * U / PXS, 0); v3(sky.u.uS0, tint[0]); v3(sky.u.uS1, tint[1]); v3(sky.u.uS2, tint[2]); v3(sky.u.uCl, mix(W1, mix(tint[1], tint[2], .75), ev.x)); v3(sky.u.uCo, mix(W1, mix(tint[2], W1, .12), ev.x)); gl.uniform1f(sky.u.uE, ev.x); gl.uniform1f(sky.u.uMo, moon = RED ? (desk() ? .05 : -.0555) : PX.follow(moon, desk() ? .05 : -.0555, 3.5, dt)); gl.uniform1f(sky.u.uT, now); gl.drawArrays(gl.TRIANGLES, 0, 3);
+  gl.uniformMatrix3fv(sky.u.uR, false, [CM[0], CM[1], CM[2], CM[4], CM[5], CM[6], CM[8], CM[9], CM[10]]); gl.uniform4f(sky.u.uF, W / PXS / 2, H / PXS / 2, F * U / PXS, 0); v3(sky.u.uS0, tint[0]); v3(sky.u.uS1, tint[1]); v3(sky.u.uS2, tint[2]); v3(sky.u.uCl, mix(W1, mix(tint[1], tint[2], .75), ev.x)); v3(sky.u.uCo, mix(W1, mix(tint[2], W1, .12), ev.x)); gl.uniform1f(sky.u.uE, ev.x); gl.uniform1f(sky.u.uMo, moon = RED ? (desk() ? .05 : -.045) : PX.follow(moon, desk() ? .05 : -.045, 3.5, dt)); gl.uniform1f(sky.u.uT, now); gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, texLand); gl.activeTexture(gl.TEXTURE0); gl.uniform1i(sky.u.uG, 1); gl.uniform1f(sky.u.uQ, desk() ? .66 : view === 'systems' ? .4 : view === 'details' ? 0 : .185); gl.uniform3fv(sky.u.uV, VOLC.flat());
+  v3(sky.u.uLd, mix(mix(tint[1], [.36, .36, .74], .4), mix(tint[0], [.10, .05, .22], .6), ev.x)); v3(sky.u.uLl, mix(mix(tint[1], [.62, .56, .86], .4), mix(tint[1], [.16, .08, .30], .6), ev.x)); v3(sky.u.uSm, mix(mix(tint[1], [.95, .93, 1], .72), mix(tint[1], [.42, .30, .52], .6), ev.x)); gl.drawArrays(gl.TRIANGLES, 0, 3);
   gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LEQUAL); gl.bindVertexArray(vao); gl.useProgram(world.p); const u = world.u, L = tp(RY(base0.yaw + c[0]), nrm([-.5, .78, .5]));
   gl.uniformMatrix4fv(u.uVP, false, VPl); v3(u.uEye, eye); v3(u.uL, L); v3(u.uHaze, tint[2]); v3(u.uSea, tint[5]); v3(u.uWh, mix(W1, [.60, .68, .96], ev.x)); v3(u.uFo, mix(W1, [.52, .97, 1], ev.x)); v3(u.uAm, mix(W1, [.86, .76, .96], ev.x)); gl.uniform1f(u.uT, now); gl.uniform1f(u.uSh, 0); gl.uniform4f(u.uTint, 0, 0, 0, 0); gl.uniform1f(u.uId, 0);
   const put3 = (p, m) => { gl.uniformMatrix4fv(u.uW, false, m); gl.drawArrays(gl.TRIANGLES, p[0], p[1]); }, isl = (q, a, b, m) => { gl.uniform4f(u.uI, q.x, q.y, q.z, q.r); v3(u.uA, a); v3(u.uB, b); put3(P.isle, m); };
-  const lowDown = base0.y < SEAY + 9 || view === 'systems', rise = inIntro() ? (1 - back((introT - .1) / .85)) * -2.4 : 0;
+  away = RED ? +(view !== 'systems') : PX.follow(away, +(view !== 'systems'), 6, dt); const lowDown = base0.y < SEAY + 9 || view === 'systems', rise = inIntro() ? (1 - back((introT - .1) / .85)) * -2.4 : 0;
   tiers.forEach((q, i) => { if (Math.abs(q.y - base0.y) > 9) return; const mine = i === shelf && root === 'home' && view !== 'systems'; isl({ ...q, y: q.y + rise }, mine ? tint[3] : tone(i, 3), mine ? tint[4] : tone(i, 4), mm(T(q.x, q.y + rise, q.z), S(q.r, 1, q.r))); if (i < 3) { gl.uniform4f(u.uI, q.x, q.y - .45, q.z, 7.4); put3(P.fall, mm(T(q.x, q.y - .5, q.z), S(7.3, 12, 7.3))); } });
-  if (lowDown) isles.forEach((q, i) => { isl(q, mix(q.a, q.ea, ev.x), mix(q.b, q.eb, ev.x), mm(T(q.x, q.y, q.z), S(q.r, 1, q.r))); const hopk = i === sys && view === 'systems' ? Math.max(0, Math.sin(now * 2.6)) * .05 : 0; if (i !== sys || view !== 'details' && !desk()) put3(OBJ[i], mm(T(q.x, q.y + hopk, q.z), RY(q.yaw + .12), T(-.72, 0, -.35), S(1.18))); });
+  if (lowDown) isles.forEach((q0, i) => { const q = i === sys ? { ...q0, y: q0.y + dip.x * .16 } : q0; isl(q, mix(q.a, q.ea, ev.x), mix(q.b, q.eb, ev.x), mm(T(q.x, q.y, q.z), S(q.r, 1, q.r))); const hopk = i === sys && view === 'systems' ? Math.max(0, Math.sin(now * 2.6)) * .05 : 0; if (i !== sys || view !== 'details' && !desk()) put3(OBJ[i], mm(T(q.x, q.y + hopk, q.z), RY(q.yaw + .12), T(-.72 - away * .5, 0, -.35 - away * .55), S(1.18 - away * .12))); });
   // shadow of the shark on the island it is over
-  const pl = place(), fy = pl.y + .012; if (me.y - fy < 6 && rise === 0) {
+  const pl = place(), fy = pl.y + .012 + dip.x * .16; if (me.y - fy < 6 && rise === 0) {
     gl.enable(gl.BLEND); gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ZERO, gl.ONE); gl.enable(gl.STENCIL_TEST); gl.stencilFunc(gl.EQUAL, 0, 255); gl.stencilOp(gl.KEEP, gl.KEEP, gl.INCR); gl.depthMask(false); gl.uniform1f(u.uSh, 1); gl.uniform4f(u.uI, pl.x, pl.y, pl.z, pl.r); v3(u.uB, root === 'home' && view !== 'systems' ? tint[4] : isles[sys].b);
     const kx = -L[0] / L[1], kz = -L[2] / L[1], sm = [1, 0, 0, 0, kx, 0, kz, 0, 0, 0, 1, 0, -kx * fy, fy, -kz * fy, 1]; for (let i = 0; i < nShark + (view === 'details' ? 2 : 0); i++) put3(DL[i][0], mul(sm, DL[i][1]));
     gl.disable(gl.STENCIL_TEST); gl.disable(gl.BLEND); gl.depthMask(true); gl.uniform1f(u.uSh, 0); }
@@ -674,7 +777,7 @@ function frame(dt, t) {
   else if (HH.vis > .5) for (const l of new Set([...lists, sysList, oldList])) { if (!l || Math.abs(l.lev.x) > .97) continue; const lv = l.lev.x, act1 = l === cur() && view !== 'systems';
     l.games.forEach((g, k) => { const o = l.o[k].x; if (o < -3.4 || o > 5) return; const nearS = 1 - clamp(Math.abs(o), 0, 1), bob = RED ? 0 : Math.sin(t * 1.5 + k * 1.3) * 6;
       const away = view === 'details' && act1 && k !== l.idx ? 1 : 0, sh = (l.fade = PX.follow(l.fade || 0, view === 'details' && root !== 'none' ? 1 : 0, 9 / l.games.length, dt)); if (away && (RED || sh > .9)) return;
-      let m = cardM(o, bob, hold, scr); const lift = lv * -5.2 * (.55 + .45 * smooth(0, 1, Math.abs(lv))) + (1 - nearS) * sh * 7; if (Math.abs(lift) > .001) m = mul(T(0, lift, 0), m);
+      let m = cardM(o, bob, hold, scr); const lift = lv * -5.2 * (.55 + .45 * smooth(0, 1, Math.abs(lv))) + (1 - nearS) * sh * 7; if (Math.abs(lift) > .001) { const up = nrm(HM.slice(4, 7)), n = nearS * nearS; m = mul(T(up[0] * lift * n, lift * lerp(1, up[1], n), up[2] * lift * n), m); } // along the handheld's own screen, or it would cut through it
       all.push({ g, m, o, d: k - l.idx, a: act1, z: dot([m[12] - eye[0], m[13] - eye[1], m[14] - eye[2]], [-CM[8], -CM[9], -CM[10]]) }); }); }
   if (!(playT >= .95 && playT < 2.1)) for (const q of all.sort((a, b) => b.z - a.z)) { if (q.z < .2) continue; if (!texOf[q.g.id]) { loadCover(q.g); continue; } gl.bindTexture(gl.TEXTURE_2D, texOf[q.g.id]); gl.uniformMatrix4fv(card.u.uM, false, q.m); gl.uniform1f(card.u.uB, .022 * clamp(Math.abs(q.o) * 3, 0, 1)); gl.uniform1f(card.u.uA, 1); gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
     if (q.a) quads.unshift({ d: q.d, p: [[-.5, -.5], [.5, -.5], [.5, .5], [-.5, .5]].map(([x, y]) => spot(VPf, tp(q.m, [x, y, 0]))) }); }
@@ -685,7 +788,7 @@ function frame(dt, t) {
 const spot = (vp, p) => { const w = vp[3] * p[0] + vp[7] * p[1] + vp[11] * p[2] + vp[15], q = tp(vp, p); return [(q[0] / w * .5 + .5) * innerWidth, (.5 - q[1] / w * .5) * innerHeight, w]; };
 function names(vp) { // the names of the islets left and right
   spots = []; const x0 = innerWidth / 2 - 960 * PX.u, y0 = innerHeight / 2 - 540 * PX.u;
-  tags.forEach((e, i) => { const d = ((i - sys + 28) % 19) - 9, on = view === 'systems' && playT < 0 && !desk() && Math.abs(d) <= 2; e.style.visibility = on && d ? 'visible' : 'hidden'; if (!on) return;
+  tags.forEach((e, i) => { const d = ((i - sys + 28) % 19) - 9, on = view === 'systems' && playT < 0 && !desk() && Math.abs(d) <= 2 && !(hop.b && hop.t < .85); e.style.visibility = on && d ? 'visible' : 'hidden'; if (!on) return;
     const q = isles[i], [x, y] = spot(vp, tp(fm(q), [0, 0, 1.75])), [cx, cy, w] = spot(vp, tp(fm(q), [0, .6, 0])); spots.push({ d, x: cx, y: cy, r: 1.9 * F * PX.u / w }); if (d) e.style.transform = `translate(${x - x0}px,${y - y0 + 26 * PX.u}px) translateX(-50%)`; });
 }
 
@@ -697,8 +800,8 @@ function intro(dt) {
   if (hit(1.3)) { J.ax.to = -.95; J.ay.to = 1.9; }
   if (hit(1.9)) waveT = 0;
   if (hit(2.45)) { aimBase(); CAM.home.forEach((v, i) => (cam[i].to = v)); }
-  if (hit(2.6)) { HH.vis = 1; HH.from = mul(HH.m, S(.02)); words(); }
-  if (introT >= INTRO) { hop.wait = 0; hop.t = 1; aimBase(); HH.from = HH.m; HH.p = 0; pose(); jump(.5, .4); words(); }
+  if (hit(2.6)) { HH.vis = 1; HH.from = mul(rigidInv(fm(base0)), mul(HH.m, S(.02))); words(); }
+  if (introT >= INTRO) { hop.wait = 0; hop.t = 1; aimBase(); send(); pose(); jump(.5, .4); words(); }
 }
 function letters(CM) {
   const s = 1500 / WW, out = smooth(2.42, 2.75, introT); WORD.forEach((l, i) => {
@@ -720,7 +823,7 @@ function starting() {
 }
 
 Promise.all([document.fonts.load('800 40px Rounded'), document.fonts.load('600 40px Gabarito'), loadCovers(), new Promise((r) => addEventListener('load', r))]).then(() => {
-  for (const k in base) base[k].set(place()[k]); camOf().forEach((v, i) => cam[i].set(v)); levels(); lists.forEach((l) => l.lev.set(l.lev.to)); if (PX.skipIntro) pose(); for (const k in J) J[k].set(J[k].to); Object.assign(base0, place()); Object.assign(me, stand()); HH.open.set(HH.open.to); HH.m = HH.from = handTarget(); ready = true; words();
+  for (const k in base) base[k].set(place()[k]); camOf().forEach((v, i) => cam[i].set(v)); levels(); lists.forEach((l) => l.lev.set(l.lev.to)); if (PX.skipIntro) pose(); for (const k in J) J[k].set(J[k].to); Object.assign(base0, place()); Object.assign(me, stand()); HH.open.set(HH.open.to); HH.m = handTarget(); send(); HH.p = 1; ready = true; words();
 });
 PX.loop(frame);
 </script>
