@@ -55,6 +55,7 @@ Two people use Panthalassa:
 **US-9 Understand empty Shelves.** As a new player, I want empty Shelves to tell me how to fill them, so the screen isn't confusing on day one.
 - An empty Favorites Shelf shows "Press Y on a game to add a favorite", or the equivalent for the current button style.
 - An empty Continue playing Shelf says it fills as I play.
+- With no Games at all, Home tells me where to put them, and can look again or show me the folders.
 - *Covers FR-HOME-5*
 
 **US-46 Home my way.** As a player, I want to choose which Shelves Home shows and in what order, so it shows what I care about first.

@@ -267,8 +267,16 @@ pub struct Scene {
     view: View,
     /// The shark sits at the water's edge, with the chosen Game standing next to it.
     seated: bool,
+    /// What the handheld shows while a list or a grid lies over the left of the picture; the shark
+    /// is then at the right.
+    desk: Option<u64>,
+    asleep: bool,
+    /// How far the Zs of its sleep have come.
+    snore: f32,
     /// How far the other covers are out of the way of the Game it sits next to.
     cleared: f32,
+    /// How far what grows at the left has made room for a list or a grid.
+    hush: f32,
     rows: Vec<Row>,
     shelf: usize,
     /// The chosen System.
@@ -313,6 +321,9 @@ const SYSTEMS_LENS: [f32; 5] = [0.0, 0.1, 3.1, 8.9, -0.13];
 
 /// The way round the island to where the shark sits, seen from its middle.
 const SEAT: f32 = -0.75;
+
+/// The camera beside a list or a grid.
+const DESK: [f32; 5] = [0.0, -2.62, 2.42, 7.0, -0.105];
 
 /// The camera on the shark sitting on an island of this `radius`.
 fn seat_lens(radius: f32) -> [f32; 5] {
@@ -407,7 +418,11 @@ impl Scene {
         Scene {
             view: View::Home,
             seated: false,
+            desk: None,
+            asleep: false,
+            snore: 0.0,
             cleared: 0.0,
+            hush: 0.0,
             shelf: 0,
             system: 0,
             console: None,
@@ -585,6 +600,9 @@ impl Scene {
 
     /// Where the shark stands or sits there.
     fn standing(&self) -> Place {
+        if self.desk.is_some() {
+            return stand(&self.place());
+        }
         if self.seated {
             let on = self.place();
             let edge = mul(&on.matrix(), &turn_y(SEAT));
@@ -613,6 +631,7 @@ impl Scene {
             s.to = to;
         }
         let lens = match self.view {
+            _ if self.desk.is_some() => DESK,
             _ if self.seated => seat_lens(self.radius()),
             View::Home | View::Console => HOME,
             View::Systems => SYSTEMS_LENS,
@@ -622,16 +641,80 @@ impl Scene {
         }
     }
 
+    /// Turns the picture so that a list or a grid has room at the left, on the island where the shark
+    /// is, with `cover` on the handheld.
+    pub fn show_desk(&mut self, cover: u64) {
+        let shown = self.desk.replace(cover);
+        if shown.is_none() {
+            self.aim();
+            self.hand_over();
+            self.shark.take_stance(Stance::Desk, false);
+            self.step_aside();
+        } else if shown != Some(cover) {
+            self.shark.nudge(1.0);
+        }
+    }
+
+    /// The handheld shows something else about what is chosen at the desk.
+    pub fn nudge(&mut self) {
+        self.shark.nudge(1.0);
+    }
+
+    /// Where the shark is: on a Shelf's island or a System's.
+    pub fn seat(&self) -> Seat {
+        match self.view {
+            View::Home => Seat::Shelf(self.shelf),
+            View::Systems | View::Console => Seat::System(self.system),
+        }
+    }
+
+    /// Has the shark at the desk look at what is chosen there, at (`x`, `y`) of the picture: 0 to 1
+    /// from the left and the top.
+    pub fn watch(&mut self, x: f32, y: f32) {
+        if self.desk.is_some() {
+            self.shark.watch(x, y);
+        }
+    }
+
+    /// The shark sleeps while a Game waits.
+    pub fn sleep(&mut self, asleep: bool) {
+        self.asleep = asleep;
+        self.shark.sleep(asleep);
+    }
+
+    /// The handheld sets off from where it is, seen from the place the camera goes with.
+    fn hand_over(&mut self) {
+        self.hand_from = mul(&rigid_inverse(&self.base().matrix()), &self.hand);
+        self.hand_way = 0.0;
+    }
+
+    /// A small jump to where the shark stands now, if it isn't there.
+    fn step_aside(&mut self) {
+        let (to, me) = (self.standing(), self.shark.at());
+        if len(sub(to.at, me.at)) < 0.05 && !self.shark.is_jumping() {
+            return;
+        }
+        let leap = Leap {
+            dur: 0.6,
+            height: 0.7,
+            dir: 0.0,
+            ride: None,
+            bend: [0.0; 3],
+            flip: false,
+            pocket: false,
+        };
+        self.shark.jump(to, leap, self.still);
+    }
+
     /// Goes to another view: between Home and the Systems with a somersault, the camera along with
     /// the shark; on a System's islet with a hop; to and from the seat with a leap past the handheld.
     fn go(&mut self, view: View, seated: bool) {
         let from = std::mem::replace(&mut self.view, view);
         let was_seated = std::mem::replace(&mut self.seated, seated);
+        let was_at_desk = self.desk.take().is_some();
         self.set_levels();
         self.aim();
-        // It sets off from where it is, seen from the place the camera goes with.
-        self.hand_from = mul(&rigid_inverse(&self.base().matrix()), &self.hand);
-        self.hand_way = 0.0;
+        self.hand_over();
         let first = view == View::Console && !seated && !was_seated;
         self.shark.take_stance(self.stance(), first);
         let far = (from == View::Home) != (view == View::Home);
@@ -646,6 +729,9 @@ impl Scene {
                 flip: true,
                 pocket: false,
             }
+        } else if was_at_desk {
+            self.step_aside();
+            return self.put_console_away();
         } else if seated || was_seated {
             let bend = if seated {
                 // The shark goes first, in front of the handheld, or it would go through it.
@@ -675,7 +761,12 @@ impl Scene {
             }
         };
         self.shark.jump(self.standing(), leap, self.still);
-        if view != View::Console
+        self.put_console_away();
+    }
+
+    /// Away from its System, the row of its Games leaves.
+    fn put_console_away(&mut self) {
+        if self.view != View::Console
             && let Some(mut row) = self.console.take()
         {
             row.level.to = 1.0;
@@ -683,8 +774,19 @@ impl Scene {
         }
     }
 
+    /// Whether the picture has room for one cover only: the one on the handheld.
+    fn is_alone(&self) -> bool {
+        self.seated || self.desk.is_some()
+    }
+
+    /// Whether the ring of the Systems is what shows.
+    fn is_on_the_map(&self) -> bool {
+        self.view == View::Systems && self.desk.is_none()
+    }
+
     fn stance(&self) -> Stance {
         match self.view {
+            _ if self.desk.is_some() => Stance::Desk,
             _ if self.seated => Stance::Sit,
             View::Home | View::Console => Stance::Show,
             View::Systems => Stance::Stroll,
@@ -706,7 +808,7 @@ impl Scene {
     /// wherever it is, the short way round the ring.
     pub fn show_systems(&mut self, system: usize) {
         let system = system % SYSTEMS.len();
-        if self.view != View::Systems {
+        if self.view != View::Systems || self.desk.is_some() {
             self.system = system;
             self.go(View::Systems, false);
         } else if system != self.system {
@@ -730,7 +832,7 @@ impl Scene {
     /// Shows the Games of the `system`-th System, as `covers`, with the `chosen`-th on the handheld.
     /// Like [`Scene::show`], it moves to whatever changed.
     pub fn show_console(&mut self, system: usize, covers: &[u64], chosen: usize) {
-        if self.view != View::Console || system != self.system || self.seated {
+        if self.view != View::Console || system != self.system || self.seated || self.desk.is_some() {
             self.system = system % SYSTEMS.len();
             self.go(View::Console, false);
         }
@@ -768,7 +870,7 @@ impl Scene {
         if !there {
             self.console = None;
         }
-        if !there || !self.seated {
+        if !there || !self.seated || self.desk.is_some() {
             self.go(view, true);
         }
         let row = match view {
@@ -801,7 +903,7 @@ impl Scene {
             return;
         }
         let shelf = shelf.min(self.rows.len().saturating_sub(1));
-        if self.view != View::Home || self.seated {
+        if self.view != View::Home || self.seated || self.desk.is_some() {
             self.shelf = shelf;
             self.pocketed_shelf = shelf;
             self.go(View::Home, false);
@@ -827,7 +929,7 @@ impl Scene {
     pub fn settle(&mut self, shelf: usize, chosen: &[usize]) {
         self.shelf = shelf.min(self.rows.len().saturating_sub(1));
         self.pocketed_shelf = self.shelf;
-        (self.view, self.seated) = (View::Home, false);
+        (self.view, self.seated, self.desk) = (View::Home, false, None);
         for (row, &chosen) in self.rows.iter_mut().zip(chosen) {
             row.choose(chosen);
         }
@@ -839,6 +941,8 @@ impl Scene {
         self.set_levels();
         self.aim();
         self.shark = Shark::new(self.standing(), self.stance());
+        self.shark.sleep(self.asleep);
+        self.snore = if self.asleep { 1.0 } else { 0.0 };
         for s in self.base.iter_mut().chain(&mut self.lens) {
             s.set(s.to);
         }
@@ -850,8 +954,9 @@ impl Scene {
             let lives = self.view == View::Home && i == self.shelf;
             grown.set(if lives { 1.0 } else { 0.0 });
         }
-        self.aside = if self.view == View::Systems { 0.0 } else { 1.0 };
-        self.cleared = if self.seated { 1.0 } else { 0.0 };
+        self.aside = if self.is_on_the_map() { 0.0 } else { 1.0 };
+        self.cleared = if self.is_alone() { 1.0 } else { 0.0 };
+        self.hush = if self.desk.is_some() { 1.0 } else { 0.0 };
         self.hand_way = 1.0;
         self.tones = self.wanted_tones();
     }
@@ -898,9 +1003,12 @@ impl Scene {
             grown.to = if lives { 1.0 } else { 0.0 };
             grown.step(dt);
         }
-        let aside = if self.view == View::Systems { 0.0 } else { 1.0 };
+        let aside = if self.is_on_the_map() { 0.0 } else { 1.0 };
         self.aside = follow(self.aside, aside, 6.0, dt);
-        self.cleared = follow(self.cleared, if self.seated { 1.0 } else { 0.0 }, 9.0, dt);
+        self.cleared = follow(self.cleared, if self.is_alone() { 1.0 } else { 0.0 }, 9.0, dt);
+        let hush = if self.desk.is_some() { 1.0 } else { 0.0 };
+        self.hush = follow(self.hush, hush, 7.0, dt);
+        self.snore = follow(self.snore, if self.asleep { 1.0 } else { 0.0 }, 4.0, dt);
         self.hand_way = (self.hand_way + dt / HAND_OVER).min(1.0);
         let evening = if self.is_evening { 1.0 } else { 0.0 };
         self.evening = follow(self.evening, evening, 3.0, dt);
@@ -915,6 +1023,15 @@ impl Scene {
     fn hand(&self, base: &Place, hold: &M4) -> M4 {
         let to = match self.stance() {
             Stance::Show => held(hold),
+            Stance::Desk => mm([
+                camera(base, DESK),
+                on_design(1660.0, 470.0, 4.0 * FURTHER),
+                turn_y(-0.5),
+                turn_x(-0.03),
+                turn_z(0.07),
+                scale(FURTHER),
+                shift(0.0, -0.69, 0.0),
+            ]),
             Stance::Stroll => self.shark.in_hand(),
             Stance::Sit => mm([
                 self.place().matrix(),
@@ -946,9 +1063,10 @@ impl Scene {
         for (i, grown) in self.grown.iter().enumerate() {
             if grown.x > 0.02 {
                 let last = i + 1 == self.rows.len();
-                world::draw_island_life(&mut list, i, last, grown.x, t);
+                world::draw_island_life(&mut list, i, last, grown.x, self.hush, t);
             }
         }
+        self.draw_snore(&mut list, t);
         world::draw_fliers(&mut list, base.at, self.tones[1], t, self.cleared);
         // The Systems are behind the player's back on Home.
         let ring = self.view != View::Home || self.shark.ride(0.0).is_some();
@@ -968,13 +1086,14 @@ impl Scene {
             waters: self.waters(&base, ring),
             shadow: self.shadow(sun),
             words: match self.view {
+                _ if self.desk.is_some() => 0.66,
                 _ if self.seated => 0.0,
                 View::Systems => 0.4,
                 View::Home | View::Console => 0.185,
             },
             near: self.near(),
             // The handheld that stands next to it has a shadow too.
-            shark: drawn.parts + if self.seated { 2 } else { 0 },
+            shark: drawn.parts + if self.stance() == Stance::Sit { 2 } else { 0 },
             cards: self.cards(&camera_now, &hold, &drawn.handheld),
             list,
         }
@@ -1001,16 +1120,38 @@ impl Scene {
         }
     }
 
+    /// Draws the Zs that rise from the sleeping shark.
+    fn draw_snore(&self, list: &mut DrawList, t: f32) {
+        if self.snore < 0.5 {
+            return;
+        }
+        let me = self.shark.at().matrix();
+        for i in 0..3 {
+            let k = if self.still {
+                0.3 + i as f32 * 0.25
+            } else {
+                (t * 0.28 + i as f32 / 3.0).fract()
+            };
+            let z = mm([
+                me,
+                shift(-0.15 - k * 0.55 + (k * 9.0).sin() * 0.08, 1.7 + k * 1.5, 0.5),
+                turn_z(0.2 - k * 0.3),
+                scale(0.17 * (k * 3.1).sin() + 0.04),
+            ]);
+            list.draw(Part::Zed, z, 0.8);
+        }
+    }
+
     /// Draws what stands on the islets: behind the shark, or further aside where it holds up the
     /// System's Games.
     fn draw_relics(&self, list: &mut DrawList, t: f32) {
         let k = self.aside;
         for (i, empty) in self.empty.into_iter().enumerate() {
             // It would be in the handheld's way.
-            if self.seated && i == self.system && self.view == View::Console {
+            if self.is_alone() && i == self.system {
                 continue;
             }
-            let chosen = i == self.system && self.view == View::Systems;
+            let chosen = i == self.system && self.is_on_the_map();
             let hop = if chosen {
                 (t * 2.6).sin().max(0.0) * 0.05
             } else {
@@ -1116,7 +1257,7 @@ impl Scene {
 
     /// The islets close by, once the shark is among them.
     fn near(&self) -> Vec<Near> {
-        if self.view != View::Systems || self.shark.is_riding() {
+        if !self.is_on_the_map() || self.shark.is_riding() {
             return Vec::new();
         }
         let n = SYSTEMS.len() as i32;
@@ -1168,7 +1309,9 @@ impl Scene {
                     continue;
                 }
                 let beside = slot.abs().min(1.0);
-                if self.seated && k != row.chosen && self.cleared > 0.9 {
+                let is_shown = is_on_screen && k == row.chosen;
+                if self.is_alone() && k != row.chosen && self.cleared > 0.9 || self.desk.is_some() && is_shown
+                {
                     continue;
                 }
                 let bob = if self.still {
@@ -1188,6 +1331,11 @@ impl Scene {
                 let border = 0.022 * (slot.abs() * 3.0).min(1.0);
                 cards.push((depth(camera, origin(&at)), Card { cover, at, border }));
             }
+        }
+        if let Some(cover) = self.desk {
+            let at = cover_at(0.0, 0.0, hold, &screen);
+            let border = 0.0;
+            cards.push((depth(camera, origin(&at)), Card { cover, at, border }));
         }
         cards.retain(|(z, _)| *z > 0.2);
         cards.sort_by(|a, b| b.0.total_cmp(&a.0));
@@ -1619,5 +1767,51 @@ mod tests {
             assert!(f.list.draws.iter().flat_map(|d| d.at).all(f32::is_finite), "{i}");
             assert!(f.cards.iter().flat_map(|c| c.at).all(f32::is_finite), "{i}");
         }
+    }
+
+    /// A scene of two Shelves at a desk that shows `cover`, at rest.
+    fn at_desk(cover: u64) -> Scene {
+        let mut s = Scene::new(vec![vec![1, 2, 3], vec![4, 5]], false, false);
+        s.show_desk(cover);
+        s.rest();
+        s
+    }
+
+    #[test]
+    fn beside_a_list_the_handheld_alone_shows_what_is_chosen_at_the_right() {
+        let mut s = at_desk(77);
+        let frame = s.step(0.0);
+        let covers: Vec<u64> = frame.cards.iter().map(|c| c.cover).collect();
+        assert_eq!(covers, [77]);
+        s.show_desk(78);
+        s.rest();
+        let covers: Vec<u64> = s.step(0.0).cards.iter().map(|c| c.cover).collect();
+        assert_eq!(covers, [78]);
+    }
+
+    #[test]
+    fn what_grows_at_the_left_makes_room_for_a_list_and_comes_back() {
+        let mut s = at_desk(77);
+        assert_eq!(s.hush, 1.0);
+        s.show(&[vec![1, 2, 3], vec![4, 5]], 0, &[0, 0]);
+        for _ in 0..180 {
+            s.step(1.0 / 60.0);
+        }
+        assert!(s.hush < 0.01, "{}", s.hush);
+    }
+
+    #[test]
+    fn asleep_the_zs_come_and_awake_they_go() {
+        let mut s = at_desk(77);
+        s.sleep(true);
+        for _ in 0..120 {
+            s.step(1.0 / 60.0);
+        }
+        assert!(s.snore > 0.9, "{}", s.snore);
+        s.sleep(false);
+        for _ in 0..180 {
+            s.step(1.0 / 60.0);
+        }
+        assert!(s.snore < 0.01, "{}", s.snore);
     }
 }

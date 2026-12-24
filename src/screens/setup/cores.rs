@@ -1,39 +1,33 @@
-//! First-run Setup step 4, "Download the Cores", after `screen_setup_cores` in
-//! `design/generate_mockups.py`: one row per ticked Embedded System with its Core's download
+//! First-run Setup step 4, "Download the Cores", one row per ticked Embedded System with its Core's download
 //! state, and a note when a ticked System's Core needs a BIOS. Entering the step queues every
 //! missing Core at once in a [`CoreQueue`], one download at a time; leaving it drops the queue,
 //! which cancels the running download, and coming back queues what is still missing.
 
 use std::path::Path;
 
-use super::{Button, CONTENT_Y, Go, Model, SETUP_W, Step, system_chip, tick};
+use super::{Button, CONTENT_Y, Go, Model, Step, draw_state};
 use crate::cores::{self, BiosRule, CoreInfo};
 use crate::ctx::Ctx;
-use crate::screens::core_queue::{CoreQueue, Job, percent, progress_bar};
+use crate::screens::core_queue::{CoreQueue, Job, percent};
 use crate::screens::home::tilde;
 use crate::systems::System;
+use crate::ui::bay::{Palette, words};
 use crate::ui::cover::ellipsize;
-use crate::ui::gfx::{Align, Gfx, TextStyle};
+use crate::ui::desk;
+use crate::ui::gfx::{Align, Gfx};
 use crate::ui::input::{Action, Input, Pointer};
+use crate::ui::lcd::{Icon, Lcd};
 use crate::ui::nav::Hint;
 use crate::ui::text::Weight;
-use crate::ui::theme::{ACCENT, BG, DIM, LINE, MUTED, SUCCESS, SURFACE, SURFACE2, TEXT, WARN};
-use crate::ui::{M, Rect, W, hit};
+use crate::ui::{Rect, hit};
 
-const ROW_H: f32 = 84.0;
-const PITCH: f32 = 96.0;
-/// The most rows a column holds, so that the BIOS note fits between them and the buttons; more
-/// Systems take a second and a third column.
-const MAX_ROWS: usize = 5;
-const COL_GAP: f32 = 24.0;
-/// The bar's left edge and width in one column.
-const BAR_X: f32 = 520.0;
-const BAR_W: f32 = 440.0;
-/// The bar's left edge in more than one column, where it sits under the state.
-const BAR_X_NARROW: f32 = 366.0;
-const NOTE_H: f32 = 64.0;
-/// From one of the note's lines to the next.
-const NOTE_LINE: f32 = 34.0;
+/// The rows, in two columns.
+const COLS: usize = 2;
+const ROW_H: f32 = 68.0;
+const PITCH: f32 = 77.0;
+const COL_GAP: f32 = 16.0;
+/// From one of the BIOS note's lines to the next.
+const NOTE_LINE: f32 = 30.0;
 
 /// One ticked Embedded System's row.
 struct Row {
@@ -124,82 +118,41 @@ impl Cores {
         Go::Stay
     }
 
-    fn columns(&self) -> usize {
-        self.rows.len().div_ceil(MAX_ROWS).max(1)
-    }
-
     /// How many rows each column holds.
     fn per_col(&self) -> usize {
-        self.rows.len().div_ceil(self.columns())
+        self.rows.len().div_ceil(COLS)
     }
 
-    /// Row `i`'s rectangle, down the columns. Three columns use the screen's whole width.
+    /// Row `i`'s rectangle, down the columns.
     fn rect(&self, i: usize) -> Rect {
-        let columns = self.columns();
         let per_col = self.per_col().max(1);
         let (col, row) = (i / per_col, i % per_col);
-        let all = if columns < 3 { SETUP_W } else { W - 2.0 * M };
-        let w = (all - (columns - 1) as f32 * COL_GAP) / columns as f32;
+        let w = (desk::WIDTH - (COLS - 1) as f32 * COL_GAP) / COLS as f32;
         Rect::new(
-            M + col as f32 * (w + COL_GAP),
+            desk::LEFT + col as f32 * (w + COL_GAP),
             CONTENT_Y + row as f32 * PITCH,
             w,
             ROW_H,
         )
     }
 
-    /// The BIOS note's rectangle under the rows, with `lines` lines.
+    /// Where the BIOS note is under the rows, with `lines` lines.
     fn note_rect(&self, lines: usize) -> Rect {
-        let y = CONTENT_Y + self.per_col() as f32 * PITCH + 20.0;
-        let h = NOTE_H + lines.saturating_sub(1) as f32 * NOTE_LINE;
-        Rect::new(M, y, SETUP_W, h)
+        let y = CONTENT_Y + self.per_col() as f32 * PITCH + 14.0;
+        Rect::new(desk::LEFT, y, desk::WIDTH, lines as f32 * NOTE_LINE)
     }
 
-    fn draw_row(&self, gfx: &mut Gfx<'_>, i: usize, installed: bool) {
-        let row = &self.rows[i];
-        let r = self.rect(i);
-        if self.focus == Some(Focus::Row(i)) {
-            gfx.stroke_round_rect(r.inset(-6.0), 20.0, 4.0, ACCENT);
-        }
-        gfx.fill_round_rect(r, 14.0, SURFACE);
-        gfx.stroke_round_rect(r, 14.0, 1.0, LINE);
-        system_chip(gfx, r.x + 22.0, r.y + 20.0, 44.0, row.system);
-        let name = TextStyle::new(22, Weight::Bold, TEXT);
-        gfx.text(r.x + 90.0, r.y + 38.0, row.system.name, name, Align::Left);
-        let sub = TextStyle::new(17, Weight::Medium, MUTED);
-        gfx.text(
-            r.x + 90.0,
-            r.y + 64.0,
-            &sub_line(self.core_of(i)),
-            sub,
-            Align::Left,
-        );
-
+    fn draw_row(&self, gfx: &mut Gfx<'_>, look: Palette, i: usize, installed: bool) {
+        let (row, r) = (&self.rows[i], self.rect(i));
         let job = self.queue.job(row.core);
-        let right = r.x + r.w - 28.0;
-        // One column puts the bar beside the state, as the mockup does; more have no room for that,
-        // so the bar goes under the state, at the sub-line's height.
-        let (bar, text_y) = if r.w == SETUP_W {
-            (Rect::new(r.x + BAR_X, r.y + 37.0, BAR_W, 10.0), r.y + 49.0)
-        } else {
-            let x = r.x + BAR_X_NARROW;
-            (Rect::new(x, r.y + 54.0, right - x, 10.0), r.y + 38.0)
-        };
-        let text = state(job, installed);
-        let (colour, weight, fill, check) = match job {
-            Job::Idle if installed => (MUTED, Weight::SemiBold, None, true),
-            Job::Done => (SUCCESS, Weight::SemiBold, Some((1.0, SUCCESS)), true),
-            Job::Running(f) => (TEXT, Weight::Bold, Some((f.unwrap_or(0.0), ACCENT)), false),
-            Job::Failed => (WARN, Weight::SemiBold, None, false),
-            Job::Idle | Job::Waiting => (DIM, Weight::SemiBold, Some((0.0, ACCENT)), false),
-        };
-        if let Some((f, fill)) = fill {
-            progress_bar(gfx, bar, f, SURFACE2, fill);
-        }
-        let style = TextStyle::new(19, weight, colour);
-        let w = gfx.text(right, text_y, &text, style, Align::Right);
-        if check {
-            tick(gfx, right - w - 30.0, text_y - 14.0, colour);
+        let core = sub_line(self.core_of(i));
+        let names = (row.system.colour, row.system.name, core.as_str());
+        let state = (&*state(job, installed), job == Job::Failed);
+        draw_state(gfx, r, look, self.focus == Some(Focus::Row(i)), names, state);
+        match job {
+            Job::Done => desk::done(gfx, r, 1.0),
+            Job::Running(f) => desk::done(gfx, r, f.unwrap_or(0.0)),
+            _ => {}
         }
     }
 
@@ -208,36 +161,32 @@ impl Cores {
     }
 
     /// The BIOS note under the rows: a line for each ticked System whose Core needs a BIOS.
-    fn draw_note(&self, gfx: &mut Gfx<'_>, model: &Model) {
+    fn draw_note(&self, gfx: &mut Gfx<'_>, model: &Model, look: Palette) {
         let lines = bios_note(model);
-        if lines.is_empty() {
-            return;
-        }
         let r = self.note_rect(lines.len());
-        let y = r.y;
-        gfx.fill_round_rect(r, 14.0, WARN.alpha(0.1));
-        gfx.stroke_round_rect(r, 14.0, 2.0, WARN.alpha(0.55));
-        gfx.fill_circle(M + 34.0, y + 32.0, 15.0, WARN);
-        let bang = TextStyle::new(19, Weight::ExtraBold, BG);
-        gfx.text(M + 34.0, y + 39.0, "!", bang, Align::Centre);
-        let style = TextStyle::new(19, Weight::Medium, WARN);
+        let style = words(22, Weight::SemiBold, look.ink);
         for (k, line) in lines.iter().enumerate() {
-            let text = ellipsize(line, SETUP_W - 64.0 - 28.0, |s| gfx.measure(s, style));
-            gfx.text(
-                M + 64.0,
-                y + 39.0 + k as f32 * NOTE_LINE,
-                &text,
-                style,
-                Align::Left,
-            );
+            let text = ellipsize(line, r.w, |s| gfx.measure(s, style));
+            let base = gfx.baseline(r.y + k as f32 * NOTE_LINE, NOTE_LINE, style);
+            gfx.text(r.x, base, &text, style, Align::Left);
         }
+    }
+
+    /// How far all of it is, from 0 to 1.
+    fn progress(&self) -> f32 {
+        let part = |row: &Row| match self.queue.job(row.core) {
+            Job::Running(f) => f.unwrap_or(0.0),
+            Job::Waiting => 0.0,
+            _ => 1.0,
+        };
+        self.rows.iter().map(part).sum::<f32>() / self.rows.len().max(1) as f32
     }
 }
 
 /// A row's sub-line: its Core, and PPSSPP's assets for PSP.
 fn sub_line(core: &CoreInfo) -> String {
     if core.assets.is_some() {
-        format!("{} · plus {}'s assets", core.name, core.name)
+        format!("{} and its assets", core.name)
     } else {
         core.name.to_owned()
     }
@@ -251,7 +200,7 @@ fn state(job: Job, installed: bool) -> String {
         Job::Waiting => "Waiting".to_owned(),
         Job::Running(Some(f)) => format!("{}%", percent(f)),
         Job::Running(None) => "Downloading".to_owned(),
-        Job::Failed => "Download failed · Retry".to_owned(),
+        Job::Failed => "Failed, retry".to_owned(),
         Job::Done => "Downloaded".to_owned(),
     }
 }
@@ -287,7 +236,8 @@ impl Step for Cores {
     }
 
     fn explanation(&self) -> &'static str {
-        "Embedded Systems play inside Panthalassa with a libretro Core from the libretro buildbot, Switch's from Panthalassa's own releases."
+        "A Core is the part that plays a System inside Panthalassa. They come from the libretro buildbot, \
+         Switch's from Panthalassa's own releases."
     }
 
     fn applies(&self, model: &Model) -> bool {
@@ -361,16 +311,38 @@ impl Step for Cores {
         Go::Stay
     }
 
-    fn draw(&mut self, gfx: &mut Gfx<'_>, model: &Model, ctx: &Ctx) {
+    fn draw(&mut self, gfx: &mut Gfx<'_>, model: &Model, ctx: &Ctx, look: Palette) {
         let installed = self.queue.installed(&ctx.data_dir).to_vec();
         self.hits.clear();
         for i in 0..self.rows.len() {
-            self.draw_row(gfx, i, installed[self.rows[i].core]);
+            self.draw_row(gfx, look, i, installed[self.rows[i].core]);
             if self.failed(i) {
                 self.hits.push((self.rect(i), i));
             }
         }
-        self.draw_note(gfx, model);
+        self.draw_note(gfx, model, look);
+    }
+
+    fn lcd(&self, _: &Model, _: &Ctx) -> Lcd {
+        if self.queue.running() {
+            Lcd::Load(percent(self.progress()) as u8, "Cores".to_owned())
+        } else if self.failed_rows().is_empty() {
+            Lcd::icon(Icon::Tick, "All there", "")
+        } else {
+            Lcd::icon(Icon::Chip, "Download failed", "")
+        }
+    }
+
+    fn watched(&self) -> Option<(f32, f32)> {
+        let r = match self.focus {
+            Some(Focus::Row(i)) => self.rect(i),
+            Some(Focus::Button(_)) => return None,
+            None => {
+                let on_its_way = |row: &Row| matches!(self.queue.job(row.core), Job::Running(_));
+                self.rect(self.rows.iter().position(on_its_way)?)
+            }
+        };
+        Some((r.x + r.w / 2.0, r.y + r.h / 2.0))
     }
 
     fn hints(&self, _: &Model) -> Vec<Hint> {
@@ -547,7 +519,7 @@ mod tests {
     fn ppsspp_downloads_its_assets_then_its_core() {
         let (dir, mut ctx, started) = world();
         let (mut step, model) = entered(dir.path(), &["psp"], &mut ctx);
-        assert_eq!(sub_line(step.core_of(0)), "PPSSPP · plus PPSSPP's assets");
+        assert_eq!(sub_line(step.core_of(0)), "PPSSPP and its assets");
         assert_eq!(names(&started), ["PPSSPP assets"]);
         set(&started, 0, DownloadState::Done(ctx.data_dir.clone()));
         step.tick(&model, &mut ctx);
@@ -688,7 +660,7 @@ mod tests {
             for i in 0..step.rows.len() {
                 let r = step.rect(i);
                 assert!(
-                    bottom(r) < super::super::buttons_y() && r.x + r.w <= W - M,
+                    bottom(r) < super::super::buttons_y() && r.x + r.w <= desk::LEFT + desk::WIDTH,
                     "{n}: {i}"
                 );
             }

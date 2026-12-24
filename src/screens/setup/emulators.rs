@@ -1,30 +1,35 @@
 //! Step 2, "Install the emulators": the Standalone Emulator each ticked External System needs and
-//! whether it is installed, with the command that installs the missing ones, after
-//! `screen_setup_emulators` and `command_box` in `design/generate_mockups.py`. It is passed over
+//! whether it is installed, with the command that installs the missing ones. It is passed over
 //! when no External System is ticked.
 
 use std::time::{Duration, Instant};
 
-use super::{Button, CONTENT_Y, Go, Model, SETUP_W, Step, system_chip, tick};
+use super::{Button, CONTENT_Y, Go, Model, Step, draw_state};
 use crate::ctx::Ctx;
 use crate::emulators::{self, Emulator};
 use crate::systems::System;
-use crate::ui::gfx::{Align, Gfx, TextStyle};
+use crate::ui::bay::Palette;
+use crate::ui::desk::{self, BUTTON_GAP};
+use crate::ui::gfx::Gfx;
 use crate::ui::input::{Action, Input, Pointer};
+use crate::ui::lcd::{Icon, Lcd};
 use crate::ui::nav::Hint;
-use crate::ui::text::Weight;
-use crate::ui::theme::{ACCENT, Colour, DIM, LINE, MUTED, SUCCESS, SURFACE, SURFACE2, TEXT, WARN};
-use crate::ui::{M, Rect, W, hit};
+use crate::ui::{Rect, hit};
 
 /// How long "Copied" shows on the Copy button, as on the missing-emulator notice (US-39).
 const FEEDBACK: Duration = Duration::from_secs(2);
-/// Between rows, and between the two columns of them.
-const GAP: f32 = 16.0;
-const BOX_H: f32 = 48.0;
-/// The spacing of the command's lines once it wraps.
-const LINE_H: f32 = 28.0;
-const COPY_W: f32 = 130.0;
-const CHECK_W: f32 = 168.0;
+/// The rows of emulators, two next to each other.
+const COLS: usize = 2;
+const GAP: f32 = 13.0;
+const ROW_H: f32 = 74.0;
+
+/// Where row `i` is.
+fn row(i: usize) -> Rect {
+    let w = (desk::WIDTH - (COLS - 1) as f32 * GAP) / COLS as f32;
+    let (row, col) = (i / COLS, i % COLS);
+    let x = desk::LEFT + col as f32 * (w + GAP);
+    Rect::new(x, CONTENT_Y + row as f32 * (ROW_H + GAP), w, ROW_H)
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Focus {
@@ -88,61 +93,6 @@ impl Install {
         }
         Go::Stay
     }
-
-    /// The command box at `y`, its text wrapped to leave room for Copy and Check again beside it
-    /// within `width`. Returns its height.
-    fn draw_command(&mut self, gfx: &mut Gfx<'_>, y: f32, width: f32, command: &str) -> f32 {
-        let mono = TextStyle::new(18, Weight::Medium, TEXT);
-        let lines = gfx.wrap(
-            command,
-            mono,
-            width - 42.0 - 24.0 - 20.0 - COPY_W - 20.0 - CHECK_W,
-        );
-        let text_w = lines
-            .iter()
-            .map(|line| gfx.measure(line, mono))
-            .fold(0.0, f32::max);
-        let box_w = 42.0 + text_w + 24.0;
-        let box_h = BOX_H + (lines.len() - 1) as f32 * LINE_H;
-        gfx.fill_round_rect(
-            Rect::new(M, y, box_w, box_h),
-            10.0,
-            Colour::hex(0x000000).alpha(0.4),
-        );
-        let prompt = TextStyle::new(18, Weight::SemiBold, DIM);
-        gfx.text(M + 20.0, y + 31.0, "$", prompt, Align::Left);
-        for (i, line) in lines.iter().enumerate() {
-            gfx.text(M + 42.0, y + 31.0 + i as f32 * LINE_H, line, mono, Align::Left);
-        }
-
-        let label = TextStyle::new(18, Weight::SemiBold, TEXT);
-        let copy = Rect::new(M + box_w + 20.0, y, COPY_W, BOX_H);
-        self.draw_focus(gfx, copy, Focus::Copy);
-        gfx.fill_round_rect(copy, 10.0, SURFACE2);
-        // Two overlapping sheets.
-        gfx.stroke_round_rect(Rect::new(copy.x + 22.0, y + 13.0, 14.0, 17.0), 3.0, 2.0, TEXT);
-        let front = Rect::new(copy.x + 27.0, y + 18.0, 14.0, 17.0);
-        gfx.fill_round_rect(front, 3.0, SURFACE2);
-        gfx.stroke_round_rect(front, 3.0, 2.0, TEXT);
-        let copied = self.copied.is_some_and(|at| at.elapsed() < FEEDBACK);
-        let copy_label = if copied { "Copied" } else { "Copy" };
-        gfx.text(copy.x + 56.0, y + 31.0, copy_label, label, Align::Left);
-
-        let check = Rect::new(copy.x + COPY_W + 20.0, y, CHECK_W, BOX_H);
-        self.draw_focus(gfx, check, Focus::Check);
-        gfx.stroke_round_rect(check, 10.0, 2.0, LINE);
-        refresh_icon(gfx, check.x + 28.0, y + 22.7);
-        gfx.text(check.x + 52.0, y + 31.0, "Check again", label, Align::Left);
-
-        self.hits = vec![(copy, Focus::Copy), (check, Focus::Check)];
-        box_h
-    }
-
-    fn draw_focus(&self, gfx: &mut Gfx<'_>, r: Rect, focus: Focus) {
-        if self.focus == focus {
-            gfx.stroke_round_rect(r.inset(-5.0), 15.0, 3.0, ACCENT);
-        }
-    }
 }
 
 /// The ticked External Systems with their Standalone Emulators, in System Order.
@@ -166,118 +116,14 @@ fn install_command(model: &Model, installed: &emulators::Emulators) -> Option<St
     (!ids.is_empty()).then(|| format!("flatpak install flathub {}", ids.join(" ")))
 }
 
-/// Where the rows go for `n` ticked External Systems: the mockup's rows for up to three, shorter
-/// ones for four, and two columns of the shorter ones, down the columns, for more, so all eight
-/// leave room for the command below.
-struct Layout {
-    per_col: usize,
-    cols: usize,
-    row_w: f32,
-    row_h: f32,
-    /// Where the Flatpak id starts, from the row's left edge.
-    id_x: f32,
-}
-
-impl Layout {
-    fn new(n: usize) -> Layout {
-        match n {
-            0..=4 => Layout {
-                per_col: n,
-                cols: 1,
-                row_w: SETUP_W,
-                row_h: if n <= 3 { 96.0 } else { 80.0 },
-                id_x: 440.0,
-            },
-            n => Layout {
-                per_col: n.div_ceil(2),
-                cols: 2,
-                row_w: (W - 2.0 * M - GAP) / 2.0,
-                row_h: 80.0,
-                id_x: 300.0,
-            },
-        }
-    }
-
-    fn row(&self, i: usize) -> Rect {
-        let (col, row) = (i / self.per_col, i % self.per_col);
-        let x = M + col as f32 * (self.row_w + GAP);
-        Rect::new(
-            x,
-            CONTENT_Y + row as f32 * (self.row_h + GAP),
-            self.row_w,
-            self.row_h,
-        )
-    }
-
-    fn width(&self) -> f32 {
-        self.cols as f32 * self.row_w + (self.cols - 1) as f32 * GAP
-    }
-
-    fn bottom(&self) -> f32 {
-        CONTENT_Y + self.per_col as f32 * (self.row_h + GAP) - GAP
-    }
-}
-
-fn draw_row(gfx: &mut Gfx<'_>, r: Rect, id_x: f32, system: &System, emulator: &Emulator, installed: bool) {
-    gfx.fill_round_rect(r, 14.0, SURFACE);
-    gfx.stroke_round_rect(r, 14.0, 1.0, LINE);
-    let mid = r.y + r.h / 2.0;
-    system_chip(gfx, r.x + 24.0, mid - 26.0, 52.0, system);
-    let name = TextStyle::new(24, Weight::Bold, TEXT);
-    gfx.text(r.x + 100.0, mid - 4.0, system.name, name, Align::Left);
-    let muted = TextStyle::new(18, Weight::Medium, MUTED);
-    gfx.text(r.x + 100.0, mid + 26.0, emulator.name, muted, Align::Left);
-    gfx.text(r.x + id_x, mid + 8.0, emulator.flatpak_id, muted, Align::Left);
-    let right = r.x + r.w - 28.0;
-    let (state, colour) = if installed {
-        ("Installed", SUCCESS)
-    } else {
-        ("Not installed", WARN)
-    };
-    let w = gfx.text(
-        right,
-        mid + 8.0,
-        state,
-        TextStyle::new(20, Weight::SemiBold, colour),
-        Align::Right,
-    );
-    if installed {
-        tick(gfx, right - w - 32.0, mid - 6.0, SUCCESS);
-    } else {
-        gfx.fill_circle(right - w - 18.0, mid + 1.0, 6.0, WARN);
-    }
-}
-
-/// Check again's circular arrow, about 18 px across, around (`cx`, `cy`), after `command_box`.
-fn refresh_icon(gfx: &mut Gfx<'_>, cx: f32, cy: f32) {
-    // A 310° arc, open at the top right, the arrow head at its upper end.
-    let point = |deg: f32| {
-        let a = deg.to_radians();
-        (cx + 9.0 * a.cos(), cy + 9.0 * a.sin())
-    };
-    let steps = 24;
-    let mut last = point(-48.0);
-    for i in 1..=steps {
-        let next = point(-48.0 - 310.0 * i as f32 / steps as f32);
-        gfx.line(last.0, last.1, next.0, next.1, 2.4, TEXT);
-        gfx.fill_circle(next.0, next.1, 1.2, TEXT);
-        last = next;
-    }
-    let head = [(cx + 2.0, cy - 11.7), (cx + 7.0, cy - 6.7), (cx + 1.0, cy - 3.7)];
-    gfx.line(head[0].0, head[0].1, head[1].0, head[1].1, 2.4, TEXT);
-    gfx.line(head[1].0, head[1].1, head[2].0, head[2].1, 2.4, TEXT);
-    for (x, y) in head {
-        gfx.fill_circle(x, y, 1.2, TEXT);
-    }
-}
-
 impl Step for Install {
     fn title(&self) -> &'static str {
         "Install the emulators"
     }
 
     fn explanation(&self) -> &'static str {
-        "These Systems run in their own emulator, installed with Flatpak."
+        "These Systems run in their own emulator. You can go on now and install them later: \
+         Systems shows what is missing."
     }
 
     fn applies(&self, model: &Model) -> bool {
@@ -314,27 +160,53 @@ impl Step for Install {
         Go::Stay
     }
 
-    fn draw(&mut self, gfx: &mut Gfx<'_>, model: &Model, ctx: &Ctx) {
-        let layout = Layout::new(external(model).count());
+    fn draw(&mut self, gfx: &mut Gfx<'_>, model: &Model, ctx: &Ctx, look: Palette) {
+        let mut y = CONTENT_Y;
         for (i, (system, emulator)) in external(model).enumerate() {
-            let installed = ctx.emulators.missing(system).is_none();
-            draw_row(gfx, layout.row(i), layout.id_x, system, emulator, installed);
+            let r = row(i);
+            let missing = ctx.emulators.missing(system).is_some();
+            let state = if missing { "Not installed" } else { "Installed" };
+            let names = (system.colour, system.name, emulator.name);
+            draw_state(gfx, r, look, false, names, (state, missing));
+            y = r.y + r.h;
         }
-
-        let y = layout.bottom() + 60.0;
+        y += 34.0;
         self.hits.clear();
-        let Some(command) = self.command.clone() else {
-            tick(gfx, M, y - 14.0, SUCCESS);
-            let done = TextStyle::new(20, Weight::SemiBold, TEXT);
-            gfx.text(M + 32.0, y, "Everything is installed.", done, Align::Left);
+        let place = (desk::LEFT, y);
+        let Some(command) = &self.command else {
+            let text = "Everything is installed.";
+            desk::lines(gfx, place, desk::WIDTH, 1, desk::lead(look), text);
             return;
         };
-        let label = TextStyle::new(14, Weight::Bold, MUTED);
-        gfx.text(M, y, "INSTALL THE MISSING ONES", label, Align::Left);
-        let box_h = self.draw_command(gfx, y + 20.0, layout.width(), &command);
-        let note = "You can continue now and install them later. Missing emulators show on the Carousel.";
-        let muted = TextStyle::new(18, Weight::Medium, MUTED);
-        gfx.text(M, y + 20.0 + box_h + 56.0, note, muted, Align::Left);
+        let text = "Run this once in a terminal, then check again:";
+        let y = desk::lines(gfx, place, desk::WIDTH, 1, desk::lead(look), text);
+        let r = Rect::new(desk::LEFT, y + 14.0, desk::WIDTH, 0.0);
+        let note = desk::note(gfx, r, look, command);
+        let copied = self.copied.is_some_and(|at| at.elapsed() < FEEDBACK);
+        let labels = [
+            (if copied { "Copied" } else { "Copy" }, Focus::Copy),
+            ("Check again", Focus::Check),
+        ];
+        let mut x = desk::LEFT;
+        for (label, focus) in labels {
+            let at = (x, note.y + note.h + 22.0);
+            let r = desk::button(gfx, at, look, label, self.focus == focus);
+            x += r.w + BUTTON_GAP;
+            self.hits.push((r, focus));
+        }
+    }
+
+    fn lcd(&self, model: &Model, ctx: &Ctx) -> Lcd {
+        let missing = external(model).filter(|(system, _)| ctx.emulators.missing(system).is_some());
+        match missing.count() {
+            0 => Lcd::icon(Icon::Tick, "All set", ""),
+            n => Lcd::icon(Icon::Chip, format!("{n} to install"), ""),
+        }
+    }
+
+    fn watched(&self) -> Option<(f32, f32)> {
+        let (r, _) = self.hits.iter().find(|(_, focus)| *focus == self.focus)?;
+        Some((r.x + r.w / 2.0, r.y + r.h / 2.0))
     }
 
     fn hints(&self, _: &Model) -> Vec<Hint> {

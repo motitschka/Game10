@@ -1,36 +1,31 @@
 //! Step 3, "Make your folders": the Games Root, with Change, and the folders Panthalassa finds Games in,
-//! one per ticked System plus `bios/`, which "Create folders" makes, after `screen_setup_folders` in
-//! `design/generate_mockups.py`. Continue works once every folder is there.
+//! one per ticked System plus `bios/`, which "Create folders" makes. Continue works once every folder is there.
 
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use super::{Button, CONTENT_Y, Go, Model, Pill, SETUP_W, Step, WHITE, pill, pill_width, tick};
+use super::{Button, CONTENT_Y, Go, Model, Step, mark};
 use crate::config;
 use crate::ctx::Ctx;
+use crate::screens::behind::{self, Shown, Typing};
 use crate::screens::home::tilde;
-use crate::ui::cover::ellipsize;
-use crate::ui::gfx::{Align, Gfx, TextStyle};
+use crate::ui::bay::{NAVY, Palette, words};
+use crate::ui::desk::{self, ROW_H, Words};
+use crate::ui::gfx::{Align, Gfx};
 use crate::ui::input::{Action, Input, InputKind, Pointer};
+use crate::ui::lcd::{Icon, Lcd};
 use crate::ui::nav::Hint;
 use crate::ui::text::Weight;
-use crate::ui::text_entry::{KEYBOARD_W, Outcome, TextEntry};
-use crate::ui::theme::{DANGER, DIM, LINE, MUTED, SUCCESS, SURFACE, SURFACE2, TEXT};
-use crate::ui::{M, Rect, hit};
+use crate::ui::text_entry::{Outcome, TextEntry};
+use crate::ui::theme::Colour;
+use crate::ui::{Rect, hit};
 
 /// The most characters a typed Games Root can have, as Linux limits a path.
 const MAX_PATH_CHARS: usize = 4096;
-const ROOT_H: f32 = 96.0;
-const CHANGE_W: f32 = 160.0;
-/// Top of the folder list's box.
-const LIST_Y: f32 = 464.0;
-const COLS: usize = 3;
-const COL_W: f32 = 410.0;
-const ROW_PITCH: f32 = 52.0;
-/// Where a folder's System name starts, from the folder's tick.
-const LABEL_X: f32 = 232.0;
-const CREATED_W: f32 = 280.0;
+/// The folder list.
+const COLS: usize = 4;
+const PITCH: f32 = 46.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Focus {
@@ -42,7 +37,7 @@ enum Focus {
 /// A folder the step makes, with what it is for.
 struct Folder {
     path: PathBuf,
-    label: &'static str,
+    colour: Colour,
 }
 
 /// The folders for what is ticked: one per ticked System in System Order, then `bios/`.
@@ -52,11 +47,11 @@ fn folders(model: &Model) -> Vec<Folder> {
         .ticked()
         .map(|system| Folder {
             path: root.join(system.id),
-            label: system.name,
+            colour: Colour::hex(system.colour),
         })
         .chain([Folder {
             path: root.join("bios"),
-            label: "BIOS",
+            colour: NAVY,
         }])
         .collect()
 }
@@ -190,123 +185,37 @@ impl Folders {
         Go::Stay
     }
 
-    fn draw_entry(&mut self, gfx: &mut Gfx<'_>) {
-        let Some(entry) = &mut self.entry else {
-            return;
-        };
-        let label = TextStyle::new(14, Weight::Bold, MUTED);
-        gfx.text(M, CONTENT_Y + 20.0, "GAMES ROOT", label, Align::Left);
-        entry.draw_field(gfx, Rect::new(M, CONTENT_Y + 40.0, KEYBOARD_W, 88.0), "~/Games");
-        if let Some(error) = self.entry_error {
-            let style = TextStyle::new(18, Weight::Medium, DANGER);
-            gfx.text(M, CONTENT_Y + 162.0, error, style, Align::Left);
-        }
-        entry.draw_keyboard(gfx, M, CONTENT_Y + 188.0);
-    }
-
-    fn draw_root(&mut self, gfx: &mut Gfx<'_>, root: &Path) {
-        let (x, y) = (M, CONTENT_Y);
-        let r = Rect::new(x, y, SETUP_W, ROOT_H);
-        gfx.fill_round_rect(r, 14.0, SURFACE);
-        gfx.stroke_round_rect(r, 14.0, 1.0, LINE);
-        let label = TextStyle::new(13, Weight::Bold, MUTED);
-        gfx.text(x + 28.0, y + 36.0, "GAMES ROOT", label, Align::Left);
-        let path = TextStyle::new(26, Weight::SemiBold, TEXT);
-        let shown = tilde(root, dirs::home_dir().as_deref());
-        let shown = trim_start(&shown, SETUP_W - 28.0 - 48.0 - CHANGE_W - 24.0, |s| {
-            gfx.measure(s, path)
-        });
-        gfx.text(x + 28.0, y + 74.0, &shown, path, Align::Left);
-
-        let change = Rect::new(x + SETUP_W - 24.0 - CHANGE_W, y + 18.0, CHANGE_W, 60.0);
-        if self.focus == Focus::Change {
-            gfx.stroke_round_rect(change.inset(-6.0), 36.0, 3.0, WHITE);
-        }
-        gfx.fill_round_rect(change, 30.0, SURFACE2);
-        gfx.stroke_round_rect(change, 30.0, 2.0, LINE);
-        let style = TextStyle::new(20, Weight::Bold, TEXT);
-        gfx.text(
-            change.x + CHANGE_W / 2.0,
-            y + 56.0,
-            "Change",
-            style,
-            Align::Centre,
-        );
-        self.hits.push((change, Focus::Change));
-    }
-
-    /// The folder list, down the columns. Returns its bottom.
-    fn draw_list(&self, gfx: &mut Gfx<'_>, model: &Model) -> f32 {
+    /// The folder list from `y` down, in rows. Returns its bottom.
+    fn draw_list(&self, gfx: &mut Gfx<'_>, model: &Model, look: Palette, y: f32) -> f32 {
+        const MARK: f32 = 26.0;
         let folders = folders(model);
-        let label = TextStyle::new(14, Weight::Bold, MUTED);
-        gfx.text(M, LIST_Y - 20.0, "FOLDERS", label, Align::Left);
-        let made = made(model);
-        if made > 0 {
-            let count = format!("{made} of {} made", folders.len());
-            let style = TextStyle::new(16, Weight::Medium, MUTED);
-            gfx.text(M + 120.0, LIST_Y - 20.0, &count, style, Align::Left);
-        }
-
-        let per_col = folders.len().div_ceil(COLS);
-        let h = per_col as f32 * ROW_PITCH + 40.0;
-        let r = Rect::new(M, LIST_Y, SETUP_W, h);
-        gfx.fill_round_rect(r, 14.0, SURFACE);
-        gfx.stroke_round_rect(r, 14.0, 1.0, LINE);
-        let path_style = TextStyle::new(20, Weight::Medium, TEXT);
         let home = dirs::home_dir();
+        let col_w = desk::WIDTH / COLS as f32;
         for (i, folder) in folders.iter().enumerate() {
-            let (col, row) = (i / per_col, i % per_col);
-            let fx = M + 28.0 + col as f32 * COL_W;
-            let fy = LIST_Y + 20.0 + row as f32 * ROW_PITCH;
-            let error = self.error(&folder.path);
-            if model.made.contains(&folder.path) {
-                tick(gfx, fx, fy + 18.0, SUCCESS);
-            } else if error.is_some() {
-                gfx.fill_circle(fx + 9.0, fy + 26.0, 6.0, DANGER);
-            }
-            let shown = format!("{}/", tilde(&folder.path, home.as_deref()));
-            let shown = trim_start(&shown, LABEL_X - 34.0 - 12.0, |s| gfx.measure(s, path_style));
-            gfx.text(fx + 34.0, fy + 34.0, &shown, path_style, Align::Left);
-            let room = if col + 1 == COLS {
-                r.x + r.w - 20.0 - (fx + LABEL_X)
-            } else {
-                COL_W - LABEL_X - 12.0
-            };
-            let (text, colour) = match error {
-                Some(e) => (e, DANGER),
-                None => (folder.label, MUTED),
-            };
-            let style = TextStyle::new(17, Weight::Medium, colour);
-            let text = ellipsize(text, room, |s| gfx.measure(s, style));
-            gfx.text(fx + LABEL_X, fy + 34.0, &text, style, Align::Left);
+            let x = desk::LEFT + 4.0 + (i % COLS) as f32 * col_w;
+            let y = y + (i / COLS) as f32 * PITCH;
+            let at = (x, y + (PITCH - MARK) / 2.0);
+            let made = model.made.contains(&folder.path);
+            mark(gfx, at, MARK, folder.colour, look, made);
+            let failed = self.error(&folder.path).is_some();
+            let ink = if failed { desk::RED } else { look.ink };
+            let style = words(25, Weight::SemiBold, ink);
+            let shown = tilde(&folder.path, home.as_deref());
+            let shown = trim_start(&shown, col_w - MARK - 34.0, |s| gfx.measure(s, style));
+            let base = gfx.baseline(y, PITCH, style);
+            gfx.text(x + MARK + 14.0, base, &shown, style, Align::Left);
         }
-        LIST_Y + h
+        y + folders.len().div_ceil(COLS) as f32 * PITCH
     }
 
-    /// "Create folders", or "Folders created" once every folder is made, at `y`, with the note.
-    fn draw_create(&mut self, gfx: &mut Gfx<'_>, y: f32, done: bool) {
-        let focused = self.focus == Focus::Create;
-        let w = if done {
-            let r = Rect::new(M, y, CREATED_W, 64.0);
-            if focused {
-                gfx.stroke_round_rect(r.inset(-6.0), 38.0, 3.0, WHITE);
-            }
-            gfx.fill_round_rect(r, 32.0, SURFACE.alpha(0.6));
-            gfx.stroke_round_rect(r, 32.0, 2.0, LINE.alpha(0.6));
-            tick(gfx, M + 32.0, y + 26.0, SUCCESS);
-            let style = TextStyle::new(22, Weight::Bold, MUTED);
-            gfx.text(M + 66.0, y + 40.0, "Folders created", style, Align::Left);
-            CREATED_W
-        } else {
-            let label = "Create folders";
-            let w = pill_width(gfx, label);
-            pill(gfx, Rect::new(M, y, w, 64.0), label, Pill::Normal { focused });
-            w
-        };
-        self.hits.push((Rect::new(M, y, w, 64.0), Focus::Create));
-        let note = TextStyle::new(18, Weight::Medium, DIM);
-        let text = "Folders that already exist are left as they are.";
-        gfx.text(M + w + 24.0, y + 40.0, text, note, Align::Left);
+    /// Why folders couldn't be made: the first one's reason, and how many more there are.
+    fn failure(&self) -> Option<String> {
+        let (path, why) = self.errors.first()?;
+        let path = tilde(path, dirs::home_dir().as_deref());
+        Some(match self.errors.len() {
+            1 => format!("Can't make {path}: {why}"),
+            n => format!("Can't make {path}: {why}. The same goes for {} more.", n - 1),
+        })
     }
 }
 
@@ -316,7 +225,7 @@ impl Step for Folders {
     }
 
     fn explanation(&self) -> &'static str {
-        "Panthalassa finds Games by the folder they're in."
+        "Panthalassa finds Games by the folder they're in. Folders you already have stay as they are."
     }
 
     fn enter(&mut self, model: &Model, _: &mut Ctx) {
@@ -361,16 +270,70 @@ impl Step for Folders {
         Go::Stay
     }
 
-    fn draw(&mut self, gfx: &mut Gfx<'_>, model: &Model, ctx: &Ctx) {
+    fn draw(&mut self, gfx: &mut Gfx<'_>, model: &Model, ctx: &Ctx, look: Palette) {
         self.kind = ctx.input_kind;
         self.hits.clear();
-        if self.entry.is_some() {
-            return self.draw_entry(gfx);
-        }
-        self.draw_root(gfx, &model.games_root);
-        let bottom = self.draw_list(gfx, model);
+        let r = Rect::new(desk::LEFT, CONTENT_Y, desk::WIDTH, ROW_H);
+        let on = desk::plate(gfx, r, look, self.focus == Focus::Change);
+        let style = words(29, Weight::ExtraBold, on.ink);
+        let root = tilde(&model.games_root, dirs::home_dir().as_deref());
+        // A long path keeps the folder it ends in.
+        let root = trim_start(&root, 600.0, |s| gfx.measure(s, style));
+        let row = Words {
+            name: "Games Root",
+            sub: "Choose to use another place",
+            value: &root,
+            ..Words::default()
+        };
+        desk::row_words(gfx, r, on, row);
+        self.hits.push((r, Focus::Change));
+
+        let y = self.draw_list(gfx, model, look, r.y + r.h + 20.0) + 24.0;
         let done = self.can_continue(model);
-        self.draw_create(gfx, bottom + 40.0, done);
+        let label = if done { "Folders created" } else { "Create folders" };
+        let mut button = Rect::default();
+        desk::faded(gfx, !done || self.focus == Focus::Create, |gfx| {
+            let chosen = self.focus == Focus::Create;
+            button = desk::button(gfx, (desk::LEFT, y), look, label, chosen);
+        });
+        self.hits.push((button, Focus::Create));
+        if let Some(failure) = self.failure() {
+            let x = button.x + button.w + desk::BUTTON_GAP;
+            let r = Rect::new(x, y, desk::LEFT + desk::WIDTH - x, 0.0);
+            desk::note(gfx, r, desk::CHOSEN, &failure);
+        }
+    }
+
+    fn draw_entry(&mut self, gfx: &mut Gfx<'_>, ctx: &Ctx) {
+        self.kind = ctx.input_kind;
+        let Some(entry) = &mut self.entry else {
+            return;
+        };
+        let typing = Typing {
+            title: "Games Root",
+            shown: Shown::Lcd(Lcd::icon(Icon::Folder, "Games Root", "")),
+            placeholder: "~/Games",
+            masked: false,
+            line: "Every System gets its own folder in it.",
+            count: "",
+            error: self.entry_error,
+        };
+        behind::draw_typing(gfx, ctx, entry, &typing);
+    }
+
+    fn lcd(&self, model: &Model, _: &Ctx) -> Lcd {
+        let (made, all) = (made(model), folders(model).len());
+        if made == all {
+            Lcd::icon(Icon::Tick, "All there", "")
+        } else {
+            let one = if all == 1 { "folder" } else { "folders" };
+            Lcd::icon(Icon::Folder, format!("{all} {one}"), "")
+        }
+    }
+
+    fn watched(&self) -> Option<(f32, f32)> {
+        let (r, _) = self.hits.iter().find(|(_, focus)| *focus == self.focus)?;
+        Some((r.x + r.w / 2.0, r.y + r.h / 2.0))
     }
 
     fn hints(&self, _: &Model) -> Vec<Hint> {
@@ -443,21 +406,9 @@ mod tests {
     fn the_folders_are_the_ticked_systems_in_system_order_then_bios() {
         let root = tempfile::tempdir().unwrap();
         let setup = ticking(root.path(), &["psp", "nes", "gc", "gba"]);
-        let listed: Vec<_> = folders(&setup.model)
-            .into_iter()
-            .map(|f| (f.path, f.label))
-            .collect();
+        let listed: Vec<_> = folders(&setup.model).into_iter().map(|f| f.path).collect();
         let at = |id: &str| root.path().join(id);
-        assert_eq!(
-            listed,
-            [
-                (at("nes"), "NES"),
-                (at("gba"), "Game Boy Advance"),
-                (at("gc"), "GameCube"),
-                (at("psp"), "PSP"),
-                (at("bios"), "BIOS"),
-            ]
-        );
+        assert_eq!(listed, [at("nes"), at("gba"), at("gc"), at("psp"), at("bios"),]);
     }
 
     #[test]

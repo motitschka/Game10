@@ -1,7 +1,7 @@
 //! The screens, and which ones Panthalassa starts on (FR-CFG-1).
 
 pub mod artwork_picker;
-mod behind;
+pub mod behind;
 mod carousel;
 pub mod confirm;
 mod console_page;
@@ -27,8 +27,6 @@ use crate::config::{Config, ConfigError};
 use crate::ctx::Ctx;
 use crate::ui::nav::{Entries, Nav};
 
-use behind::Behind;
-
 pub use carousel::Carousel;
 pub use controller_test::ControllerTest;
 pub use game_grid::GameGrid;
@@ -43,15 +41,14 @@ pub use stub::Stub;
 /// proposing `setup_root` as the Games Root.
 pub fn start(config: Result<Option<Config>, ConfigError>, setup_root: &Path, ctx: &Ctx) -> Nav {
     match config {
-        Ok(Some(_config)) => {
-            // Both are places in the same world.
-            let behind = Behind::default();
-            Nav::with_tabs(vec![
-                ("Home", Box::new(Home::new(behind.clone()))),
-                ("Systems", Box::new(Carousel::new(&ctx.library, behind))),
-            ])
-            .with_entries(entries())
-        }
+        Ok(Some(_config)) => Nav::with_tabs(vec![
+            ("Home", Box::new(Home::new(ctx.behind.clone()))),
+            (
+                "Systems",
+                Box::new(Carousel::new(&ctx.library, ctx.behind.clone())),
+            ),
+        ])
+        .with_entries(entries()),
         Ok(None) => Nav::single(Box::new(Setup::new(setup_root.to_path_buf()))),
         Err(e) => Nav::single(Box::new(NoConfig::unreadable(&e))),
     }
@@ -91,7 +88,6 @@ mod tests {
         let mut nav = start(Ok(None), Path::new("/g"), &Ctx::empty());
         assert_eq!(nav.tab_labels(), None);
         assert_eq!(nav.top().title(), "First-run Setup");
-        assert!(!nav.top().clock(), "Setup's progress shows where the clock was");
         assert!(!nav.has_library(), "no Search or Settings");
     }
 
@@ -112,8 +108,7 @@ mod tests {
         };
         assert_eq!(
             open(Action::Search),
-            ("Search".to_owned(), Some(Entry::Search), false),
-            "Search draws its own field instead of the pill"
+            ("Search".to_owned(), Some(Entry::Search), true)
         );
         assert_eq!(
             open(Action::Settings),

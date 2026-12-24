@@ -149,18 +149,18 @@ shot m6-settings-open "$root/cfg.toml" "settings"
 # First-run Setup step 2: Wii U, Switch and PlayStation 3 ticked (Switch plays in Panthalassa, so its
 # row is not here), then every System
 shot m6-setup-emulators "$root/missing.toml" \
-    "down,right,right,right,confirm,right,confirm,down,left,left,confirm,settings" --missing-emulators ps3
+    "down,down,right,right,confirm,right,confirm,down,down,left,left,confirm,settings" --missing-emulators ps3
 shot m6-setup-emulators-all "$root/missing.toml" "sort,settings" --missing-emulators wiiu,ps3,ps4
 # First-run Setup step 3: NES, Wii U, Switch and PlayStation 3 ticked, on through step 2, then
 # Create folders, under the Games Root that screenshot mode puts in the data dir
 shot m6-setup-folders "$root/missing.toml" \
-    "confirm,down,right,right,right,confirm,right,confirm,down,left,left,confirm,settings,settings,confirm" \
+    "confirm,down,down,right,right,confirm,right,confirm,down,down,left,left,confirm,settings,settings,confirm" \
     --missing-emulators ps3
 # First-run Setup step 4: NES and PSP ticked, step 2 passed over, Create folders on step 3, then the
 # Cores, which the smoke data dirs already have, so nothing downloads
-shot m6-setup-cores "$root/missing.toml" "confirm,down,down,right,confirm,settings,confirm,settings"
+shot m6-setup-cores "$root/missing.toml" "confirm,down,down,down,right,right,right,confirm,settings,confirm,settings"
 # M8: the same with NES, PlayStation and PlayStation 2 ticked: a BIOS note line for each
-shot m8-setup-cores-bios "$root/missing.toml" "confirm,down,down,confirm,up,right,right,right,right,right,right,confirm,settings,confirm,settings"
+shot m8-setup-cores-bios "$root/missing.toml" "confirm,down,down,down,right,confirm,right,confirm,settings,confirm,settings"
 # First-run Setup step 5: NES ticked, step 2 passed over, Create folders on step 3, on through the
 # Cores on step 4 (already in the smoke data dir, so nothing downloads), to the SteamGridDB key
 # field, typing into it on the keyboard without finishing (so no Config appears: the shots here
@@ -182,7 +182,7 @@ shot m6-controller-test "$root/cfg.toml" "" --screen controller-test
 # to show the on-screen keyboard. The empty shot clicks the field to show it as on the keyboard.
 shot m6-search-typed "$root/cfg.toml" "search,text:test"
 shot m6-search-results "$root/cfg.toml" "search,text:test,down,right"
-shot m6-search-empty "$root/cfg.toml" "search,click:1000:68"
+shot m6-search-empty "$root/cfg.toml" "search,click:600:260"
 shot m6-search-controller "$root/cfg.toml" "search,text:test,up"
 
 # M6: Settings: Library with the focus on Hidden games, the Hidden games list after hiding a Game
@@ -254,7 +254,7 @@ shot tall-settings-hidden "$root/cfg.toml" \
 shot tall-settings-games-root "$root/cfg.toml" "settings,right,confirm" "${tall[@]}"   # m6-settings-games-root
 shot tall-setup "$root/missing.toml" "" "${tall[@]}"                                    # m1-no-config
 shot tall-setup-folders "$root/missing.toml" \
-    "confirm,down,right,right,right,confirm,right,confirm,down,left,left,confirm,settings,settings,confirm" \
+    "confirm,down,down,right,right,confirm,right,confirm,down,down,left,left,confirm,settings,settings,confirm" \
     --missing-emulators ps3 "${tall[@]}"                                          # m6-setup-folders
 shot tall-notice "$root/cfg.toml" "nexttab,left,left,left,left,left,left,left,left,left,sort" \
     --missing-emulators wiiu "${tall[@]}"                                                # m2-notice

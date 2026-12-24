@@ -5,6 +5,7 @@ use super::{Row, Section};
 use crate::ctx::Ctx;
 use crate::screens::controller_test::ControllerTest;
 use crate::ui::input::{Action, Input};
+use crate::ui::lcd::Lcd;
 use crate::ui::nav::Transition;
 
 const STYLE: usize = 0;
@@ -17,13 +18,19 @@ impl Section for Controls {
         "Controls"
     }
 
+    fn lcd(&self, ctx: &Ctx) -> Lcd {
+        Lcd::Buttons(ctx.button_style)
+    }
+
     fn rows(&mut self, ctx: &Ctx) -> Vec<Row> {
         let style = ctx.button_style;
         vec![
             Row::new("Menu button style")
                 .choice(style.label())
                 .sub(style.description()),
-            Row::new("Controller test").opens(),
+            Row::new("Controller test")
+                .opens()
+                .lcd(Lcd::Pad(None, String::new())),
         ]
     }
 

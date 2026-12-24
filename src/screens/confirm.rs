@@ -7,20 +7,11 @@
 //! than tapped; Cancel still acts at once, by Confirm or Back.
 
 use crate::ctx::Ctx;
-use crate::screens::message::{PANEL_W, dim, panel};
-use crate::ui::cover::focus_ring;
-use crate::ui::gfx::{Align, Gfx, TextStyle};
+use crate::ui::desk;
+use crate::ui::gfx::Gfx;
 use crate::ui::input::{Action, Input, Pointer};
 use crate::ui::nav::{Hint, Screen, Transition};
-use crate::ui::text::Weight;
-use crate::ui::theme::{DANGER, MUTED, SURFACE2, TEXT};
 use crate::ui::{Rect, hit};
-
-const PAD: f32 = 56.0;
-const TITLE_H: f32 = 42.0;
-const BUTTON_W: f32 = 200.0;
-const BUTTON_H: f32 = 64.0;
-const BUTTON_GAP: f32 = 16.0;
 
 /// How long Confirm must be held on the action button in hold mode to carry it out.
 pub(crate) const HOLD_MS: u64 = 1000;
@@ -168,49 +159,16 @@ impl Screen for Confirm {
     }
 
     fn draw(&mut self, gfx: &mut Gfx<'_>, ctx: &Ctx) {
-        dim(gfx);
-        let title = TextStyle::new(34, Weight::Bold, TEXT);
-        let body = TextStyle::new(22, Weight::Regular, MUTED);
-        let lines = gfx.wrap(&self.title, title, PANEL_W - 2.0 * PAD);
-        let h = PAD + lines.len() as f32 * TITLE_H + 24.0 + 34.0 + 48.0 + BUTTON_H + PAD;
-        let p = panel(gfx, h);
-        let x = p.x + PAD;
-        let mut y = p.y + PAD - 8.0;
-        for line in &lines {
-            y += TITLE_H;
-            gfx.text(x, y, line, title, Align::Left);
-        }
-        gfx.text(x, y + 24.0 + 34.0, &self.body, body, Align::Left);
-        self.hits.clear();
-        let top = p.y + p.h - PAD - BUTTON_H;
-        let mut right = p.x + p.w - PAD;
+        let look = ctx.behind.look();
+        let room = desk::dialog(gfx, look, ("", &self.title, &self.body), desk::BUTTON_H);
         let progress = match &self.hold {
             Some(hold) if self.yes_focused => hold.progress(ctx.ticks),
             _ => 0.0,
         };
-        for (yes, label) in [(true, self.yes), (false, "Cancel")] {
-            let r = Rect::new(right - BUTTON_W, top, BUTTON_W, BUTTON_H);
-            if yes == self.yes_focused {
-                focus_ring(gfx, r, 14.0);
-            }
-            gfx.fill_round_rect(r, 14.0, SURFACE2);
-            if yes && progress > 0.0 {
-                gfx.clip(Some(Rect::new(r.x, r.y, r.w * progress, r.h)));
-                gfx.fill_round_rect(r, 14.0, DANGER.alpha(0.35));
-                gfx.clip(None);
-            }
-            let ink = if yes { DANGER } else { TEXT };
-            let style = TextStyle::new(22, Weight::Bold, ink);
-            gfx.text(
-                r.x + r.w / 2.0,
-                r.y + r.h / 2.0 + 8.0,
-                label,
-                style,
-                Align::Centre,
-            );
-            self.hits.push((r, yes));
-            right -= BUTTON_W + BUTTON_GAP;
-        }
+        let labels = ["Cancel", self.yes];
+        let chosen = usize::from(self.yes_focused);
+        let places = desk::buttons(gfx, (room.x, room.y), look, &labels, chosen, progress);
+        self.hits = places.into_iter().zip([false, true]).collect();
     }
 
     fn hints(&self) -> Vec<Hint> {

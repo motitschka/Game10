@@ -666,9 +666,9 @@ impl ScreenLayout {
     /// The sub-line its Settings row shows: what the layout looks like, and the swap.
     pub fn sub(self) -> &'static str {
         match self {
-            ScreenLayout::LargeAndSmall => "One screen large, the other small · R3 or Tab swaps them",
-            ScreenLayout::SideBySide => "Both screens at the same size · R3 or Tab swaps them",
-            ScreenLayout::OneScreen => "The top screen alone · R3 or Tab shows the touch screen",
+            ScreenLayout::LargeAndSmall => "One screen large, the other small. R3 or Tab swaps them",
+            ScreenLayout::SideBySide => "Both screens at the same size. R3 or Tab swaps them",
+            ScreenLayout::OneScreen => "The top screen alone. R3 or Tab shows the touch screen",
         }
     }
 

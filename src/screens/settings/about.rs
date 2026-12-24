@@ -3,13 +3,15 @@
 
 use std::path::Path;
 
-use super::{RW, RX, Section, TOP};
+use super::Section;
 use crate::ctx::Ctx;
 use crate::screens::home::tilde;
+use crate::ui::Rect;
+use crate::ui::bay::{self, Palette, STEP, names, words};
 use crate::ui::cover::ellipsize;
-use crate::ui::gfx::{Align, Gfx, TextStyle};
+use crate::ui::gfx::{Align, Gfx};
+use crate::ui::lcd::{Icon, Lcd};
 use crate::ui::text::Weight;
-use crate::ui::theme::{MUTED, TEXT};
 
 /// `env!("CARGO_PKG_LICENSE")`, worded for the About panel ("Licensed under GPL-3.0-or-later").
 pub(crate) fn license_line() -> String {
@@ -23,16 +25,17 @@ impl Section for About {
         "About"
     }
 
-    fn draw_body(&mut self, gfx: &mut Gfx<'_>, ctx: &Ctx) {
-        let (x, vx) = (RX + 32.0, RX + 32.0 + 240.0);
-        let heading = TextStyle::new(22, Weight::Bold, TEXT);
-        let muted = TextStyle::new(20, Weight::Medium, MUTED);
-        let version = format!("Panthalassa {}", env!("CARGO_PKG_VERSION"));
-        let title = TextStyle::new(28, Weight::ExtraBold, TEXT);
-        gfx.text(x, TOP + 40.0, &version, title, Align::Left);
-        gfx.text(x, TOP + 80.0, &license_line(), muted, Align::Left);
-        let mut y = TOP + 168.0;
-        gfx.text(x, y, "Paths", heading, Align::Left);
+    fn lcd(&self, _: &Ctx) -> Lcd {
+        Lcd::icon(Icon::Fin, "Panthalassa", env!("CARGO_PKG_VERSION"))
+    }
+
+    fn draw_body(&mut self, gfx: &mut Gfx<'_>, ctx: &Ctx, r: Rect, look: Palette) {
+        const PAD: (f32, f32) = (44.0, 36.0);
+        const TITLE_H: f32 = 52.0;
+        const HEAD_H: f32 = 48.0;
+        const LINE_H: f32 = 42.0;
+        const GAP: f32 = 22.0;
+        const LABEL_W: f32 = 190.0;
         let home = dirs::home_dir();
         let path = |p: &Path| tilde(p, home.as_deref());
         let paths = [
@@ -40,22 +43,39 @@ impl Section for About {
             ("Games Root", path(&ctx.games_root)),
             ("Data folder", path(&ctx.data_dir)),
         ];
-        let value = TextStyle::new(20, Weight::Medium, TEXT);
-        for (i, (label, path)) in paths.iter().enumerate() {
-            let line = y + 48.0 + i as f32 * 40.0;
-            gfx.text(x, line, label, muted, Align::Left);
-            let shown = ellipsize(path, RX + RW - 32.0 - vx, |s| gfx.measure(s, value));
-            gfx.text(vx, line, &shown, value, Align::Left);
-        }
-        y += 48.0 + 3.0 * 40.0 + 48.0;
-        gfx.text(x, y, "Credits", heading, Align::Left);
         let credits = [
+            "Made by redshark, github.com/motitschka",
             "Cores from the libretro buildbot",
             "Switch Core: swigino, Panthalassa's fork of suyu",
             "Artwork from SteamGridDB",
         ];
-        for (i, line) in credits.iter().enumerate() {
-            gfx.text(x, y + 48.0 + i as f32 * 40.0, line, muted, Align::Left);
+        let lines = 1 + paths.len() + credits.len();
+        let h = 2.0 * PAD.1 + TITLE_H + 2.0 * (GAP + HEAD_H) + lines as f32 * LINE_H;
+        bay::panel(gfx, Rect { h, ..r }, STEP, look.ink, look.paper);
+        let (x, room) = (r.x + PAD.0, r.w - 2.0 * PAD.0);
+        let mut y = r.y + PAD.1;
+        let mut line = |gfx: &mut Gfx<'_>, x: f32, height: f32, step: bool, style, text: &str| {
+            let base = gfx.baseline(y, height, style);
+            let text = ellipsize(text, r.x + PAD.0 + room - x, |s| gfx.measure(s, style));
+            gfx.text(x, base, &text, style, Align::Left);
+            y += if step { height } else { 0.0 };
+        };
+        let text = words(26, Weight::Medium, look.ink);
+        let bold = words(26, Weight::Bold, look.ink);
+        let head = names(32, look.ink);
+        let version = format!("Panthalassa {}", env!("CARGO_PKG_VERSION"));
+        line(gfx, x, TITLE_H, true, names(40, look.ink), &version);
+        line(gfx, x, LINE_H, true, text, &license_line());
+        line(gfx, x, GAP, true, text, "");
+        line(gfx, x, HEAD_H, true, head, "Folders");
+        for (label, path) in &paths {
+            line(gfx, x, LINE_H, false, text, label);
+            line(gfx, x + LABEL_W, LINE_H, true, bold, path);
+        }
+        line(gfx, x, GAP, true, text, "");
+        line(gfx, x, HEAD_H, true, head, "Credits");
+        for credit in credits {
+            line(gfx, x, LINE_H, true, text, credit);
         }
     }
 }

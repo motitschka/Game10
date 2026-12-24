@@ -79,7 +79,7 @@ Details are in [docs/milestones.md](docs/milestones.md), and the current state i
   emulator isn't installed, its System says so and shows the install command.
 - **Playtime and last played** are tracked for every Game, embedded and external.
 - **Artwork:** with a SteamGridDB API key, Panthalassa fetches a cover and a wide hero image for each Game
-  you browse, caches them, and lets you pick different ones. It searches by the file name with its
+  you browse, caches them, and lets you pick another cover. It searches by the file name with its
   region and other tags taken out, so renaming a Game in Panthalassa keeps its Artwork. To tell a remake
   from the original, put the year in the file name, as in
   `The Legend of Zelda - Ocarina of Time (2026).nup`. Without a key, Games show their Display Title
@@ -363,7 +363,7 @@ new player needs:
 2. **Install the emulators:** for each ticked External System, its Standalone Emulator and whether it's
    already installed, and one `flatpak install flathub …` command for the ones that aren't, with a Copy
    button. Passed over if you ticked no External System.
-3. **Make your folders:** the Games Root, defaulting to `~/Games` (Change lets you pick another), and
+3. **Make your folders:** the Games Root, defaulting to `~/Games` (choose it to pick another), and
    one folder per ticked System plus `bios/`, which this step creates.
 4. **Download the Cores** for the Embedded Systems you ticked, from the libretro buildbot.
 5. **Optionally add a SteamGridDB API key** for covers and hero images; Ctrl+V pastes it.
@@ -436,7 +436,7 @@ without a restart.
 Open Settings with Start on a controller, Ctrl+, on the keyboard, or the gear in the top bar. It has
 eight sections, down the left:
 
-- **Library:** the Games Root location (Change it), Rescan library, Hidden games (bring one back), and
+- **Library:** the Games Root location (choose it to change it), Rescan library, Hidden games (bring one back), and
   Reset Playtime and stats.
 - **Artwork:** the SteamGridDB API key, entered or removed; covers and hero images start loading
   without a restart.
@@ -448,8 +448,8 @@ eight sections, down the left:
   it.
 - **Display:** Startup window mode (Remember last, Always fullscreen or Always windowed), which applies
   the next time Panthalassa starts; Motion (Full, or Reduced without fades, slides and gliding); Games per
-  row (6 to 10) on Console Pages, "See all" and Search; Show Playtime under the selected cover (Off,
-  Grids, or Grids and Home); and under Screens, a DS layout and a 3DS layout: Large and small (the
+  row (5 to 8) on Console Pages, "See all" and Search; Show Playtime beside the chosen Game in a grid (On or
+  Off); Day and evening (follow the clock, always day or always evening); and under Screens, a DS layout and a 3DS layout: Large and small (the
   default: the large screen fills the height, the small one the width left over, three to six times
   smaller), Side by side or One screen, which applies from
   the next Game started.
@@ -457,7 +457,7 @@ eight sections, down the left:
 
 ## Search
 
-Ctrl+F on the keyboard, L3 on a controller, or the search pill in the top bar opens Search. Results
+Ctrl+F on the keyboard, L3 on a controller, or the search button in the top bar opens Search. Results
 filter live by Display Title across every System, ignoring case and accents. With a controller, you
 type on the on-screen keyboard. Hidden Games never show in Search.
 

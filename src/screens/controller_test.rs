@@ -1,54 +1,72 @@
-//! The Controller test (US-34, FR-SET-1): a screen pushed from Settings that draws what Panthalassa
-//! receives from a controller, its buttons lit, its sticks pushed and its triggers filled. Controller
+//! The Controller test (US-34, FR-SET-1): a screen pushed from Settings that shows what Panthalassa
+//! receives from a controller: the button pressed last on the shark's handheld, the sticks and triggers
+//! beside it. Controller
 //! buttons don't act here, so a controller leaves by holding Back; Esc and the "‹ Settings" click
 //! leave at once.
 
 use sdl3::gamepad::Button as Pad;
 
 use crate::ctx::Ctx;
+use crate::screens::behind::{self, Shown};
 use crate::session::input::{ALL_BUTTONS, PadState};
+use crate::ui::Rect;
+use crate::ui::bay::{self, Palette, STEP, words};
 use crate::ui::cover::ellipsize;
-use crate::ui::gfx::{Align, Gfx, TextStyle};
+use crate::ui::desk;
+use crate::ui::gfx::{Align, Gfx};
 use crate::ui::input::{Action, ButtonStyle, Input, InputKind, button_action, glyph_label};
+use crate::ui::lcd::{Lcd, PadPart};
 use crate::ui::nav::{Hint, Screen, Transition};
 use crate::ui::text::Weight;
-use crate::ui::theme::{ACCENT, BG, Colour, LINE, MUTED, SURFACE, SURFACE2, TEXT};
-use crate::ui::{self, M, Rect, W};
 
 /// How long Back must be held on a controller to leave.
 const HOLD_TO_EXIT_MS: u64 = 1500;
 
-const TOP: f32 = 240.0;
-/// Left edge of the column right of the controller list, as on the Settings pages.
-const RX: f32 = M + 448.0;
-/// Centre x of the drawn pad.
-const CX: f32 = (RX + W - M) / 2.0;
-const CARD_W: f32 = 400.0;
-const CARD_PITCH: f32 = 76.0;
-
-/// The line between the controller list and the pad, down to 100 above the bottom of the canvas,
-/// however tall (`ui::h`).
-fn divider() -> Rect {
-    Rect::new(M + CARD_W, TOP, 1.0, ui::h() - 100.0 - TOP)
-}
-/// How far a stick's cap moves at full deflection.
-const STICK_TRAVEL: f32 = 26.0;
-
-/// The face buttons by where they sit on the pad, with their offset from the cluster's centre;
-/// [`PadView::face`] and [`PadView::dpad`] follow the same order: top, right, bottom, left.
-const FACE: [(Pad, f32, f32); 4] = [
-    (Pad::North, 0.0, -50.0),
-    (Pad::East, 50.0, 0.0),
-    (Pad::South, 0.0, 50.0),
-    (Pad::West, -50.0, 0.0),
+/// Every button by its name and its place on the handheld's drawing of a controller, if it is there. The
+/// face buttons are named as the menus name them.
+const NAMES: [(Pad, &str, Option<PadPart>); 15] = [
+    (Pad::North, "", Some(PadPart::North)),
+    (Pad::East, "", Some(PadPart::East)),
+    (Pad::South, "", Some(PadPart::South)),
+    (Pad::West, "", Some(PadPart::West)),
+    (Pad::DPadUp, "Up", Some(PadPart::Up)),
+    (Pad::DPadRight, "Right", Some(PadPart::Right)),
+    (Pad::DPadDown, "Down", Some(PadPart::Down)),
+    (Pad::DPadLeft, "Left", Some(PadPart::Left)),
+    (Pad::LeftShoulder, "L1", Some(PadPart::L1)),
+    (Pad::RightShoulder, "R1", Some(PadPart::R1)),
+    (Pad::LeftStick, "L3", None),
+    (Pad::RightStick, "R3", None),
+    (Pad::Back, "Select", None),
+    (Pad::Start, "Start", None),
+    (Pad::Guide, "Guide", None),
 ];
-const DPAD: [Pad; 4] = [Pad::DPadUp, Pad::DPadRight, Pad::DPadDown, Pad::DPadLeft];
+
+/// The buttons that `pad` holds down now, in the order of [`NAMES`].
+fn held(pad: &PadState) -> Vec<Pad> {
+    let all = NAMES.iter().map(|&(button, _, _)| button);
+    all.filter(|&button| pad.is_pressed(button)).collect()
+}
+
+/// What the player calls `button`.
+fn name(button: Pad, style: ButtonStyle) -> &'static str {
+    match NAMES.iter().find(|&&(b, _, _)| b == button) {
+        Some((_, "", _)) => {
+            button_action(style, button).map_or("", |a| glyph_label(a, InputKind::Controller, style))
+        }
+        Some((_, name, _)) => name,
+        None => "",
+    }
+}
 
 pub struct ControllerTest {
     hold: HoldToExit,
     /// What the player last used, so the hint names the right way to leave: a controller holds
     /// Back, but on the keyboard Esc leaves at once.
     kind: InputKind,
+    /// The buttons held down as of the last tick, and the one that went down last.
+    held: Vec<Pad>,
+    last: Option<Pad>,
 }
 
 impl Default for ControllerTest {
@@ -56,6 +74,8 @@ impl Default for ControllerTest {
         ControllerTest {
             hold: HoldToExit::default(),
             kind: InputKind::Controller,
+            held: Vec::new(),
+            last: None,
         }
     }
 }
@@ -63,6 +83,24 @@ impl Default for ControllerTest {
 impl ControllerTest {
     pub fn new() -> ControllerTest {
         ControllerTest::default()
+    }
+
+    /// Takes in the buttons that `pad` holds down.
+    fn follow(&mut self, pad: &PadState) {
+        let now = held(pad);
+        let fresh = now.iter().find(|b| !self.held.contains(b));
+        self.last = fresh.copied().or(self.last);
+        self.held = now;
+    }
+
+    /// The button pressed last on the handheld, in red while it is down.
+    fn lcd(&self, style: ButtonStyle) -> Lcd {
+        let Some(last) = self.last else {
+            return Lcd::Pad(None, String::new());
+        };
+        let part = NAMES.iter().find(|&&(b, _, _)| b == last);
+        let part = part.and_then(|&(_, _, part)| part.filter(|_| self.held.contains(&last)));
+        Lcd::Pad(part, name(last, style).to_owned())
     }
 }
 
@@ -99,13 +137,6 @@ fn shown(ctx: &Ctx) -> Option<usize> {
         .or((!ctx.controllers.is_empty()).then_some(0))
 }
 
-/// A face button as drawn: its label and whether it is pressed.
-#[derive(Debug, Clone, Copy, PartialEq)]
-struct Lamp {
-    label: &'static str,
-    lit: bool,
-}
-
 /// A stick as drawn: its position from −1 to 1 on each axis (positive y is down), and whether it
 /// is pressed in.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -124,9 +155,9 @@ impl Stick {
         }
     }
 
-    /// Its position as "x 0.62 · y −0.41", in hundredths, never showing −0.00.
+    /// Its position as "x 0.62, y −0.41", in hundredths, never showing −0.00.
     fn readout(&self) -> String {
-        format!("x {} · y {}", hundredths(self.x), hundredths(self.y))
+        format!("x {}, y {}", hundredths(self.x), hundredths(self.y))
     }
 
     /// Whether it is off centre by at least what the readout shows.
@@ -168,45 +199,6 @@ impl Trigger {
     }
 }
 
-/// Everything the pad drawing shows for one controller's state this frame.
-#[derive(Debug, Clone, PartialEq)]
-struct PadView {
-    dpad: [bool; 4],
-    face: [Lamp; 4],
-    l1: bool,
-    r1: bool,
-    l2: Trigger,
-    r2: Trigger,
-    left: Stick,
-    right: Stick,
-    select: bool,
-    start: bool,
-    guide: bool,
-}
-
-impl PadView {
-    /// The face buttons are labelled as the menus label them in `style`.
-    fn new(pad: &PadState, style: ButtonStyle) -> PadView {
-        let label = |b| button_action(style, b).map_or("", |a| glyph_label(a, InputKind::Controller, style));
-        PadView {
-            dpad: DPAD.map(|b| pad.is_pressed(b)),
-            face: FACE.map(|(b, _, _)| Lamp {
-                label: label(b),
-                lit: pad.is_pressed(b),
-            }),
-            l1: pad.is_pressed(Pad::LeftShoulder),
-            r1: pad.is_pressed(Pad::RightShoulder),
-            l2: Trigger::new("L2", pad.left_trigger),
-            r2: Trigger::new("R2", pad.right_trigger),
-            left: Stick::new(pad.left_x, pad.left_y, pad.is_pressed(Pad::LeftStick)),
-            right: Stick::new(pad.right_x, pad.right_y, pad.is_pressed(Pad::RightStick)),
-            select: pad.is_pressed(Pad::Back),
-            start: pad.is_pressed(Pad::Start),
-            guide: pad.is_pressed(Pad::Guide),
-        }
-    }
-}
-
 impl Screen for ControllerTest {
     fn title(&self) -> &str {
         "Controller test"
@@ -221,6 +213,9 @@ impl Screen for ControllerTest {
 
     fn tick(&mut self, ctx: &mut Ctx) -> Transition {
         self.kind = ctx.input_kind;
+        if let Some(i) = shown(ctx) {
+            self.follow(&ctx.controllers[i].pad);
+        }
         if self.hold.update(back_held(ctx), ctx.ticks) {
             Transition::Pop
         } else {
@@ -229,52 +224,39 @@ impl Screen for ControllerTest {
     }
 
     fn draw(&mut self, gfx: &mut Gfx<'_>, ctx: &Ctx) {
-        gfx.text(
-            M,
-            196.0,
-            self.title(),
-            TextStyle::new(48, Weight::ExtraBold, TEXT),
-            Align::Left,
-        );
-        gfx.text(
-            M,
-            TOP + 28.0,
-            "Controllers",
-            TextStyle::new(20, Weight::Bold, MUTED),
-            Align::Left,
-        );
-        let shown = shown(ctx);
-        for (i, controller) in ctx.controllers.iter().enumerate() {
-            let y = TOP + 52.0 + i as f32 * CARD_PITCH;
-            let style = if shown == Some(i) {
-                gfx.fill_round_rect(Rect::new(M - 24.0, y, CARD_W, 64.0), 14.0, SURFACE2);
-                gfx.fill_round_rect(Rect::new(M - 24.0, y + 12.0, 5.0, 40.0), 2.0, ACCENT);
-                TextStyle::new(20, Weight::Bold, TEXT)
-            } else {
-                TextStyle::new(20, Weight::Medium, MUTED)
+        const NAME_H: f32 = 64.0;
+        const GAP: f32 = 12.0;
+        let lcd = Shown::Lcd(self.lcd(ctx.button_style));
+        // It looks at whoever holds the controller.
+        let at = (desk::LEFT + desk::WIDTH, desk::TOP + 340.0);
+        let moment = ctx.behind.desk(ctx, &lcd, at);
+        behind::draw_desk(gfx, ctx, &moment.frame, &lcd);
+        let look = moment.look;
+        gfx.with_layer(moment.words, |gfx| {
+            let y = desk::heading(gfx, look, "Controller test", desk::WIDTH);
+            let place = (desk::LEFT, y);
+            let shown = shown(ctx);
+            let text = match shown {
+                Some(_) => "Press the buttons on your controller. The handheld shows what arrives.",
+                None => "Connect a controller to test it.",
             };
-            let name = ellipsize(&controller.name, CARD_W - 48.0, |s| gfx.measure(s, style));
-            gfx.text(M, y + 40.0, &name, style, Align::Left);
-        }
-        gfx.fill_rect(divider(), LINE);
-        let Some(shown) = shown else {
-            gfx.text(
-                CX,
-                ui::h() / 2.0,
-                "Connect a controller to test it.",
-                TextStyle::new(28, Weight::Medium, MUTED),
-                Align::Centre,
-            );
-            return;
-        };
-        draw_pad(gfx, &PadView::new(&ctx.controllers[shown].pad, ctx.button_style));
-        gfx.text(
-            CX,
-            920.0,
-            "Menu buttons don't act here.",
-            TextStyle::new(20, Weight::Medium, MUTED),
-            Align::Centre,
-        );
+            let mut y = desk::lines(gfx, place, desk::WIDTH, 2, desk::lead(look), text) + 22.0;
+            for (i, controller) in ctx.controllers.iter().enumerate() {
+                let is_shown = shown == Some(i);
+                let on = if is_shown { desk::CHOSEN } else { look };
+                let style = words(27, Weight::Bold, on.ink);
+                let name = ellipsize(&controller.name, 700.0, |s| gfx.measure(s, style));
+                let w = gfx.measure(&name, style).round() + 60.0;
+                let r = Rect::new(desk::LEFT, y, w, NAME_H);
+                desk::plate(gfx, r, look, is_shown);
+                let base = gfx.baseline(r.y, r.h, style);
+                gfx.text(r.x + 30.0, base, &name, style, Align::Left);
+                y += NAME_H + GAP;
+            }
+            if let Some(i) = shown {
+                draw_axes(gfx, look, y + 18.0, &ctx.controllers[i].pad);
+            }
+        });
     }
 
     fn hints(&self) -> Vec<Hint> {
@@ -290,154 +272,47 @@ impl Screen for ControllerTest {
     }
 }
 
-/// The pad's body and two grips, outlined as one shape: the outline pass first, then the fill.
-fn draw_body(gfx: &mut Gfx<'_>) {
-    let body = Rect::new(CX - 390.0, 400.0, 780.0, 300.0);
-    for (colour, grow) in [(LINE, 2.0), (SURFACE, 0.0)] {
-        for (gx, degrees) in [(CX - 290.0, 20.0), (CX + 290.0, -20.0)] {
-            gfx.fill_polygon(&ellipse(gx, 690.0, 110.0 + grow, 160.0 + grow, degrees), colour);
-        }
-        gfx.fill_round_rect(body.inset(-grow), 150.0 + grow, colour);
-    }
-}
-
-/// An ellipse's outline as a polygon, rotated clockwise by `degrees` about its centre, as SVG's
-/// `rotate` turns it.
-fn ellipse(cx: f32, cy: f32, rx: f32, ry: f32, degrees: f32) -> Vec<(f32, f32)> {
-    const STEPS: usize = 72;
-    let (sin, cos) = degrees.to_radians().sin_cos();
-    (0..STEPS)
-        .map(|i| {
-            let t = i as f32 / STEPS as f32 * std::f32::consts::TAU;
-            let (x, y) = (rx * t.cos(), ry * t.sin());
-            (cx + x * cos - y * sin, cy + x * sin + y * cos)
-        })
-        .collect()
-}
-
-fn draw_pad(gfx: &mut Gfx<'_>, view: &PadView) {
-    draw_body(gfx);
-    pad_trigger(gfx, CX - 330.0, 300.0, 170.0, &view.l2);
-    pad_trigger(gfx, CX + 160.0, 300.0, 170.0, &view.r2);
-    pad_shoulder(gfx, CX - 330.0, 346.0, 170.0, "L1", view.l1);
-    pad_shoulder(gfx, CX + 160.0, 346.0, 170.0, "R1", view.r1);
-    pad_stick(gfx, CX - 240.0, 490.0, view.left);
-    gfx.text(
-        CX - 240.0,
-        580.0,
-        &view.left.readout(),
-        TextStyle::new(16, Weight::Medium, MUTED),
-        Align::Centre,
-    );
-    pad_dpad(gfx, CX - 120.0, 640.0, view.dpad);
-    let (fx, fy) = (CX + 240.0, 490.0);
-    for (&(_, ox, oy), lamp) in FACE.iter().zip(view.face) {
-        pad_button(gfx, fx + ox, fy + oy, 22.0, lamp);
-    }
-    pad_stick(gfx, CX + 120.0, 640.0, view.right);
-    let label = |lit| TextStyle::new(14, Weight::SemiBold, if lit { TEXT } else { MUTED });
-    let (guide_fill, guide_stroke) = lamp_colours(view.guide);
-    gfx.fill_circle(CX, 450.0, 26.0, guide_fill);
-    gfx.stroke_circle(CX, 450.0, 26.0, 2.0, guide_stroke);
-    gfx.text(CX, 498.0, "Guide", label(view.guide), Align::Centre);
-    for (text, sx, lit) in [
-        ("Select", CX - 80.0, view.select),
-        ("Start", CX + 80.0, view.start),
-    ] {
-        let (fill, stroke) = lamp_colours(lit);
-        let r = Rect::new(sx - 22.0, 516.0, 44.0, 22.0);
-        gfx.fill_round_rect(r, 11.0, fill);
-        gfx.stroke_round_rect(r, 11.0, 2.0, stroke);
-        gfx.text(sx, 560.0, text, label(lit), Align::Centre);
-    }
-}
-
-/// A pressable part's fill and outline: accent while pressed.
-fn lamp_colours(lit: bool) -> (Colour, Colour) {
-    if lit { (ACCENT, ACCENT) } else { (SURFACE2, LINE) }
-}
-
-fn pad_button(gfx: &mut Gfx<'_>, cx: f32, cy: f32, r: f32, lamp: Lamp) {
-    let (fill, stroke) = lamp_colours(lamp.lit);
-    gfx.fill_circle(cx, cy, r, fill);
-    gfx.stroke_circle(cx, cy, r, 2.0, stroke);
-    let ink = if lamp.lit { TEXT } else { MUTED };
-    gfx.text(
-        cx,
-        cy + 6.0,
-        lamp.label,
-        TextStyle::new(17, Weight::Bold, ink),
-        Align::Centre,
-    );
-}
-
-/// A stick well with its cap pushed to the stick's position; the cap turns accent while the stick is
-/// pressed in.
-fn pad_stick(gfx: &mut Gfx<'_>, cx: f32, cy: f32, stick: Stick) {
-    gfx.fill_circle(cx, cy, 56.0, BG);
-    gfx.stroke_circle(cx, cy, 56.0, 2.0, LINE);
-    let (x, y) = (cx + stick.x * STICK_TRAVEL, cy + stick.y * STICK_TRAVEL);
-    let (fill, stroke) = match (stick.pressed, stick.moved()) {
-        (true, _) => (ACCENT, ACCENT),
-        (false, true) => (TEXT.alpha(0.9), LINE),
-        (false, false) => (SURFACE2, LINE),
-    };
-    gfx.fill_circle(x, y, 30.0, fill);
-    gfx.stroke_circle(x, y, 30.0, 2.0, stroke);
-}
-
-fn pad_trigger(gfx: &mut Gfx<'_>, x: f32, y: f32, w: f32, trigger: &Trigger) {
-    let pulled = trigger.amount > 0.0;
-    let ink = if pulled { TEXT } else { MUTED };
-    gfx.text(
-        x + w / 2.0,
-        y - 12.0,
-        &trigger.label,
-        TextStyle::new(16, Weight::Bold, ink),
-        Align::Centre,
-    );
-    let bar = Rect::new(x, y, w, 20.0);
-    gfx.fill_round_rect(bar, 10.0, SURFACE2);
-    gfx.stroke_round_rect(bar, 10.0, 1.0, LINE);
-    if pulled {
-        let fill_w = w * trigger.amount;
-        gfx.fill_round_rect(Rect::new(x, y, fill_w, 20.0), 10.0_f32.min(fill_w / 2.0), ACCENT);
-    }
-}
-
-fn pad_shoulder(gfx: &mut Gfx<'_>, x: f32, y: f32, w: f32, label: &str, lit: bool) {
-    let (fill, stroke) = lamp_colours(lit);
-    let r = Rect::new(x, y, w, 40.0);
-    gfx.fill_round_rect(r, 20.0, fill);
-    gfx.stroke_round_rect(r, 20.0, 2.0, stroke);
-    let ink = if lit { TEXT } else { MUTED };
-    gfx.text(
-        x + w / 2.0,
-        y + 27.0,
-        label,
-        TextStyle::new(17, Weight::Bold, ink),
-        Align::Centre,
-    );
-}
-
-/// The d-pad's cross, each pressed arm filled in accent.
-fn pad_dpad(gfx: &mut Gfx<'_>, dx: f32, dy: f32, pressed: [bool; 4]) {
-    for r in [
-        Rect::new(dx - 18.0, dy - 50.0, 36.0, 100.0),
-        Rect::new(dx - 50.0, dy - 18.0, 100.0, 36.0),
-    ] {
-        gfx.fill_round_rect(r, 6.0, SURFACE2);
-        gfx.stroke_round_rect(r, 6.0, 2.0, LINE);
-    }
-    gfx.fill_rect(Rect::new(dx - 16.0, dy - 16.0, 32.0, 32.0), SURFACE2);
-    let arms = [
-        Rect::new(dx - 18.0, dy - 50.0, 36.0, 32.0),
-        Rect::new(dx + 18.0, dy - 18.0, 32.0, 36.0),
-        Rect::new(dx - 18.0, dy + 18.0, 36.0, 32.0),
-        Rect::new(dx - 50.0, dy - 18.0, 32.0, 36.0),
+/// Draws where the sticks are and how far the triggers are pulled, on a panel each, from `y` down.
+fn draw_axes(gfx: &mut Gfx<'_>, look: Palette, y: f32, pad: &PadState) {
+    const SIZE: (f32, f32) = (330.0, 330.0);
+    const GAP: f32 = 24.0;
+    const WELL: f32 = 200.0;
+    const CAP: f32 = 48.0;
+    let head = words(26, Weight::Bold, look.ink);
+    let small = words(23, Weight::Medium, look.ink);
+    let sticks = [
+        ("Left stick", pad.left_x, pad.left_y, Pad::LeftStick),
+        ("Right stick", pad.right_x, pad.right_y, Pad::RightStick),
     ];
-    for (arm, _) in arms.into_iter().zip(pressed).filter(|&(_, lit)| lit) {
-        gfx.fill_round_rect(arm, 6.0, ACCENT);
+    for (i, (name, x, y_, button)) in sticks.into_iter().enumerate() {
+        let stick = Stick::new(x, y_, pad.is_pressed(button));
+        let r = Rect::new(desk::LEFT + i as f32 * (SIZE.0 + GAP), y, SIZE.0, SIZE.1);
+        bay::panel(gfx, r, STEP, look.ink, look.paper);
+        let cx = r.x + r.w / 2.0;
+        let base = gfx.baseline(r.y + 14.0, 38.0, head);
+        gfx.text(cx, base, name, head, Align::Centre);
+        let well = Rect::new(cx - WELL / 2.0, r.y + 60.0, WELL, WELL);
+        bay::panel(gfx, well, 24.0, look.ink, look.paper.mix(look.ink, 0.14));
+        let reach = (WELL - CAP) / 2.0 - 8.0;
+        let (px, py) = (cx + stick.x * reach, well.y + WELL / 2.0 + stick.y * reach);
+        let cap = Rect::new(px - CAP / 2.0, py - CAP / 2.0, CAP, CAP);
+        let lit = stick.pressed || stick.moved();
+        let fill = if lit { desk::RED } else { look.ink };
+        bay::panel(gfx, cap, 12.0, look.ink, fill);
+        let base = gfx.baseline(r.y + r.h - 56.0, 38.0, small);
+        gfx.text(cx, base, &stick.readout(), small, Align::Centre);
+    }
+    let x = desk::LEFT + 2.0 * (SIZE.0 + GAP);
+    let r = Rect::new(x, y, desk::LEFT + desk::WIDTH - x, SIZE.1);
+    bay::panel(gfx, r, STEP, look.ink, look.paper);
+    let triggers = [("L2", pad.left_trigger), ("R2", pad.right_trigger)];
+    for (i, (name, raw)) in triggers.into_iter().enumerate() {
+        let trigger = Trigger::new(name, raw);
+        let y = r.y + 44.0 + i as f32 * 130.0;
+        let base = gfx.baseline(y, 38.0, head);
+        gfx.text(r.x + 36.0, base, &trigger.label, head, Align::Left);
+        let bar = Rect::new(r.x + 36.0, y + 46.0, r.w - 72.0, 40.0);
+        desk::bar(gfx, bar, look, trigger.amount);
     }
 }
 
@@ -482,37 +357,34 @@ mod tests {
     }
 
     #[test]
-    fn pressed_buttons_are_lit_and_face_buttons_labelled_as_the_menus_label_them() {
-        let mut pad = pressed(Pad::East);
-        pad.press(Pad::DPadLeft);
-        pad.press(Pad::LeftShoulder);
-        pad.press(Pad::Start);
-        let view = PadView::new(&pad, ButtonStyle::Nintendo);
+    fn the_handheld_shows_the_button_pressed_last_named_as_the_menus_name_it() {
+        let style = ButtonStyle::Nintendo;
+        let mut test = ControllerTest::new();
+        assert_eq!(test.lcd(style), Lcd::Pad(None, String::new()));
+        let mut pad = pressed(Pad::DPadLeft);
+        test.follow(&pad);
+        assert_eq!(test.lcd(style), Lcd::Pad(Some(PadPart::Left), "Left".to_owned()));
+        pad.press(Pad::East);
+        test.follow(&pad);
+        assert_eq!(test.lcd(style), Lcd::Pad(Some(PadPart::East), "A".to_owned()));
+        test.follow(&pressed(Pad::DPadLeft));
         assert_eq!(
-            view.face.map(|l| l.label),
-            ["X", "A", "B", "Y"],
-            "A on the right, B at the bottom"
+            test.lcd(style),
+            Lcd::Pad(None, "A".to_owned()),
+            "let go: named, not lit"
         );
-        assert_eq!(view.face.map(|l| l.lit), [false, true, false, false]);
-        assert_eq!(view.dpad, [false, false, false, true]);
-        assert_eq!((view.l1, view.r1), (true, false));
-        assert_eq!((view.select, view.start, view.guide), (false, true, false));
-        assert!(!view.left.pressed && !view.right.pressed);
-        assert!(
-            PadView::new(&pressed(Pad::RightStick), ButtonStyle::Nintendo)
-                .right
-                .pressed
-        );
+        test.follow(&pressed(Pad::RightStick));
+        assert_eq!(test.lcd(style), Lcd::Pad(None, "R3".to_owned()));
     }
 
     #[test]
-    fn playstation_face_buttons_are_labelled_with_their_glyphs() {
-        let view = PadView::new(&PadState::default(), ButtonStyle::PlayStation);
-        assert_eq!(
-            view.face.map(|l| l.label),
-            ["△", "○", "✕", "□"],
-            "top (Sort), right (Back), bottom (Confirm), left (Options)"
-        );
+    fn face_buttons_are_named_by_the_button_style_and_every_button_has_a_name() {
+        let names = |style| [Pad::North, Pad::East, Pad::South, Pad::West].map(|b| name(b, style));
+        assert_eq!(names(ButtonStyle::Nintendo), ["X", "A", "B", "Y"]);
+        assert_eq!(names(ButtonStyle::PlayStation), ["△", "○", "✕", "□"]);
+        for (button, ..) in NAMES {
+            assert!(!name(button, ButtonStyle::Xbox).is_empty(), "{button:?}");
+        }
     }
 
     #[test]
@@ -522,13 +394,13 @@ mod tests {
             (-0.41 * i16::MAX as f32) as i16,
             false,
         );
-        assert_eq!(stick.readout(), "x 0.62 · y \u{2212}0.41");
+        assert_eq!(stick.readout(), "x 0.62, y \u{2212}0.41");
         assert!(stick.moved());
         let full = Stick::new(i16::MIN, i16::MAX, false);
         assert_eq!((full.x, full.y), (-1.0, 1.0), "clamped to -1…1");
-        assert_eq!(full.readout(), "x \u{2212}1.00 · y 1.00");
+        assert_eq!(full.readout(), "x \u{2212}1.00, y 1.00");
         let rest = Stick::new(-100, 50, false);
-        assert_eq!(rest.readout(), "x 0.00 · y 0.00", "never -0.00");
+        assert_eq!(rest.readout(), "x 0.00, y 0.00", "never -0.00");
         assert!(!rest.moved());
     }
 
@@ -644,13 +516,5 @@ mod tests {
         ctx.input_kind = InputKind::Keyboard;
         tick_at(&mut nav, ctx, 0);
         assert_eq!(nav.top().hints(), vec![Hint::new(&[Action::Back], "Back")]);
-    }
-
-    #[test]
-    fn the_divider_runs_down_to_near_the_bottom_of_a_taller_canvas() {
-        assert_eq!(divider(), Rect::new(M + CARD_W, TOP, 1.0, 740.0));
-        ui::with_h(1200.0, || {
-            assert_eq!(divider(), Rect::new(M + CARD_W, TOP, 1.0, 860.0))
-        });
     }
 }

@@ -7,7 +7,14 @@ use super::{Row, Section};
 use crate::ctx::Ctx;
 use crate::screens::home::name;
 use crate::ui::input::{Action, Input};
+use crate::ui::lcd::Lcd;
 use crate::ui::nav::Transition;
+
+/// Home's Shelves on the handheld, the `chosen` one in red.
+fn shelves(ctx: &Ctx, chosen: usize) -> Lcd {
+    let shown = ctx.home_shelves.shelves().into_iter().map(|(_, on)| on);
+    Lcd::Shelves(shown.collect(), chosen)
+}
 
 #[derive(Default)]
 pub struct Home {
@@ -20,15 +27,21 @@ impl Section for Home {
         "Home"
     }
 
+    fn lcd(&self, ctx: &Ctx) -> Lcd {
+        shelves(ctx, usize::MAX)
+    }
+
     fn rows(&mut self, ctx: &Ctx) -> Vec<Row> {
         ctx.home_shelves
             .shelves()
             .into_iter()
-            .map(|(shelf, on)| {
+            .enumerate()
+            .map(|(i, (shelf, on))| {
                 Row::new(name(shelf))
                     .value(if on { "On" } else { "Off" })
                     .verb("On/Off")
                     .moves()
+                    .lcd(shelves(ctx, i))
             })
             .collect()
     }

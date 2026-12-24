@@ -28,11 +28,11 @@ use crate::ctx::{self, Ctx, Play, Start};
 use crate::launch::{self, FAILED_TITLE};
 use crate::library::db::GameRow;
 use crate::libretro::{Core, CoreDirs, CoreSetup, Frame, GlHost, PortDevice, Stick};
+use crate::screens::behind;
 use crate::screens::message::Message;
 use crate::screens::pause::{PauseMenu, Request, SlotInfo};
 use crate::systems::{self, System};
 use crate::ui::Rect;
-use crate::ui::cover::playtime_label;
 use crate::ui::gfx::Gfx;
 use crate::ui::input::Input;
 use crate::ui::nav::{Hint, Nav, Screen, Transition};
@@ -644,7 +644,18 @@ impl Session {
     /// The Pause Menu's heading line: "<System> · <Playtime> played".
     fn meta(&self) -> String {
         let secs = self.playtime_before + self.timer.played(Instant::now()).as_secs();
-        format!("{} · {} played", self.system.name, playtime_label(secs))
+        format!("{}, {} played", self.system.name, behind::playtime(secs.max(1)))
+    }
+
+    /// The Game's last picture, without the border it draws round it (ADR 0021).
+    fn still(&self) -> states::Rgb {
+        states::frame_rgb(self.core().frame()).part(self.part())
+    }
+
+    /// How many times as wide as tall the Game's picture is.
+    fn aspect(&self) -> f32 {
+        let r = self.picture((1600.0, 900.0));
+        r.w / r.h.max(1.0)
     }
 
     /// Writes slot `n`'s Save State and a screenshot of the current frame (FR-EMB-5).
@@ -980,7 +991,8 @@ pub fn on_pause(nav: &mut Nav) {
     };
     let menu = PauseMenu::new(&session.title, session.meta(), slots)
         // Every Core restarts its Game, by resetting or by loading again (cores::Restart).
-        .with_capabilities(session.has_states, true);
+        .with_capabilities(session.has_states, true)
+        .with_picture(session.still(), session.aspect());
     nav.push(Box::new(menu));
 }
 

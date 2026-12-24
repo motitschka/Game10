@@ -4,22 +4,17 @@
 
 use crate::cores::{self, CoreInfo, Download, DownloadState};
 use crate::ctx::{Ctx, Play};
-use crate::screens::message::{self, Message, PANEL_W};
+use crate::screens::message::Message;
 use crate::ui::Rect;
-use crate::ui::cover::focus_ring;
-use crate::ui::gfx::{Align, Gfx, TextStyle};
+use crate::ui::desk;
+use crate::ui::gfx::Gfx;
 use crate::ui::input::{Action, Input, Pointer};
 use crate::ui::nav::{Hint, Screen, Transition};
-use crate::ui::text::Weight;
-use crate::ui::theme::{ACCENT, LINE, MUTED, SURFACE2, TEXT};
 
 const TITLE: &str = "Downloading the Core";
 const FAILED_TITLE: &str = "Couldn't download the Core";
-const PAD: f32 = 56.0;
-const BAR_W: f32 = PANEL_W - 2.0 * PAD;
-const BAR_H: f32 = 24.0;
-const BUTTON_W: f32 = 200.0;
-const BUTTON_H: f32 = 64.0;
+/// The progress bar's height, and the space under it.
+const BAR: (f32, f32) = (34.0, 30.0);
 
 /// A Core's zip body is read in bytes; shown to the player in decimal megabytes.
 fn human(bytes: u64) -> String {
@@ -174,53 +169,24 @@ impl Screen for DownloadCore {
             msg.draw(gfx, ctx);
             return;
         }
-        message::dim(gfx);
-        let title_text = self.label();
-        let progress = progress_text(&self.progress);
-        let body = TextStyle::new(22, Weight::Regular, MUTED);
-        let h = PAD + 34.0 + 32.0 + 24.0 + BAR_H + 32.0 + BUTTON_H + PAD;
-        let p = message::panel(gfx, h);
-        let x = p.x + PAD;
-        let mut y = p.y + PAD + 34.0;
-        gfx.text(
-            x,
-            y,
-            &title_text,
-            TextStyle::new(34, Weight::Bold, TEXT),
-            Align::Left,
-        );
-        y += 32.0;
-        gfx.text(x, y, &progress, body, Align::Left);
-        y += 24.0;
-        let bar = Rect::new(x, y, BAR_W, BAR_H);
-        gfx.fill_round_rect(bar, BAR_H / 2.0, SURFACE2);
-        if let DownloadState::Running {
-            received,
-            total: Some(total),
-        } = self.progress
-            && total > 0
-        {
-            let fraction = (received as f64 / total as f64).clamp(0.0, 1.0) as f32;
-            let filled = Rect::new(bar.x, bar.y, bar.w * fraction, bar.h);
-            gfx.fill_round_rect(filled, BAR_H / 2.0, ACCENT);
-        }
-        gfx.stroke_round_rect(bar, BAR_H / 2.0, 1.0, LINE);
-        let cancel = Rect::new(
-            p.x + p.w - PAD - BUTTON_W,
-            p.y + p.h - PAD - BUTTON_H,
-            BUTTON_W,
-            BUTTON_H,
-        );
-        focus_ring(gfx, cancel, 14.0);
-        gfx.fill_round_rect(cancel, 14.0, SURFACE2);
-        gfx.text(
-            cancel.x + cancel.w / 2.0,
-            cancel.y + cancel.h / 2.0 + 8.0,
-            "Cancel",
-            TextStyle::new(22, Weight::Bold, TEXT),
-            Align::Centre,
-        );
-        self.cancel_hit = Some(cancel);
+        let look = ctx.behind.look();
+        let below = BAR.0 + BAR.1 + desk::BUTTON_H;
+        // A line that is empty at first would have the dialog grow.
+        let progress = match progress_text(&self.progress) {
+            text if text.is_empty() => "Starting".to_owned(),
+            text => text,
+        };
+        let room = desk::dialog(gfx, look, ("", &self.label(), &progress), below);
+        let part = match self.progress {
+            DownloadState::Running {
+                received,
+                total: Some(total),
+            } if total > 0 => (received as f64 / total as f64) as f32,
+            _ => 0.0,
+        };
+        desk::bar(gfx, Rect::new(room.x, room.y, room.w, BAR.0), look, part);
+        let at = (room.x, room.y + BAR.0 + BAR.1);
+        self.cancel_hit = Some(desk::button(gfx, at, look, "Cancel", true));
     }
 
     fn hints(&self) -> Vec<Hint> {

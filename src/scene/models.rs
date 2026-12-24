@@ -104,6 +104,11 @@ parts! {
             reed(b, x, z, n, GREEN, LEAF);
         }
     };
+    Zed = |b| {
+        b.block([0.0, 0.8, 0.0], [1.4, 0.36, 0.5], YELLOW, 0.06);
+        b.block([0.0, -0.8, 0.0], [1.4, 0.36, 0.5], YELLOW, 0.06);
+        b.rod([0.5, 0.7, 0.0], [-0.5, -0.7, 0.0], 0.22, 0.22, YELLOW, 4);
+    };
     Rock = rock;
     Trilobite = |b| trilobite(b, WOOD, BRASS);
     Flier = flier;

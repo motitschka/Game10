@@ -848,14 +848,15 @@ impl Library {
         self.set_setting("button_style", style.id())
     }
 
-    /// How many Games each row of every grid of covers shows (FR-UI-7); 8 until changed, or if the
-    /// stored value is not a number from 6 to 10.
+    /// How many Games each row of every grid of covers shows (FR-UI-7); 6 until changed, or if the
+    /// stored value is not a number from 5 up. More than a row can hold now was a choice once: it
+    /// reads as the most.
     pub fn games_per_row(&self) -> Result<usize, DbError> {
         Ok(self
             .setting("games_per_row")?
             .and_then(|v| v.parse().ok())
-            .filter(|n| (grid::MIN_PER_ROW..=grid::MAX_PER_ROW).contains(n))
-            .unwrap_or(grid::DEFAULT_PER_ROW))
+            .filter(|&n| n >= grid::MIN_PER_ROW)
+            .map_or(grid::DEFAULT_PER_ROW, |n: usize| n.min(grid::MAX_PER_ROW)))
     }
 
     pub fn set_games_per_row(&self, per_row: usize) -> Result<(), DbError> {
@@ -1584,22 +1585,26 @@ mod tests {
     }
 
     #[test]
-    fn games_per_row_defaults_to_8_and_round_trips() {
+    fn games_per_row_defaults_to_6_and_round_trips() {
         let lib = Library::open_in_memory().unwrap();
-        assert_eq!(lib.games_per_row().unwrap(), 8);
-        for n in [6, 10] {
+        assert_eq!(lib.games_per_row().unwrap(), 6);
+        for n in [5, 8] {
             lib.set_games_per_row(n).unwrap();
             assert_eq!(lib.games_per_row().unwrap(), n);
         }
-        assert_eq!(lib.setting("games_per_row").unwrap().as_deref(), Some("10"));
+        assert_eq!(lib.setting("games_per_row").unwrap().as_deref(), Some("8"));
+        for more in ["9", "10"] {
+            lib.set_setting("games_per_row", more).unwrap();
+            assert_eq!(lib.games_per_row().unwrap(), 8, "a choice of earlier versions");
+        }
     }
 
     #[test]
-    fn games_per_row_outside_6_to_10_or_not_a_number_reads_as_8() {
+    fn games_per_row_under_5_or_not_a_number_reads_as_6() {
         let lib = Library::open_in_memory().unwrap();
-        for stored in ["5", "11", "0", "-7", "eight", "", "8.5"] {
+        for stored in ["4", "0", "-7", "eight", "", "7.5"] {
             lib.set_setting("games_per_row", stored).unwrap();
-            assert_eq!(lib.games_per_row().unwrap(), 8, "stored {stored:?}");
+            assert_eq!(lib.games_per_row().unwrap(), 6, "stored {stored:?}");
         }
     }
 
@@ -1611,11 +1616,8 @@ mod tests {
             lib.set_show_playtime(show).unwrap();
             assert_eq!(lib.show_playtime().unwrap(), show);
         }
-        assert_eq!(
-            lib.setting("show_playtime").unwrap().as_deref(),
-            Some("grids_and_home")
-        );
-        for stored in ["", "Grids", "home", "on"] {
+        // The last one is what it was called when Home had a choice of its own.
+        for stored in ["", "Grids", "home", "on", "grids_and_home"] {
             lib.set_setting("show_playtime", stored).unwrap();
             assert_eq!(
                 lib.show_playtime().unwrap(),

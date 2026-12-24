@@ -48,10 +48,10 @@ The table is in **System Order**: Nintendo first, then Sony, each by European re
 - **FR-HOME-2** Home shows the Shelves the player has switched on, in the order the player gave them. Settings → Home lists the four Shelves (Favorites, Continue playing, Recently added, Most played) in Home's order: Confirm switches the focused Shelf on or off, and left/right move it up or down the list. By default all four are on, in that order. The last Shelf left on can't be switched off.
 - **FR-HOME-3** Each Shelf shows at most 20 Games. A "See all" item opens a grid of every Game in the library in that Shelf's order (Last played, Recently added or Most played), with Games never played last; on Favorites it opens a grid of the Favorites only. That grid can be sorted like a Console Page (FR-CAR-5), but the order chosen there is not remembered: it opens in its Shelf's order every time. The "See all" item of Continue playing, Recently added and Most played reads "All games" with the number of Games it opens; on Favorites it reads "See all" with the number of Favorites. On a Shelf, a press of Left on its first Game moves to its last item (its "See all" or "All games" item) and a press of Right on that item moves to its first Game; while Left or Right is held, the focus stops at either end. The Sort button (X on a Nintendo-style controller) opens the same grid from any Game of the Shelf.
 - **FR-HOME-4** Recently added holds the 20 most recently found Games. Continue playing is ordered by last played. Most played is ordered by Playtime.
-- **FR-HOME-5** An empty Shelf stays visible, and Home shows a hint explaining how to fill it.
+- **FR-HOME-5** An empty Shelf stays visible, and Home shows a hint explaining how to fill it. With no Games at all (hidden ones included), Home says instead that each System has its folder in the Games Root, with a button that looks for Games again and one that shows the folders in the file manager.
 - **FR-HOME-6** At most 5 Favorites exist. Favoriting a 6th Game opens a picker to choose which Favorite to replace.
 - **FR-HOME-7** Home shows one Shelf at a time: its chosen Game large, the Games beside it smaller, and the names of all the Shelves, of which the shown one is highlighted. A box shows the chosen Game's Display Title, System, Playtime and when it was last played. Up and Down, a mouse wheel notch or a click on a name go to another Shelf, which shows the Game it was left on. While this moves, the next input is taken at once.
-- **FR-HOME-8** While Favorites and Continue playing are both empty, Home opens on the first Shelf shown that has Games (normally Recently added), so a new player sees their Games at once; with no Games at all it opens on the first Shelf. A sideways wheel or touchpad swipe goes along the Shelf and stops at its ends. A click on a Game that isn't chosen chooses it, and a click on the chosen one opens it.
+- **FR-HOME-8** While Favorites and Continue playing are both empty, Home opens on the first Shelf shown that has Games (normally Recently added), so a new player sees their Games at once; with only hidden Games it opens on the first Shelf. A sideways wheel or touchpad swipe goes along the Shelf and stops at its ends. A click on a Game that isn't chosen chooses it, and a click on the chosen one opens it.
 
 ### Carousel and Console Pages
 
@@ -83,7 +83,7 @@ The table is in **System Order**: Nintendo first, then Sony, each by European re
 ### Artwork
 
 - **FR-ART-1** Panthalassa fetches tall covers and wide hero images from SteamGridDB, matching the title cleaned from the file or folder name (FR-LIB-6) and taking the top result automatically. Renaming a Game changes only its Display Title, never which Artwork it gets; a new file name searches again.
-- **FR-ART-2** "Choose different Artwork" lets the player browse other SteamGridDB results for that Game.
+- **FR-ART-2** "Choose artwork" lets the player browse other SteamGridDB covers for that Game.
 - **FR-ART-3** Without an API key, or without a match, Panthalassa shows the Display Title and a System icon.
 - **FR-ART-4** Fetched Artwork is cached locally and not re-downloaded on every start.
 - **FR-ART-5** A Game's release date is the one SteamGridDB gives for the game its title matched (FR-ART-1). When the player sorts a grid by Newest release or Oldest release, Panthalassa asks SteamGridDB once for each Game in that grid whose date it has not asked for yet, in the background and without fetching images; it never asks about the whole library on its own (SteamGridDB's terms forbid bulk use). Without an API key or without a match, a Game has no release date. A grid sorted by a release order says why its Games are not in date order: without an API key, "Release dates need a SteamGridDB API key (Settings → Artwork)"; with a key but SteamGridDB's requests stopped this run (the key refused, or asked to slow down), "Release dates can't be fetched right now (SteamGridDB refused the requests)"; while dates are being asked for, "Getting release dates… n of N".
@@ -141,7 +141,7 @@ Built in milestone 8 (ADR 0016, research in [research/m8-newer-cores.md](researc
 - **FR-UI-1** Every screen is fully usable with a controller alone, and with mouse and keyboard alone. With a keyboard, Page Up and Page Down move a grid by one screen of rows and Home and End to its first and last Game; Shift+Tab switches to the previous view. In Settings, the ‹ and › of a choice row step it back and forward with one click.
 - **FR-UI-2** Menus use Nintendo-style confirm/back by default (right face button confirms). Settings can switch to Xbox/PlayStation style.
 - **FR-UI-3** Startup window mode setting: Remember last (default), Always fullscreen, Always windowed.
-- **FR-UI-4** The menus look different by day and in the evening, which lasts from 19:00 to 7:00 by the computer's clock. Settings → Display → Day and evening can fix either one. (Until the new look is in everywhere, the screens that don't have it yet are always dark.)
+- **FR-UI-4** The menus look different by day and in the evening, which lasts from 19:00 to 7:00 by the computer's clock. Settings → Display → Day and evening can fix either one.
 - **FR-UI-5** Panthalassa does not start automatically on login.
 - **FR-UI-6** The menus fill a screen taller than 16:9, such as a 16:10 laptop screen: they are laid out
   1920 wide and as tall as the screen's shape needs (up to 4:3), with nothing stretched. The extra
@@ -150,13 +150,12 @@ Built in milestone 8 (ADR 0016, research in [research/m8-newer-cores.md](researc
   way. The Game's picture itself, in its own aspect ratio, fills the whole screen's height or its whole
   width, on a screen of any shape (ADR 0020). Menus on a screen wider than 16:9 show bars at the sides.
 - **FR-UI-7** Every grid of covers (Console Pages, "See all", Search results) shows the same number of
-  Games per row, which the player sets from 6 to 10 (default 8) in Settings → Display. The grid is
-  centred and runs from margin to margin: the gaps between covers stay the same, and the covers grow
-  or shrink to fit.
-- **FR-UI-8** Playtime is shown under the focused cover only, without the Display Title, and not for
-  a Game played for less than a minute. A setting in Settings → Display chooses where: Off, Grids
-  (default), or Grids and Home. Grids are Console Pages and "See all"; Search results keep their
-  Display Title and System under the focused cover and show no Playtime.
+  Games per row, which the player sets from 5 to 8 (default 6) in Settings → Display. The grid takes
+  the left of the screen, beside the shark, whose handheld shows the chosen Game: the gaps between
+  covers stay the same, and the covers grow or shrink to fit.
+- **FR-UI-8** Beside a grid, a box shows the chosen Game's Display Title, its System and, on Console Pages
+  and "See all", its Playtime, but not for a Game played for less than a minute. Settings → Display →
+  Show Playtime (on by default) can leave the Playtime out there. Home's box always shows it.
 
 ### Settings
 

@@ -1,17 +1,20 @@
-//! The Pause Menu over a running Game (FR-EMB-3, FR-EMB-4, FR-EMB-5), after `screen_pause` in
-//! `design/generate_mockups.py`. It only decides what the player asked for; the session beneath
-//! it carries out saving, loading and quitting (see `session::sdl`).
+//! The Pause Menu over a running Game (FR-EMB-3, FR-EMB-4, FR-EMB-5): the shark sleeps while the Game
+//! waits on its handheld, and the choices are at the right, after `pause` in
+//! `design/panthalassa/32-checker-bay-screens.js`. It only decides what the player asked for; the
+//! session beneath it carries out saving, loading and quitting (see `session::sdl`).
 
 use crate::ctx::Ctx;
+use crate::screens::behind::{self, middle_dy};
 use crate::session::states::{Rgb, SLOTS};
-use crate::ui::anim::{Eased, FADE_TAU, FOCUS_TAU};
-use crate::ui::cover::{fit_lines, focus_ring};
-use crate::ui::gfx::{Align, Gfx, Layer, TextStyle};
+use crate::ui::bay::{Palette, names, words};
+use crate::ui::cover::ellipsize;
+use crate::ui::desk::{self, Words};
+use crate::ui::gfx::{Align, Gfx};
 use crate::ui::input::{Action, Input, Pointer};
-use crate::ui::nav::{Hint, Screen, Transition};
+use crate::ui::lcd::{Lcd, Paused};
+use crate::ui::nav::{Covers, Hint, Screen, Transition};
 use crate::ui::text::Weight;
-use crate::ui::theme::{ACCENT, Colour, DANGER, DIM, LINE, MUTED, SURFACE, SURFACE2, TEXT, WARN};
-use crate::ui::{self, M, Rect, W, hit};
+use crate::ui::{Rect, hit};
 
 /// What the player asked the session to do.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -50,21 +53,12 @@ const ITEMS: [&str; 5] = [
 ];
 const RESTART_TITLE: &str = "Restart the Game?";
 const RESTART_BODY: &str = "Progress since your last save is lost. Your In-game Save and Save States stay.";
-const CONFIRM_PAD: f32 = 56.0;
-const CONFIRM_TITLE_H: f32 = 42.0;
-const CONFIRM_BUTTON_W: f32 = 200.0;
-const CONFIRM_BUTTON_H: f32 = 64.0;
-const CONFIRM_BUTTON_GAP: f32 = 16.0;
-const CONFIRM_PANEL_W: f32 = 960.0;
 const THUMB_KEYS: [&str; SLOTS] = ["pause-slot-1", "pause-slot-2", "pause-slot-3"];
-const CARD_W: f32 = 360.0;
-const CARD_H: f32 = 270.0;
-const CARD_X: f32 = 680.0;
-const CARD_Y: f32 = 366.0;
-const CARD_PITCH: f32 = 392.0;
-/// How dark the frozen Game is behind the menu: darker than the mockup's `dim(sv, 0.6)`, so the
-/// slot labels stay legible over a bright Game.
-const BACKDROP: f32 = 0.72;
+/// Where the words and the rows start on the 1080 design, and how wide they are.
+const X: f32 = 1070.0;
+const TOP: f32 = 155.0;
+const ROOM: f32 = 780.0;
+const SLOT_GAP: f32 = 18.0;
 
 struct Slot {
     /// `None` when empty.
@@ -79,10 +73,6 @@ pub struct PauseMenu {
     available: [bool; ITEMS.len()],
     /// Why some items can't be chosen, shown under the list.
     unavailable_note: Option<&'static str>,
-    /// How far the menu has come in, 0 to 1: it slides and fades in over the dimmed Game.
-    appear: Eased,
-    /// Where the list's highlight bar is drawn, eased between rows.
-    bar: Eased,
     title: String,
     /// "<System> · <Playtime> played".
     meta: String,
@@ -99,6 +89,9 @@ pub struct PauseMenu {
     /// In `View::ConfirmRestart`: whether "Restart" has the focus rather than Cancel.
     restart_focused: bool,
     confirm_hits: Vec<(Rect, bool)>,
+    /// The Game on the handheld, and its last picture until that is handed to `Gfx`.
+    paused: Paused,
+    picture: Option<Rgb>,
 }
 
 impl PauseMenu {
@@ -106,8 +99,6 @@ impl PauseMenu {
         let mut menu = PauseMenu {
             available: [true; ITEMS.len()],
             unavailable_note: None,
-            appear: Eased::new(0.0),
-            bar: Eased::new(LIST_Y),
             title: title.to_owned(),
             meta,
             view: View::List,
@@ -120,6 +111,8 @@ impl PauseMenu {
             slot_hits: Vec::new(),
             restart_focused: false,
             confirm_hits: Vec::new(),
+            paused: Paused::new(title, 1.0),
+            picture: None,
         };
         for (i, info) in slots.into_iter().enumerate() {
             menu.slots.push(Slot {
@@ -144,6 +137,13 @@ impl PauseMenu {
             (false, true) => Some("This System's Core can't save states."),
             (true, false) => Some("This System's Core can't restart a game."),
         };
+        self
+    }
+
+    /// The same menu with the Game's last `picture` on the handheld, `aspect` times as wide as tall.
+    pub fn with_picture(mut self, picture: Rgb, aspect: f32) -> PauseMenu {
+        self.paused = Paused::new(&self.title, aspect);
+        self.picture = Some(picture);
         self
     }
 
@@ -263,56 +263,12 @@ impl PauseMenu {
         }
     }
 
-    /// The "Restart the Game?" dialog, over the Pause Menu's list, laid out like
-    /// `screens::confirm::Confirm`.
-    fn draw_restart_confirm(&mut self, gfx: &mut Gfx<'_>) {
-        gfx.fill_window(Colour::hex(0x000000).alpha(0.62));
-        let title_style = TextStyle::new(34, Weight::Bold, TEXT);
-        let body_style = TextStyle::new(22, Weight::Regular, MUTED);
-        let lines = gfx.wrap(RESTART_TITLE, title_style, CONFIRM_PANEL_W - 2.0 * CONFIRM_PAD);
-        let h = CONFIRM_PAD
-            + lines.len() as f32 * CONFIRM_TITLE_H
-            + 24.0
-            + 34.0
-            + 48.0
-            + CONFIRM_BUTTON_H
-            + CONFIRM_PAD;
-        let p = Rect::new(
-            (W - CONFIRM_PANEL_W) / 2.0,
-            (ui::h() - h) / 2.0,
-            CONFIRM_PANEL_W,
-            h,
-        );
-        gfx.fill_round_rect(p, 20.0, SURFACE);
-        gfx.stroke_round_rect(p, 20.0, 1.0, LINE);
-        let x = p.x + CONFIRM_PAD;
-        let mut y = p.y + CONFIRM_PAD - 8.0;
-        for line in &lines {
-            y += CONFIRM_TITLE_H;
-            gfx.text(x, y, line, title_style, Align::Left);
-        }
-        gfx.text(x, y + 24.0 + 34.0, RESTART_BODY, body_style, Align::Left);
-        self.confirm_hits.clear();
-        let top = p.y + p.h - CONFIRM_PAD - CONFIRM_BUTTON_H;
-        let mut right = p.x + p.w - CONFIRM_PAD;
-        for (yes, label) in [(true, "Restart"), (false, "Cancel")] {
-            let r = Rect::new(right - CONFIRM_BUTTON_W, top, CONFIRM_BUTTON_W, CONFIRM_BUTTON_H);
-            if yes == self.restart_focused {
-                focus_ring(gfx, r, 14.0);
-            }
-            gfx.fill_round_rect(r, 14.0, SURFACE2);
-            let ink = if yes { DANGER } else { TEXT };
-            let style = TextStyle::new(22, Weight::Bold, ink);
-            gfx.text(
-                r.x + r.w / 2.0,
-                r.y + r.h / 2.0 + 8.0,
-                label,
-                style,
-                Align::Centre,
-            );
-            self.confirm_hits.push((r, yes));
-            right -= CONFIRM_BUTTON_W + CONFIRM_BUTTON_GAP;
-        }
+    /// The "Restart the Game?" dialog, over the Pause Menu's list.
+    fn draw_restart_confirm(&mut self, gfx: &mut Gfx<'_>, look: Palette) {
+        let room = desk::dialog(gfx, look, ("", RESTART_TITLE, RESTART_BODY), desk::BUTTON_H);
+        let chosen = usize::from(self.restart_focused);
+        let places = desk::buttons(gfx, (room.x, room.y), look, &["Cancel", "Restart"], chosen, 0.0);
+        self.confirm_hits = places.into_iter().zip([false, true]).collect();
     }
 }
 
@@ -323,6 +279,10 @@ impl Screen for PauseMenu {
 
     fn is_modal(&self) -> bool {
         true
+    }
+
+    fn covers(&self) -> Covers {
+        Covers::All
     }
 
     fn handle(&mut self, input: Input, _: &mut Ctx) -> Transition {
@@ -379,20 +339,18 @@ impl Screen for PauseMenu {
         for (i, thumb) in self.uploads.drain(..) {
             gfx.set_image(THUMB_KEYS[i], thumb.as_ref());
         }
-        self.appear.set(1.0);
-        let t = self.appear.step(ctx.animate, FADE_TAU);
-        // The whole window: the Game's picture can reach past the canvas, as on a window wider
-        // than 16:9 (ADR 0020).
-        gfx.fill_window(Colour::hex(0x000000).alpha(BACKDROP * t));
-        let layer = Layer {
-            dx: -(1.0 - t) * SLIDE_IN,
-            dy: 0.0,
-            opacity: t,
-        };
-        self.bar.set(LIST_Y + self.item as f32 * LIST_PITCH);
-        self.bar.step(ctx.animate, FOCUS_TAU);
-        gfx.with_layer(layer, |gfx| self.draw_panel(gfx));
+        if let Some(picture) = self.picture.take() {
+            gfx.set_image(Paused::IMAGE, Some(&picture));
+        }
+        let moment = ctx.behind.paused(ctx);
+        behind::draw_paused(gfx, ctx, &moment.frame, &Lcd::Paused(self.paused.clone()));
+        let look = moment.look;
+        gfx.with_layer(moment.words, |gfx| self.draw_words(gfx, look));
+        if self.view == View::ConfirmRestart {
+            self.draw_restart_confirm(gfx, look);
+        }
     }
+
     fn hints(&self) -> Vec<Hint> {
         let (confirm, back) = match self.view {
             View::List => ("Select", "Resume"),
@@ -411,111 +369,85 @@ impl Screen for PauseMenu {
     }
 }
 
-/// How far the panel slides in from, in logical pixels.
-const SLIDE_IN: f32 = 72.0;
-/// Where the list's first row is, and the distance between rows.
-const LIST_Y: f32 = 320.0;
-const LIST_PITCH: f32 = 84.0;
-/// How far above the bottom the "Opens with…" footer's baseline is: at 960 on a 1080 canvas.
-const FOOTER_FROM_BOTTOM: f32 = 120.0;
-
 impl PauseMenu {
-    /// Everything but the dimmed Game behind: the panel, full height (`ui::h`), and what the
-    /// current view shows. The list and the slots hang from the top, the footer keeps its distance
-    /// from the bottom and the restart dialog stays centred (ADR 0018).
-    fn draw_panel(&mut self, gfx: &mut Gfx<'_>) {
-        gfx.fill_rect(Rect::new(0.0, 0.0, 600.0, ui::h()), SURFACE.alpha(0.94));
-        gfx.fill_rect(Rect::new(600.0, 0.0, 1.0, ui::h()), LINE);
-        let mut x = M;
-        for c in "PAUSED".chars() {
-            let style = TextStyle::new(15, Weight::Bold, ACCENT);
-            x += gfx.text(x, 170.0, &c.to_string(), style, Align::Left) + 3.0;
-        }
-        let big = TextStyle::new(40, Weight::ExtraBold, TEXT);
-        let title = fit_lines(&self.title, 600.0 - 2.0 * M + 48.0, 1, |s| gfx.measure(s, big));
-        gfx.text(M, 228.0, title.first().map_or("", |s| s), big, Align::Left);
-        let meta = TextStyle::new(19, Weight::Medium, MUTED);
-        gfx.text(M, 266.0, &self.meta, meta, Align::Left);
+    /// What is at the right: the Game's name over the list, or a question over the slots.
+    fn draw_words(&mut self, gfx: &mut Gfx<'_>, look: Palette) {
         self.item_hits.clear();
-        // The highlight glides between rows rather than jumping.
-        let bar_y = self.bar.value();
-        gfx.fill_round_rect(Rect::new(M - 24.0, bar_y, 456.0, 70.0), 14.0, SURFACE2);
-        gfx.fill_round_rect(Rect::new(M - 24.0, bar_y + 15.0, 5.0, 40.0), 2.0, ACCENT);
-        for (i, label) in ITEMS.iter().enumerate() {
-            let y = LIST_Y + i as f32 * LIST_PITCH;
-            let r = Rect::new(M - 24.0, y, 456.0, 70.0);
-            let on = i == self.item;
-            let weight = if on { Weight::Bold } else { Weight::Medium };
-            let ink = if self.available[i] { TEXT } else { DIM };
-            gfx.text(M, y + 44.0, label, TextStyle::new(24, weight, ink), Align::Left);
-            if self.available[i] && (i == 1 || i == 2 || i == 3) {
-                let arrow = TextStyle::new(26, Weight::SemiBold, MUTED);
-                gfx.text(M + 408.0, y + 44.0, "›", arrow, Align::Right);
-            }
-            self.item_hits.push((r, i));
-        }
-        if let Some(note) = self.unavailable_note {
-            let style = TextStyle::new(17, Weight::Medium, MUTED);
-            let y = 320.0 + ITEMS.len() as f32 * 84.0 + 24.0;
-            for (k, line) in gfx.wrap(note, style, 600.0 - 2.0 * M).iter().enumerate() {
-                gfx.text(M, y + k as f32 * 24.0, line, style, Align::Left);
-            }
-        }
-        let footer = TextStyle::new(16, Weight::Medium, DIM);
-        gfx.text(
-            M,
-            ui::h() - FOOTER_FROM_BOTTOM,
-            "Opens with Guide, Select + Start, or Esc",
-            footer,
-            Align::Left,
-        );
         self.slot_hits.clear();
-        if self.view == View::List {
-            return;
-        }
-        if self.view == View::ConfirmRestart {
-            self.draw_restart_confirm(gfx);
-            return;
-        }
-        let heading = if self.view == View::Save {
-            "Save to slot"
-        } else {
-            "Load from slot"
+        let slots = matches!(self.view, View::Save | View::Load);
+        let (lead, title, line) = match self.view {
+            View::Save => ("Save state", "Which slot?", "A used slot is replaced."),
+            View::Load => (
+                "Load state",
+                "Which slot?",
+                "The Game goes on from there. What isn't saved is lost.",
+            ),
+            View::List | View::ConfirmRestart => ("Paused", self.title.as_str(), self.meta.as_str()),
         };
-        let heading_style = TextStyle::new(30, Weight::ExtraBold, TEXT);
-        gfx.text(CARD_X, 330.0, heading, heading_style, Align::Left);
+        let mut y = TOP + middle_dy();
+        let style = words(28, Weight::SemiBold, look.ink);
+        let base = gfx.baseline(y, 38.0, style);
+        gfx.text(X, base, lead, style, Align::Left);
+        y += 38.0;
+        let size = 70.0 * (ROOM / gfx.measure(title, names(70, look.ink)).max(1.0)).min(1.0);
+        let style = names(size.max(40.0) as u16, look.ink);
+        let title = ellipsize(title, ROOM, |s| gfx.measure(s, style));
+        let base = gfx.baseline(y, 78.0, style);
+        gfx.text(X, base, &title, style, Align::Left);
+        y += 78.0;
+        let style = words(29, Weight::Bold, look.ink);
+        let line = ellipsize(line, ROOM, |s| gfx.measure(s, style));
+        let base = gfx.baseline(y, 42.0, style);
+        gfx.text(X, base, &line, style, Align::Left);
+        y += 42.0 + 24.0;
+        if slots {
+            self.draw_slots(gfx, look, y);
+        } else {
+            self.draw_list(gfx, look, y);
+        }
+    }
+
+    fn draw_list(&mut self, gfx: &mut Gfx<'_>, look: Palette, mut y: f32) {
+        for (i, name) in ITEMS.into_iter().enumerate() {
+            let r = Rect::new(X, y, ROOM, desk::ROW_H);
+            let can = self.available[i];
+            desk::faded(gfx, can, |gfx| {
+                let on = desk::plate(gfx, r, look, i == self.item);
+                let row = Words {
+                    name,
+                    opens: can && (i == 1 || i == 2),
+                    ..Words::default()
+                };
+                desk::row_words(gfx, r, on, row);
+            });
+            self.item_hits.push((r, i));
+            y += desk::ROW_H + desk::ROW_GAP;
+        }
+        let style = words(24, Weight::SemiBold, look.ink);
+        let help = "Opens with Guide, Select + Start, or Esc";
+        for line in self.unavailable_note.into_iter().chain([help]) {
+            y = desk::lines(gfx, (X, y + 6.0), ROOM, 2, style, line);
+        }
+    }
+
+    fn draw_slots(&mut self, gfx: &mut Gfx<'_>, look: Palette, y: f32) {
+        let w = (ROOM - 2.0 * SLOT_GAP) / 3.0;
         for (i, key) in THUMB_KEYS.into_iter().enumerate() {
-            let r = Rect::new(CARD_X + i as f32 * CARD_PITCH, CARD_Y, CARD_W, CARD_H);
-            let fade = if self.selectable(i) { 1.0 } else { 0.4 };
+            let r = Rect::new(X + i as f32 * (w + SLOT_GAP), y, w, desk::slot_h(w));
             let slot = &self.slots[i];
-            if self.slot == Some(i) {
-                gfx.stroke_round_rect(r.inset(-6.0), 16.0, 4.0, TEXT);
-            }
-            if slot.when.is_some() && slot.has_thumb && gfx.draw_image(key, r) {
-                gfx.stroke_round_rect(r, 12.0, 2.0, LINE);
-            } else {
-                gfx.fill_round_rect(r, 12.0, SURFACE.alpha(fade));
-                gfx.stroke_round_rect_dashed(r, 12.0, 2.0, 10.0, 8.0, LINE.alpha(fade));
-                if slot.when.is_none() {
-                    let style = TextStyle::new(22, Weight::SemiBold, MUTED.alpha(fade));
-                    gfx.text(
-                        r.x + CARD_W / 2.0,
-                        r.y + 146.0,
-                        "+  Empty slot",
-                        style,
-                        Align::Centre,
-                    );
-                }
-            }
-            let name = TextStyle::new(22, Weight::Bold, TEXT.alpha(fade));
-            gfx.text(r.x, r.y + 312.0, &format!("Slot {}", i + 1), name, Align::Left);
-            let (line, colour) = match (slot.error, &slot.when) {
-                (Some(error), _) => (error, WARN),
-                (None, Some(when)) => (when.as_str(), MUTED),
-                (None, None) => ("Empty", MUTED.alpha(fade)),
+            let line = match (slot.error, &slot.when) {
+                (Some(error), _) => error,
+                (None, Some(when)) => when.as_str(),
+                (None, None) if self.view == View::Save => "Save here",
+                (None, None) => "Nothing saved",
             };
-            let style = TextStyle::new(18, Weight::Medium, colour);
-            gfx.text(r.x, r.y + 340.0, line, style, Align::Left);
+            let is_full = slot.when.is_some();
+            let image = (is_full && slot.has_thumb).then_some(key);
+            let empty = if is_full { "No picture" } else { "Empty" };
+            let chosen = self.slot == Some(i);
+            desk::faded(gfx, self.selectable(i), |gfx| {
+                desk::slot(gfx, r, look, chosen, i + 1, (image, empty, line));
+            });
             self.slot_hits.push((r, i));
         }
     }
@@ -540,7 +472,7 @@ mod tests {
     fn save_state_opens_the_save_view_and_back_returns_to_the_list() {
         let mut menu = PauseMenu::new(
             "Chrono Trigger",
-            "SNES · 0h 01m played".into(),
+            "SNES, 1 min played".into(),
             vec![None, None, None],
         );
         assert!(matches!(act(&mut menu, Action::Down), Transition::None));
@@ -677,15 +609,14 @@ mod tests {
         assert_eq!(menu.unavailable_note, None);
     }
 
-    /// ADR 0020: over a Game on a 1920×1200 window, the Pause Menu fills the screen like every
-    /// other menu (ADR 0018): its backdrop dims the whole window, its side panel runs from the top
-    /// to the hint bar, and the hint bar sits at the very bottom.
+    /// ADR 0020: over a Game on a 1920×1200 window, the Pause Menu fills the window like every other
+    /// screen (ADR 0018), and nothing of the Game shows round it.
     #[test]
     fn the_pause_menu_fills_a_tall_window_over_a_game() {
-        use crate::ui::chrome::{self, HINTBAR_H};
+        use crate::ui;
         use crate::ui::gfx::tests::{Shot, offscreen_canvas};
-        use crate::ui::input::{ButtonStyle, InputKind};
         use crate::ui::text::Fonts;
+        use crate::ui::theme::Colour;
 
         let _serial = crate::libretro::tests::serial();
         let dir = tempfile::TempDir::new().unwrap();
@@ -694,46 +625,15 @@ mod tests {
         let mut gfx = Gfx::new(canvas, &creator, Fonts::new().unwrap());
         gfx.fit();
         assert_eq!(ui::h(), 1200.0, "the canvas is as tall as the window");
-        // The picture of a Game filling the window, then the Pause Menu and its hint bar, as
-        // `app.rs` draws them.
-        gfx.clear(Colour::hex(0xffffff));
-        let mut menu = PauseMenu::new("Chrono Trigger", "SNES · 0h 01m played".into(), vec![None]);
+        // The picture of a Game filling the window, in a colour that the scene hasn't.
+        gfx.clear(Colour::hex(0xff00ff));
+        let mut menu = PauseMenu::new("Chrono Trigger", "SNES, 1 min played".into(), vec![None]);
         menu.draw(&mut gfx, &Ctx::empty());
-        let hints = menu.hints();
-        chrome::hintbar(
-            &mut gfx,
-            &hints,
-            InputKind::Keyboard,
-            ButtonStyle::default(),
-            None,
-        );
+        assert_eq!(menu.item_hits.len(), ITEMS.len());
         let shot = Shot::take(&mut gfx, dir.path());
         assert_eq!((shot.w, shot.h), (1920, 1200), "the shot is the whole window");
-        let dimmed = Colour::hex(0xffffff).r as f32 * (1.0 - BACKDROP);
-        let is_dimmed = |x, y| shot.at(x, y).iter().all(|&c| (c as f32 - dimmed).abs() <= 2.0);
-        let above_bar = 1199 - HINTBAR_H as u32 - 2;
-        for (x, y) in [(1000, 0), (1919, 0), (1000, 600), (1919, above_bar)] {
-            assert!(is_dimmed(x, y), "dimmed at ({x}, {y}): {:?}", shot.at(x, y));
-        }
-        // The side panel runs the whole height, from the window's top to the hint bar.
-        let panel = shot.at(300, 600);
-        assert_ne!(panel, shot.at(1000, 600), "the panel");
-        for y in [0, 30, 1100, above_bar] {
-            assert_eq!(shot.at(300, y), panel, "the panel at y {y}");
-        }
-        // The hint bar at the very bottom of the window, across its width.
-        for (x, y) in [
-            (300, 1199),
-            (1000, 1199),
-            (1919, 1199),
-            (1000, 1199 - HINTBAR_H as u32 + 4),
-        ] {
-            assert!(
-                !is_dimmed(x, y),
-                "the hint bar at ({x}, {y}): {:?}",
-                shot.at(x, y)
-            );
-            assert_ne!(shot.at(x, y), panel, "the hint bar, not the panel, at ({x}, {y})");
+        for (x, y) in [(0, 0), (1919, 0), (1000, 600), (0, 1199), (1919, 1199)] {
+            assert_ne!(shot.at(x, y)[..3], [255, 0, 255], "the Game shows at ({x}, {y})");
         }
     }
 }

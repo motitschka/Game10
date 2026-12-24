@@ -1,26 +1,26 @@
-//! Step 5, "Add a SteamGridDB key (optional)": typing a key, or Skip, after `screen_setup_key` in
-//! `design/generate_mockups.py`. The key lives only in the field's buffer until Finish saves it to
+//! Step 5, "Get covers for your Games": typing a SteamGridDB key, or Skip. The key lives only in the field's buffer until Finish saves it to
 //! `secrets.toml`; it never shows beyond its last four characters, and never reaches an error or
 //! `Debug` output.
 
-use super::{Button, CONTENT_Y, Go, Model, Pill, WHITE, pill, pill_width};
+use super::{Button, CONTENT_Y, Go, Model};
 use crate::config;
 use crate::ctx::Ctx;
+use crate::screens::behind::{self, Shown, Typing};
 use crate::screens::home::tilde;
-use crate::ui::gfx::{Align, Gfx, TextStyle};
+use crate::ui::bay::{Palette, words};
+use crate::ui::desk;
+use crate::ui::gfx::{Align, Gfx};
 use crate::ui::input::{Action, Input, InputKind, Pointer, TextInput};
+use crate::ui::lcd::{Icon, Lcd};
 use crate::ui::nav::Hint;
 use crate::ui::text::Weight;
-use crate::ui::text_entry::{KEYBOARD_W, Outcome, TextEntry, mask};
-use crate::ui::theme::{DANGER, LINE, MUTED, SURFACE2, TEXT};
-use crate::ui::{M, Rect, W, hit};
+use crate::ui::text_entry::{self, FIELD_H, Outcome, TextEntry, mask};
+use crate::ui::{Rect, hit};
 
 /// SteamGridDB's keys are 32 characters; room to spare, so a long paste isn't cut short.
 const MAX_KEY_CHARS: usize = 128;
 /// What a key with characters no key has gets, without echoing what was typed.
 const BAD_KEY: &str = "That isn't a SteamGridDB API key: it has characters keys don't have.";
-const FIELD_W: f32 = 900.0;
-const FIELD_H: f32 = 72.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Focus {
@@ -96,90 +96,31 @@ impl Key {
         Go::Stay
     }
 
-    fn draw_overlay(&mut self, gfx: &mut Gfx<'_>) {
-        let label = TextStyle::new(14, Weight::Bold, MUTED);
-        gfx.text(M, CONTENT_Y + 20.0, "API KEY", label, Align::Left);
-        let field = Rect::new(M, CONTENT_Y + 40.0, KEYBOARD_W, 88.0);
-        self.entry
-            .draw_field_showing(gfx, field, "", &mask(self.entry.text()));
-        self.entry.draw_keyboard(gfx, M, CONTENT_Y + 188.0);
-    }
-
-    fn draw_chips(&self, gfx: &mut Gfx<'_>) {
-        let label = TextStyle::new(14, Weight::Bold, MUTED);
-        gfx.text(M, CONTENT_Y + 20.0, "WHERE TO GET ONE", label, Align::Left);
-        let part_style = TextStyle::new(20, Weight::SemiBold, TEXT);
-        let arrow_style = TextStyle::new(22, Weight::Medium, MUTED);
-        let (top, h) = (CONTENT_Y + 40.0, 48.0);
-        let mut x = M;
-        for (i, part) in ["steamgriddb.com", "Profile", "Preferences", "API"]
-            .iter()
-            .enumerate()
-        {
-            if i > 0 {
-                gfx.text(x + 18.0, top + h / 2.0 + 7.0, "→", arrow_style, Align::Centre);
-                x += 36.0;
-            }
-            let w = gfx.measure(part, part_style) + 40.0;
-            let r = Rect::new(x, top, w, h);
-            gfx.fill_round_rect(r, h / 2.0, SURFACE2);
-            gfx.stroke_round_rect(r, h / 2.0, 1.0, LINE);
-            gfx.text(x + w / 2.0, top + h / 2.0 + 7.0, part, part_style, Align::Centre);
-            x += w;
+    fn icon(&self) -> Lcd {
+        if self.entry.text().is_empty() {
+            Lcd::icon(Icon::Key, "Your key", "")
+        } else {
+            Lcd::icon(Icon::Tick, "Your key", "")
         }
     }
 
-    fn draw_field(&mut self, gfx: &mut Gfx<'_>) {
-        let label = TextStyle::new(14, Weight::Bold, MUTED);
-        gfx.text(M, CONTENT_Y + 156.0, "API KEY", label, Align::Left);
-        let r = Rect::new(M, CONTENT_Y + 176.0, FIELD_W, FIELD_H);
-        if self.focus == Focus::Field {
-            gfx.stroke_round_rect(r.inset(-6.0), 20.0, 3.0, WHITE);
-        }
-        self.entry
-            .draw_field_showing(gfx, r, "", &mask(self.entry.text()));
-        self.hits.push((r, Focus::Field));
-        let (line, ink) = match &self.error {
-            Some(error) => (error.clone(), DANGER),
-            None => (format!("Saved to {} on this device only", self.secrets), MUTED),
-        };
-        gfx.text(
-            M,
-            CONTENT_Y + 288.0,
-            &line,
-            TextStyle::new(18, Weight::Medium, ink),
-            Align::Left,
-        );
-    }
-
-    /// Skip, left of Back and Finish, which the frame draws at the same widths after this.
-    fn draw_skip(&mut self, gfx: &mut Gfx<'_>) {
-        let continue_w = pill_width(gfx, "Finish");
-        let back_w = pill_width(gfx, "Back");
-        let skip_w = pill_width(gfx, "Skip");
-        let continue_x = W - M - continue_w;
-        let back_x = continue_x - 16.0 - back_w;
-        let skip_r = Rect::new(back_x - 16.0 - skip_w, super::buttons_y(), skip_w, super::PILL_H);
-        pill(
-            gfx,
-            skip_r,
-            "Skip",
-            Pill::Normal {
-                focused: self.focus == Focus::Skip,
-            },
-        );
-        self.hits.push((skip_r, Focus::Skip));
+    /// Where the key goes.
+    fn line(&self) -> String {
+        format!("Saved to {}, on this device only.", self.secrets)
     }
 }
 
+/// Where the field is.
+const FIELD: Rect = Rect::new(desk::LEFT, CONTENT_Y, desk::WIDTH, FIELD_H);
+
 impl super::Step for Key {
     fn title(&self) -> &'static str {
-        "Add a SteamGridDB key (optional)"
+        "Get covers for your Games"
     }
 
     fn explanation(&self) -> &'static str {
-        "With a free SteamGridDB API key, Panthalassa fetches covers and banners for your Games. Without \
-         one, Games show their title and System."
+        "A free SteamGridDB key fetches them, or skip this and Games show their title. You find the key at \
+         steamgriddb.com, under Profile, Preferences, API."
     }
 
     fn enter(&mut self, _model: &Model, ctx: &mut Ctx) {
@@ -265,15 +206,48 @@ impl super::Step for Key {
         Go::Stay
     }
 
-    fn draw(&mut self, gfx: &mut Gfx<'_>, _model: &Model, ctx: &Ctx) {
+    fn draw(&mut self, gfx: &mut Gfx<'_>, _model: &Model, ctx: &Ctx, look: Palette) {
+        const LINE_H: f32 = 36.0;
         self.kind = ctx.input_kind;
-        self.hits.clear();
-        if self.keyboard_open {
-            return self.draw_overlay(gfx);
-        }
-        self.draw_chips(gfx);
-        self.draw_field(gfx);
-        self.draw_skip(gfx);
+        self.hits = vec![(FIELD, Focus::Field)];
+        let has_focus = self.focus == Focus::Field;
+        let on = desk::look_of(look, has_focus && self.kind == InputKind::Controller);
+        let shown = mask(self.entry.text());
+        text_entry::draw_field(gfx, FIELD, on, "Paste or type your key", &shown, has_focus);
+        let style = words(26, Weight::SemiBold, look.ink);
+        let base = gfx.baseline(FIELD.y + FIELD.h + 14.0, LINE_H, style);
+        gfx.text(FIELD.x, base, &self.line(), style, Align::Left);
+    }
+
+    fn draw_entry(&mut self, gfx: &mut Gfx<'_>, ctx: &Ctx) {
+        self.kind = ctx.input_kind;
+        let (line, shown) = (self.line(), Shown::Lcd(self.icon()));
+        let typing = Typing {
+            title: "SteamGridDB API key",
+            shown,
+            placeholder: "Paste or type your key",
+            masked: true,
+            line: &line,
+            count: "",
+            error: self.error.as_deref(),
+        };
+        behind::draw_typing(gfx, ctx, &mut self.entry, &typing);
+    }
+
+    fn lcd(&self, _: &Model, _: &Ctx) -> Lcd {
+        self.icon()
+    }
+
+    fn watched(&self) -> Option<(f32, f32)> {
+        (self.focus == Focus::Field).then_some((FIELD.x + FIELD.w / 2.0, FIELD.y + FIELD.h / 2.0))
+    }
+
+    fn extra(&self) -> Option<(&'static str, bool)> {
+        Some(("Skip", self.focus == Focus::Skip))
+    }
+
+    fn extra_at(&mut self, r: Rect) {
+        self.hits.push((r, Focus::Skip));
     }
 
     fn hints(&self, _model: &Model) -> Vec<Hint> {

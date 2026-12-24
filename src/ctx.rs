@@ -9,6 +9,7 @@ use crate::cores::{self, CoreAssets, CoreInfo, Download, ScreenLayout};
 use crate::emulators::Emulators;
 use crate::library::db::{DbError, GameRow, HomeShelves, Library};
 use crate::library::scan;
+use crate::screens::behind::Behind;
 use crate::session::input::PadState;
 use crate::systems::{SYSTEMS, System};
 use crate::ui::bay::Daylight;
@@ -65,6 +66,8 @@ pub struct Controller {
 }
 
 pub struct Ctx {
+    /// The scene behind the menus, which every screen shows its part of.
+    pub behind: Behind,
     pub library: Library,
     pub games_root: PathBuf,
     /// Where the library database and the downloaded Cores live (`config::data_dir()` unless
@@ -155,6 +158,7 @@ pub struct Ctx {
 impl Ctx {
     pub fn new(library: Library, games_root: PathBuf) -> Ctx {
         Ctx {
+            behind: Behind::default(),
             library,
             games_root,
             data_dir: PathBuf::new(),
@@ -329,12 +333,12 @@ mod tests {
         ctx.set_window_mode(WindowMode::AlwaysWindowed);
         assert_eq!(ctx.window_mode, WindowMode::AlwaysWindowed);
         assert_eq!(ctx.library.window_mode().unwrap(), WindowMode::AlwaysWindowed);
-        ctx.set_games_per_row(10);
-        assert_eq!(ctx.games_per_row, 10);
-        assert_eq!(ctx.library.games_per_row().unwrap(), 10);
-        ctx.set_show_playtime(ShowPlaytime::GridsAndHome);
-        assert_eq!(ctx.show_playtime, ShowPlaytime::GridsAndHome);
-        assert_eq!(ctx.library.show_playtime().unwrap(), ShowPlaytime::GridsAndHome);
+        ctx.set_games_per_row(7);
+        assert_eq!(ctx.games_per_row, 7);
+        assert_eq!(ctx.library.games_per_row().unwrap(), 7);
+        ctx.set_show_playtime(ShowPlaytime::Off);
+        assert_eq!(ctx.show_playtime, ShowPlaytime::Off);
+        assert_eq!(ctx.library.show_playtime().unwrap(), ShowPlaytime::Off);
         ctx.set_daylight(Daylight::Evening);
         assert_eq!(ctx.daylight, Daylight::Evening);
         assert_eq!(ctx.library.daylight().unwrap(), Daylight::Evening);

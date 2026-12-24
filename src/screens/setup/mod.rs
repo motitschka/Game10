@@ -1,6 +1,6 @@
 //! First-run Setup (FR-CFG-4, US-36), shown when there is no Config: one screen that walks through
-//! its steps under a "Setup · step n of 5" header, after `setup_frame` and `setup_buttons` in
-//! `design/generate_mockups.py`.
+//! its steps beside the shark, five marks saying how far it is, after `setup` in
+//! `design/panthalassa/32-checker-bay-screens.js`.
 //!
 //! What the player chose lives in one [`Model`] that every step reads and changes, so it survives
 //! going Back and forward. Each step keeps its own focus. A step that doesn't apply to what is
@@ -19,27 +19,26 @@ use std::path::{Path, PathBuf};
 use crate::config::{self, Config, ConfigError};
 use crate::ctx::Ctx;
 use crate::library::db::{DbError, Library};
+use crate::screens::behind::{self, Shown};
 use crate::systems::{SYSTEMS, System};
-use crate::ui::chrome;
+use crate::ui::Rect;
+use crate::ui::bay::{self, Palette, words};
 use crate::ui::cover::ellipsize;
-use crate::ui::gfx::{Align, Gfx, TextStyle};
+use crate::ui::desk::{self, BUTTON_GAP, BUTTON_H};
+use crate::ui::gfx::{Align, Gfx};
+use crate::ui::hit;
 use crate::ui::input::{Action, Input, InputKind, Pointer};
+use crate::ui::lcd::Lcd;
 use crate::ui::nav::{Hint, Screen, Transition};
 use crate::ui::text::Weight;
-use crate::ui::theme::{ACCENT, BG, Colour, DANGER, DIM, LINE, MUTED, SURFACE, TEXT};
-use crate::ui::{M, Rect, W, hit};
+use crate::ui::theme::Colour;
 
-/// How many steps the header counts, the later ones included.
-const STEPS: usize = 5;
-/// Top of each step's content, below the title and the explanation.
-const CONTENT_Y: f32 = 296.0;
-/// Width of the lists and boxes below the title, left-aligned at `M`.
-const SETUP_W: f32 = 1200.0;
-const PILL_H: f32 = 64.0;
+/// Top of each step's content, below the title and two lines of explanation.
+const CONTENT_Y: f32 = desk::TOP + 168.0;
 
-/// Top of the pill buttons, 104 above the hint bar however tall the canvas is: 906 on 1080.
+/// Top of the buttons at the bottom.
 fn buttons_y() -> f32 {
-    chrome::hintbar_top() - 104.0
+    desk::bottom() - BUTTON_H
 }
 
 /// What the player has chosen so far.
@@ -70,7 +69,7 @@ impl Model {
     }
 }
 
-/// The two buttons at the bottom right of every step.
+/// The two buttons at the bottom of every step.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Button {
     Back,
@@ -105,7 +104,26 @@ trait Step {
     /// Handles input other than Back and Continue (+, or Enter in a field typed into in place),
     /// which the frame handles. Confirm on a focused [`Button`] returns its [`Go`].
     fn handle(&mut self, input: Input, model: &mut Model, ctx: &mut Ctx) -> Go;
-    fn draw(&mut self, gfx: &mut Gfx<'_>, model: &Model, ctx: &Ctx);
+    /// Draws what is between the explanation and the buttons, from [`CONTENT_Y`] down.
+    fn draw(&mut self, gfx: &mut Gfx<'_>, model: &Model, ctx: &Ctx, look: Palette);
+    /// Draws the whole picture while a text field is open ([`Step::text_input`]).
+    fn draw_entry(&mut self, _gfx: &mut Gfx<'_>, _ctx: &Ctx) {}
+    /// What the shark's handheld shows.
+    fn lcd(&self, model: &Model, ctx: &Ctx) -> Lcd;
+    /// The middle of what has the focus, for the shark's eyes, if it isn't one of the buttons.
+    fn watched(&self) -> Option<(f32, f32)> {
+        None
+    }
+    /// The step's own button between Back and Continue, and whether it has the focus.
+    fn extra(&self) -> Option<(&'static str, bool)> {
+        None
+    }
+    /// Where that button was drawn, for the mouse.
+    fn extra_at(&mut self, _r: Rect) {}
+    /// What it says beside the buttons.
+    fn note(&self, _model: &Model) -> String {
+        String::new()
+    }
     /// The hints between A's and Continue's: Continue and Back are added after them.
     fn hints(&self, model: &Model) -> Vec<Hint>;
     /// Which of the bottom buttons has focus, if one does.
@@ -266,6 +284,59 @@ impl Setup {
     }
 }
 
+impl Setup {
+    fn draw_step(&mut self, gfx: &mut Gfx<'_>, ctx: &Ctx, look: Palette) {
+        const MARK: (f32, f32) = (46.0, 24.0);
+        const MARK_GAP: f32 = 10.0;
+        let marks_w = self.steps.len() as f32 * (MARK.0 + MARK_GAP) - MARK_GAP;
+        let mut x = desk::LEFT + desk::WIDTH - marks_w;
+        for i in 0..self.steps.len() {
+            let fill = if i <= self.at { desk::RED } else { look.paper };
+            let r = Rect::new(x, desk::TOP + 23.0, MARK.0, MARK.1);
+            bay::panel(gfx, r, 4.0, look.ink, fill);
+            x += MARK.0 + MARK_GAP;
+        }
+
+        let step = &mut self.steps[self.at];
+        let y = desk::heading(gfx, look, step.title(), desk::WIDTH - marks_w - 30.0);
+        let place = (desk::LEFT, y);
+        let text = step.explanation();
+        desk::lines(gfx, place, desk::WIDTH, 2, desk::lead(look), text);
+        step.draw(gfx, &self.model, ctx, look);
+
+        let (back, on) = (self.back_label(), self.continue_label());
+        let step = &mut self.steps[self.at];
+        let (focused, extra) = (step.focused_button(), step.extra());
+        let y = buttons_y();
+        let is_back = focused == Some(Button::Back);
+        let back = desk::button(gfx, (desk::LEFT, y), look, back, is_back);
+        let mut x = back.x + back.w + BUTTON_GAP;
+        if let Some((label, chosen)) = extra {
+            let r = desk::button(gfx, (x, y), look, label, chosen);
+            step.extra_at(r);
+            x += r.w + BUTTON_GAP;
+        }
+        let is_on = focused == Some(Button::Continue);
+        let mut next = Rect::default();
+        desk::faded(gfx, step.can_continue(&self.model), |gfx| {
+            next = desk::button(gfx, (x, y), look, on, is_on);
+        });
+        x += next.w + BUTTON_GAP;
+        let style = words(28, Weight::SemiBold, look.ink);
+        let base = gfx.baseline(y, BUTTON_H, style);
+        let room = desk::LEFT + desk::WIDTH - x - 10.0;
+        let note = ellipsize(&step.note(&self.model), room, |s| gfx.measure(s, style));
+        gfx.text(x + 10.0, base, &note, style, Align::Left);
+        if let Some(error) = &self.error {
+            // Over what the step shows, right above the buttons.
+            const H: f32 = 132.0;
+            let r = Rect::new(desk::LEFT, y - H - BUTTON_GAP, desk::WIDTH, H);
+            desk::note(gfx, r, desk::CHOSEN, error);
+        }
+        self.buttons = vec![(back, Button::Back), (next, Button::Continue)];
+    }
+}
+
 impl Screen for Setup {
     fn title(&self) -> &str {
         "First-run Setup"
@@ -299,61 +370,16 @@ impl Screen for Setup {
 
     fn draw(&mut self, gfx: &mut Gfx<'_>, ctx: &Ctx) {
         self.kind = ctx.input_kind;
-        let crumb = format!("Setup · step {} of {STEPS}", self.step());
-        let x = chrome::after_logo(gfx);
-        gfx.text(
-            x,
-            70.0,
-            &crumb,
-            TextStyle::new(20, Weight::Medium, MUTED),
-            Align::Left,
-        );
-        let (seg, gap) = (44.0, 10.0);
-        let mut x = W - M - STEPS as f32 * seg - (STEPS - 1) as f32 * gap;
-        for i in 1..=STEPS {
-            let fill = match i.cmp(&self.step()) {
-                std::cmp::Ordering::Less => ACCENT,
-                std::cmp::Ordering::Equal => WHITE,
-                std::cmp::Ordering::Greater => LINE,
-            };
-            gfx.fill_round_rect(Rect::new(x, 60.0, seg, 8.0), 4.0, fill);
-            x += seg + gap;
-        }
-        let step = &mut self.steps[self.at];
-        let title = TextStyle::new(44, Weight::ExtraBold, TEXT);
-        gfx.text(M - 2.0, 200.0, step.title(), title, Align::Left);
-        let explanation = TextStyle::new(20, Weight::Medium, MUTED);
-        gfx.text(M, 244.0, step.explanation(), explanation, Align::Left);
-        step.draw(gfx, &self.model, ctx);
-        if step.text_input() {
+        if self.steps[self.at].text_input() {
             self.buttons.clear();
-            return;
+            return self.steps[self.at].draw_entry(gfx, ctx);
         }
-
-        let back_label = self.back_label();
         let step = &self.steps[self.at];
-        let focused = step.focused_button();
-        let can_continue = step.can_continue(&self.model);
-        let continue_kind = match (can_continue, focused == Some(Button::Continue)) {
-            (false, focused) => Pill::Disabled { focused },
-            (true, focused) => Pill::Primary { focused },
-        };
-        let continue_label = self.continue_label();
-        let continue_w = pill_width(gfx, continue_label);
-        let continue_r = Rect::new(W - M - continue_w, buttons_y(), continue_w, PILL_H);
-        let back_w = pill_width(gfx, back_label);
-        let back_r = Rect::new(continue_r.x - 16.0 - back_w, buttons_y(), back_w, PILL_H);
-        let back_kind = Pill::Normal {
-            focused: focused == Some(Button::Back),
-        };
-        pill(gfx, back_r, back_label, back_kind);
-        pill(gfx, continue_r, continue_label, continue_kind);
-        if let Some(error) = &self.error {
-            let style = TextStyle::new(20, Weight::Medium, DANGER);
-            let error = ellipsize(error, back_r.x - 32.0 - M, |s| gfx.measure(s, style));
-            gfx.text(M, buttons_y() + PILL_H / 2.0 + 7.0, &error, style, Align::Left);
-        }
-        self.buttons = vec![(back_r, Button::Back), (continue_r, Button::Continue)];
+        let shown = Shown::Lcd(step.lcd(&self.model, ctx));
+        let at = (step.watched()).unwrap_or((desk::LEFT + 330.0, buttons_y() + BUTTON_H / 2.0));
+        let moment = ctx.behind.desk(ctx, &shown, at);
+        behind::draw_desk(gfx, ctx, &moment.frame, &shown);
+        gfx.with_layer(moment.words, |gfx| self.draw_step(gfx, ctx, moment.look));
     }
 
     /// The step's hints, then Continue and Back. Continue is + on a controller; on the keyboard it
@@ -382,10 +408,6 @@ impl Screen for Setup {
         hints
     }
 
-    fn clock(&self) -> bool {
-        false
-    }
-
     fn busy(&self) -> bool {
         self.steps[self.at].busy()
     }
@@ -395,93 +417,51 @@ impl Screen for Setup {
     }
 }
 
-const WHITE: Colour = Colour::hex(0xFFFFFF);
-
-/// How a pill button looks.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Pill {
-    Normal { focused: bool },
-    Primary { focused: bool },
-    Disabled { focused: bool },
-}
-
-/// A pill button's width for `label`.
-fn pill_width(gfx: &mut Gfx<'_>, label: &str) -> f32 {
-    (gfx.measure(label, TextStyle::new(22, Weight::Bold, TEXT)) + 72.0).max(160.0)
-}
-
-/// A pill button, as `setup_buttons` draws them. Focus is a white ring, as an accent one would
-/// vanish against the accent fill.
-fn pill(gfx: &mut Gfx<'_>, r: Rect, label: &str, kind: Pill) {
-    let (Pill::Normal { focused } | Pill::Primary { focused } | Pill::Disabled { focused }) = kind;
-    let radius = r.h / 2.0;
-    if focused {
-        gfx.stroke_round_rect(r.inset(-6.0), radius + 6.0, 3.0, WHITE);
-    }
-    let (cx, base) = (r.x + r.w / 2.0, r.y + r.h / 2.0 + 8.0);
-    match kind {
-        Pill::Primary { .. } => {
-            gfx.fill_round_rect(r, radius, ACCENT);
-            let style = TextStyle::new(22, Weight::ExtraBold, TEXT);
-            gfx.text(cx, base, label, style, Align::Centre);
-        }
-        Pill::Disabled { .. } => {
-            gfx.fill_round_rect(r, radius, ACCENT.alpha(0.25));
-            let style = TextStyle::new(22, Weight::ExtraBold, DIM);
-            gfx.text(cx, base, label, style, Align::Centre);
-        }
-        Pill::Normal { .. } => {
-            gfx.fill_round_rect(r, radius, SURFACE.alpha(0.85));
-            gfx.stroke_round_rect(r, radius, 2.0, LINE);
-            gfx.text(
-                cx,
-                base,
-                label,
-                TextStyle::new(22, Weight::Bold, TEXT),
-                Align::Centre,
-            );
-        }
+/// A square in `colour` with a line round it, `size` across, at (`x`, `y`), ticked or not.
+fn mark(gfx: &mut Gfx<'_>, (x, y): (f32, f32), size: f32, colour: Colour, look: Palette, ticked: bool) {
+    let r = Rect::new(x, y, size, size);
+    gfx.fill_rect(r.inset(-3.0), look.ink);
+    gfx.fill_rect(r, colour);
+    if ticked {
+        desk::tick(gfx, x + size * 0.16, y + size / 2.0, size * 0.68, bay::WHITE);
     }
 }
 
-/// A small swatch in the System's colour, styled like a Carousel card.
-fn system_chip(gfx: &mut Gfx<'_>, x: f32, y: f32, size: f32, system: &System) {
-    let colour = Colour::hex(system.colour);
-    gfx.fill_round_rect_gradient(Rect::new(x, y, size, size), size * 0.2, colour, BG, (0.7, 1.0));
-    gfx.fill_circle(x + size * 0.7, y + size * 0.3, size * 0.26, WHITE.alpha(0.1));
-}
-
-/// A tick mark about 18 by 13 with its top left at (`x`, `y`), as `check_path` draws it.
-fn tick(gfx: &mut Gfx<'_>, x: f32, y: f32, colour: Colour) {
-    let points = [(x, y + 7.0), (x + 6.0, y + 13.0), (x + 18.0, y)];
-    gfx.line(points[0].0, points[0].1, points[1].0, points[1].1, 3.0, colour);
-    gfx.line(points[1].0, points[1].1, points[2].0, points[2].1, 3.0, colour);
-    // Round caps and join, as in the mockup.
-    for (px, py) in points {
-        gfx.fill_circle(px, py, 1.5, colour);
-    }
-}
-
-/// A 30 px checkbox with its top left at (`x`, `y`).
-fn checkbox(gfx: &mut Gfx<'_>, x: f32, y: f32, on: bool) {
-    let r = Rect::new(x, y, 30.0, 30.0);
-    if on {
-        gfx.fill_round_rect(r, 8.0, ACCENT);
-        tick(gfx, x + 6.0, y + 9.0, WHITE);
-    } else {
-        gfx.stroke_round_rect(r, 8.0, 2.0, MUTED);
+/// Draws a System's name with smaller words after it, and its state at the right, on a plate at `r`.
+fn draw_state(
+    gfx: &mut Gfx<'_>,
+    r: Rect,
+    look: Palette,
+    chosen: bool,
+    (colour, name, small): (u32, &str, &str),
+    (state, warn): (&str, bool),
+) {
+    const PAD: f32 = 22.0;
+    const MARK: f32 = 30.0;
+    let on = desk::plate(gfx, r, look, chosen);
+    let y = r.y + (r.h - MARK) / 2.0;
+    mark(gfx, (r.x + PAD, y), MARK, Colour::hex(colour), on, false);
+    let ink = if warn && !chosen { desk::RED } else { on.ink };
+    let style = words(24, Weight::ExtraBold, ink);
+    let base = gfx.baseline(r.y, r.h, style);
+    let right = r.x + r.w - PAD;
+    let state_w = gfx.text(right, base, state, style, Align::Right);
+    let x = r.x + PAD + MARK + 16.0;
+    let room = right - state_w - 16.0 - x;
+    let style = words(25, Weight::Bold, on.ink);
+    let name = ellipsize(name, room, |s| gfx.measure(s, style));
+    let w = gfx.text(x, base, &name, style, Align::Left) + 12.0;
+    let style = words(22, Weight::Medium, on.soft);
+    // Only as much as there is a word's room for.
+    if room - w > 60.0 {
+        let small = ellipsize(small, room - w, |s| gfx.measure(s, style));
+        gfx.text(x + w, base, &small, style, Align::Left);
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn the_buttons_sit_104_above_the_hint_bar_however_tall_the_canvas() {
-        assert_eq!(buttons_y(), 906.0);
-        crate::ui::with_h(1200.0, || assert_eq!(buttons_y(), 1026.0));
-    }
 
     pub(super) fn act(setup: &mut Setup, ctx: &mut Ctx, action: Action) -> Transition {
         setup.handle(Input::Action(action), ctx)

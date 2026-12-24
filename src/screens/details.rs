@@ -256,16 +256,15 @@ pub struct DetailsPage {
     chosen: [Eased; 2],
     /// The buttons' top edge as last drawn, on the canvas.
     buttons_y: f32,
-    /// The colours it was last drawn in.
-    look: Palette,
 }
 
 impl DetailsPage {
-    /// Opened from somewhere else than the scene of Home and the Systems: in one of its own, on the
-    /// Game's System's islet.
+    /// Opened from a grid or a list: on the island where the shark is, or on the Game's System's when
+    /// it isn't anywhere yet.
     pub fn new(game: GameRow, ctx: &Ctx) -> DetailsPage {
         let system = systems::index_of(&game.system).unwrap_or(0);
-        DetailsPage::within(game, ctx, Behind::default(), Seat::System(system))
+        let seat = ctx.behind.seat().unwrap_or(Seat::System(system));
+        DetailsPage::within(game, ctx, ctx.behind.clone(), seat)
     }
 
     /// Opened in the scene `behind`, in which the shark goes to `seat`.
@@ -296,7 +295,6 @@ impl DetailsPage {
             focus: Button::Play,
             chosen: [Eased::new(1.0), Eased::new(0.0)],
             buttons_y: TOP + (TITLE as f32 * TITLE_LINE).round() + LINE.iter().sum::<f32>() + middle_dy(),
-            look: Palette::at(0.0),
             behind,
             seat,
         };
@@ -400,14 +398,12 @@ impl DetailsPage {
 
     fn step_scene(&mut self, ctx: &Ctx) -> Moment {
         let (seat, cover) = (self.seat, self.game.id as u64);
-        let moment = self.behind.step(
+        self.behind.step(
             ctx,
             Page::Details,
             || new_scene(ctx),
             |scene| scene.show_details(seat, cover),
-        );
-        self.look = moment.look;
-        moment
+        )
     }
 
     /// Draws the Display Title from `y` down and returns where it ends.
@@ -610,12 +606,19 @@ impl Screen for DetailsPage {
         self.sync_missing(ctx);
         self.poll_size();
         let Moment {
-            frame, look, words, ..
+            frame,
+            look,
+            words,
+            covered,
+            ..
         } = self.step_scene(ctx);
         let cover = self.game.id as u64;
         behind::draw_scene(gfx, ctx, &frame, |c| {
             (c == cover).then_some(Face::Game(&self.game))
         });
+        if covered {
+            return;
+        }
         let mut words = words;
         words.dy += middle_dy();
         gfx.with_layer(words, |gfx| {
@@ -635,10 +638,6 @@ impl Screen for DetailsPage {
         });
         // From here on it is where a click finds it.
         self.buttons_y += middle_dy();
-    }
-
-    fn bay(&self) -> Option<Palette> {
-        Some(self.look)
     }
 
     fn hints(&self) -> Vec<Hint> {

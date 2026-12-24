@@ -86,8 +86,6 @@ pub struct Carousel {
     jolt: Jolt,
     /// How chosen each System's square looks, from 0 to 1.
     chosen: [Eased; SYSTEMS.len()],
-    /// The colours it was last drawn in.
-    look: Palette,
     hits: Vec<(Rect, usize)>,
 }
 
@@ -104,7 +102,6 @@ impl Carousel {
             notches: Notches::default(),
             jolt: Jolt::REST,
             chosen: std::array::from_fn(|i| Eased::new(if i == focus { 1.0 } else { 0.0 })),
-            look: Palette::at(0.0),
             hits: Vec::new(),
         }
     }
@@ -171,7 +168,6 @@ impl Carousel {
             },
         );
         self.jolt.step(ctx, moment.dt);
-        self.look = moment.look;
         if self.behind.with(|scene| scene.is_moving()) == Some(false) {
             self.save(ctx);
         }
@@ -319,10 +315,6 @@ impl Screen for Carousel {
     /// never land, and the last System would be lost.
     fn leave(&mut self, ctx: &Ctx) {
         self.save(ctx);
-    }
-
-    fn bay(&self) -> Option<Palette> {
-        Some(self.look)
     }
 
     fn hints(&self) -> Vec<Hint> {

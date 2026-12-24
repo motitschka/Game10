@@ -1,11 +1,11 @@
 //! Placeholder for a top-level tab or an entry screen whose real screen comes in a later job.
 
 use crate::ctx::Ctx;
+use crate::ui::bay::{NAVY, WHITE};
 use crate::ui::gfx::{Align, Gfx, TextStyle};
 use crate::ui::input::{Action, Input};
 use crate::ui::nav::{Entry, Hint, Screen, Transition};
 use crate::ui::text::Weight;
-use crate::ui::theme::MUTED;
 use crate::ui::{self, W};
 
 pub struct Stub {
@@ -40,11 +40,12 @@ impl Screen for Stub {
     }
 
     fn draw(&mut self, gfx: &mut Gfx<'_>, _: &Ctx) {
+        gfx.clear(WHITE);
         gfx.text(
             W / 2.0,
             ui::h() / 2.0,
             self.title,
-            TextStyle::new(28, Weight::Medium, MUTED),
+            TextStyle::new(28, Weight::Medium, NAVY),
             Align::Centre,
         );
     }

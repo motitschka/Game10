@@ -22,7 +22,6 @@ use crate::ui::input::{Action, Input, Pointer, glyph_label};
 use crate::ui::nav::{Hint, Screen, Transition};
 use crate::ui::scroll::Notches;
 use crate::ui::text::Weight;
-use crate::ui::theme::Colour;
 use crate::ui::{Rect, hit};
 
 /// The System's name and the line under it: their tops on the 1080 design and heights.
@@ -55,7 +54,7 @@ pub fn grid(system: &'static System, ctx: &Ctx) -> Box<dyn Screen> {
     let id = system.id;
     let source = Box::new(move |library: &Library, order| library.system_games(id, order));
     let hint = empty_hint(system, &ctx.games_root, dirs::home_dir().as_deref());
-    Box::new(GameGrid::new(system.name, source).sortable(Colour::hex(system.colour), hint, system))
+    Box::new(GameGrid::new(system.name, source).sortable(hint, system))
 }
 
 /// The scene's islands of the Shelves, for a page shown before Home ever was.
@@ -77,8 +76,6 @@ pub struct ConsolePage {
     at_the_end: bool,
     jolt: Jolt,
     notches: Notches,
-    /// The colours it was last drawn in.
-    look: Palette,
     hits: Vec<(Rect, usize)>,
     /// Whether its emulator was missing when it was last drawn.
     is_missing: bool,
@@ -97,7 +94,6 @@ impl ConsolePage {
             at_the_end: false,
             jolt: Jolt::REST,
             notches: Notches::default(),
-            look: Palette::at(0.0),
             hits: Vec::new(),
             is_missing: false,
         }
@@ -198,7 +194,6 @@ impl ConsolePage {
             |scene| scene.show_console(system, &covers, focus),
         );
         self.jolt.step(ctx, moment.dt);
-        self.look = moment.look;
         moment
     }
 
@@ -317,7 +312,11 @@ impl Screen for ConsolePage {
             self.dating.keep(ctx, &self.games, now);
         }
         let Moment {
-            frame, look, words, ..
+            frame,
+            look,
+            words,
+            covered,
+            ..
         } = self.step_scene(ctx);
         behind::draw_scene(gfx, ctx, &frame, |cover| {
             let game = self.games.iter().find(|g| g.id as u64 == cover);
@@ -325,14 +324,12 @@ impl Screen for ConsolePage {
         });
         gfx.with_layer(words, |gfx| {
             self.draw_head(gfx, ctx, look);
-            self.draw_box(gfx, ctx, look);
+            if !covered {
+                self.draw_box(gfx, ctx, look);
+            }
         });
         let covers: Vec<u64> = self.games.iter().map(|g| g.id as u64).collect();
         self.hits = behind::covers_at(&frame, &covers);
-    }
-
-    fn bay(&self) -> Option<Palette> {
-        Some(self.look)
     }
 
     fn hints(&self) -> Vec<Hint> {

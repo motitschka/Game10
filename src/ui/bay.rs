@@ -412,43 +412,61 @@ pub fn swatch(gfx: &mut Gfx<'_>, x: f32, cy: f32, colour: Colour, look: Palette)
 /// The size of the covers drawn for the scene.
 const COVER: (u32, u32) = (480, 720);
 
-/// A cover for the scene without a picture of its own: `title` on a label over a checkered floor in
-/// `colour`, and `tag` at the top.
+/// A cover for the scene without a picture of its own (see [`plain_cover`]).
 pub fn drawn_cover(gfx: &mut Gfx<'_>, title: &str, tag: &str, colour: Colour) -> Pixels {
-    let (w, h) = (COVER.0 as f32, COVER.1 as f32);
     let made = gfx.paint(COVER.0, COVER.1, |gfx| {
-        gfx.fill_rect(Rect::new(0.0, 0.0, w, h), colour);
-        const TILE: f32 = 80.0;
-        let light = WHITE.alpha(0.2);
-        for row in 0..4 {
-            for col in (row % 2..6).step_by(2) {
-                let at = (col as f32 * TILE, h - (row + 1) as f32 * TILE);
-                gfx.fill_rect(Rect::new(at.0, at.1, TILE, TILE), light);
-            }
-        }
-        const PAD: f32 = 36.0;
-        const LINE_H: f32 = 58.0;
-        let style = names(50, NAVY);
-        let lines = fit_lines(title, w - 4.0 * PAD, 5, |s| gfx.measure(s, style));
-        let label = lines.len() as f32 * LINE_H + 2.0 * PAD;
-        let r = Rect::new(PAD, (h - label) / 2.0, w - 2.0 * PAD, label);
-        panel(gfx, r, 10.0, NAVY, WHITE);
-        for (i, line) in lines.iter().enumerate() {
-            let y = gfx.baseline(r.y + PAD + i as f32 * LINE_H, LINE_H, style);
-            gfx.text(w / 2.0, y, line, style, Align::Centre);
-        }
-        if !tag.is_empty() {
-            let style = words(34, Weight::Bold, WHITE);
-            let r = Rect::new(PAD, PAD, gfx.measure(tag, style).round() + 36.0, 56.0);
-            stepped(gfx, r, 6.0, NAVY);
-            let y = gfx.baseline(r.y, r.h, style);
-            gfx.text(r.x + 18.0, y, tag, style, Align::Left);
-        }
+        let r = Rect::new(0.0, 0.0, COVER.0 as f32, COVER.1 as f32);
+        plain_cover(gfx, r, title, tag, colour);
     });
     made.unwrap_or_else(|e| {
         eprintln!("panthalassa: can't draw a cover: {e}");
         ((1, 1), vec![colour.r, colour.g, colour.b, 255])
     })
+}
+
+/// Draws a cover without a picture of its own in `r`: `title` on a label over a checkered floor in
+/// `colour`, and `tag` at the top.
+pub fn plain_cover(gfx: &mut Gfx<'_>, r: Rect, title: &str, tag: &str, colour: Colour) {
+    let k = r.w / COVER.0 as f32;
+    let at = |x: f32, y: f32, w: f32, h: f32| Rect::new(r.x + x * k, r.y + y * k, w * k, h * k);
+    let (w, h) = (COVER.0 as f32, COVER.1 as f32);
+    gfx.fill_rect(r, colour);
+    const TILE: f32 = 80.0;
+    let light = WHITE.alpha(0.2);
+    for row in 0..4 {
+        for col in (row % 2..6).step_by(2) {
+            let (x, y) = (col as f32 * TILE, h - (row + 1) as f32 * TILE);
+            gfx.fill_rect(at(x, y, TILE, TILE), light);
+        }
+    }
+    const PAD: f32 = 36.0;
+    const LINE_H: f32 = 58.0;
+    let size = |x: f32| (x * k).round().max(11.0) as u16;
+    let style = names(size(50.0), NAVY);
+    let room = (w - if k < 1.0 { 3.0 } else { 4.0 } * PAD) * k;
+    let lines = fit_lines(title, room, 5, |s| gfx.measure(s, style));
+    let label = lines.len() as f32 * LINE_H + 2.0 * PAD;
+    let top = (h - label) / 2.0;
+    panel(
+        gfx,
+        at(PAD, top, w - 2.0 * PAD, label),
+        (10.0 * k).max(3.0),
+        NAVY,
+        WHITE,
+    );
+    for (i, line) in lines.iter().enumerate() {
+        let line_r = at(0.0, top + PAD + i as f32 * LINE_H, w, LINE_H);
+        let y = gfx.baseline(line_r.y, line_r.h, style);
+        gfx.text(r.x + r.w / 2.0, y, line, style, Align::Centre);
+    }
+    if !tag.is_empty() {
+        let style = words(size(34.0), Weight::Bold, WHITE);
+        let tag_w = gfx.measure(tag, style).round() + 36.0 * k;
+        let box_r = Rect::new(r.x + PAD * k, r.y + PAD * k, tag_w, 56.0 * k);
+        stepped(gfx, box_r, 6.0 * k, NAVY);
+        let y = gfx.baseline(box_r.y, box_r.h, style);
+        gfx.text(box_r.x + 18.0 * k, y, tag, style, Align::Left);
+    }
 }
 
 /// An Artwork picture's pixels.

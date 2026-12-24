@@ -6,11 +6,12 @@
 //! Controller: the d-pad moves over the keys, A types the focused one, Y erases, X types a space,
 //! + finishes and B cancels. Keyboard: type, Enter finishes, Esc cancels. Mouse: click the keys.
 
-use super::gfx::{Align, Gfx, TextStyle};
+use super::bay::{self, Palette, STEP, words};
+use super::desk;
+use super::gfx::{Align, Gfx};
 use super::input::{Action, Input, InputKind, Pointer, TextInput};
 use super::nav::Hint;
 use super::text::Weight;
-use super::theme::{ACCENT, LINE, MUTED, SURFACE2, TEXT};
 use super::{Rect, hit};
 
 /// What one input did to the entry.
@@ -153,13 +154,21 @@ const SYMBOLS: [Row; 5] = [
 ];
 
 /// Horizontal pitch of half a key; keys are separated by [`GAP`].
-const HALF: f32 = 57.0;
-const GAP: f32 = 10.0;
-const KEY_H: f32 = 76.0;
+const GAP: f32 = 9.0;
+const HALF: f32 = (desk::WIDTH + GAP) / 20.0;
+const KEY_H: f32 = 69.0;
 const ROW_PITCH: f32 = KEY_H + GAP;
-/// Size of the on-screen keyboard as [`TextEntry::draw_keyboard`] draws it.
-pub const KEYBOARD_W: f32 = 20.0 * HALF - GAP;
+/// How tall the on-screen keyboard is as [`TextEntry::draw_keyboard`] draws it; it is as wide as
+/// the lists beside the shark.
 pub const KEYBOARD_H: f32 = 5.0 * ROW_PITCH - GAP;
+
+/// The top of the on-screen keyboard, at the bottom of the canvas.
+pub fn keyboard_top() -> f32 {
+    super::h() - 26.0 - KEYBOARD_H
+}
+
+/// How tall a field is.
+pub const FIELD_H: f32 = 90.0;
 
 pub struct TextEntry {
     text: String,
@@ -315,7 +324,8 @@ impl TextEntry {
     }
 
     /// The hint bar for an embedding screen, with `submit` naming what finishing does. On the
-    /// keyboard only finishing and cancelling are listed: the other keys type.
+    /// keyboard only finishing and cancelling are listed: the other keys type. A controller's button
+    /// for a space isn't, as the keys fill the place.
     pub fn hints(kind: InputKind, submit: &'static str) -> Vec<Hint> {
         match kind {
             InputKind::Keyboard => vec![
@@ -324,8 +334,7 @@ impl TextEntry {
             ],
             InputKind::Controller => vec![
                 Hint::new(&[Action::Confirm], "Type"),
-                Hint::new(&[Action::Options], "Backspace"),
-                Hint::new(&[Action::Sort], "Space"),
+                Hint::new(&[Action::Options], "Delete"),
                 Hint::new(&[Action::Back], "Cancel"),
                 Hint::new(&[Action::Start], submit),
             ],
@@ -334,37 +343,14 @@ impl TextEntry {
 
     /// Draws the field into `r`: the text and a caret after it, showing the end when it is too
     /// long. An empty field shows `placeholder`.
-    pub fn draw_field(&mut self, gfx: &mut Gfx<'_>, r: Rect, placeholder: &str) {
-        self.draw_field_showing(gfx, r, placeholder, &self.text);
+    pub fn draw_field(&self, gfx: &mut Gfx<'_>, r: Rect, look: Palette, placeholder: &str) {
+        draw_field(gfx, r, look, placeholder, &self.text, true);
     }
 
-    /// Like [`TextEntry::draw_field`], showing `shown` in place of the text: the text masked, say.
-    pub fn draw_field_showing(&self, gfx: &mut Gfx<'_>, r: Rect, placeholder: &str, shown: &str) {
-        gfx.fill_round_rect(r, 14.0, SURFACE2);
-        gfx.stroke_round_rect(r, 14.0, 2.0, ACCENT);
-        let style = TextStyle::new(32, Weight::SemiBold, TEXT);
-        let (x, base) = (r.x + 28.0, r.y + r.h / 2.0 + 12.0);
-        let room = r.w - 64.0;
-        if shown.is_empty() {
-            let dim = TextStyle::new(32, Weight::Medium, MUTED);
-            gfx.text(x + 12.0, base, placeholder, dim, Align::Left);
-        }
-        let mut shown = shown;
-        let mut prefix = "";
-        while gfx.measure(shown, style) > room {
-            let mut chars = shown.chars();
-            chars.next();
-            shown = chars.as_str();
-            prefix = "…";
-        }
-        let shown = format!("{prefix}{shown}");
-        let w = gfx.text(x, base, &shown, style, Align::Left);
-        gfx.fill_rect(Rect::new(x + w + 3.0, r.y + 18.0, 3.0, r.h - 36.0), ACCENT);
-    }
-
-    /// Draws the on-screen keyboard with its top left at (`x`, `y`), [`KEYBOARD_W`] by
-    /// [`KEYBOARD_H`], and remembers where each key went for the mouse.
-    pub fn draw_keyboard(&mut self, gfx: &mut Gfx<'_>, x: f32, y: f32) {
+    /// Draws the on-screen keyboard at the bottom left, and remembers where each key went for the
+    /// mouse.
+    pub fn draw_keyboard(&mut self, gfx: &mut Gfx<'_>, look: Palette) {
+        let (x, y) = (desk::LEFT, keyboard_top());
         self.key_hits.clear();
         for (r, row) in self.rows().iter().enumerate() {
             let mut start = 0;
@@ -376,20 +362,14 @@ impl TextEntry {
                     KEY_H,
                 );
                 start += halves;
-                self.draw_key(gfx, rect, key, self.focus == (r, i));
+                self.draw_key(gfx, rect, key, desk::look_of(look, self.focus == (r, i)));
                 self.key_hits.push((rect, (r, i)));
             }
         }
     }
 
-    fn draw_key(&self, gfx: &mut Gfx<'_>, r: Rect, key: Key, focused: bool) {
-        let special = !matches!(key, Key::Char(_) | Key::Space);
-        let fill = match (focused, special) {
-            (true, _) => ACCENT,
-            (false, true) => LINE,
-            (false, false) => SURFACE2,
-        };
-        gfx.fill_round_rect(r, 12.0, fill);
+    fn draw_key(&self, gfx: &mut Gfx<'_>, r: Rect, key: Key, look: Palette) {
+        bay::panel(gfx, r, STEP, look.ink, look.paper);
         let shifted = self.shift != Shift::Off;
         let upper;
         let label = match key {
@@ -403,25 +383,49 @@ impl TextEntry {
             }
             Key::Shift if self.shift == Shift::Lock => "Caps lock",
             Key::Shift => "Shift",
-            Key::Backspace => "Backspace",
+            Key::Backspace => "Delete",
             Key::Layer if self.layer == Layer::Letters => "?123",
             Key::Layer => "ABC",
             Key::Space => "Space",
             Key::Done => "Done",
         };
         let ink = match key {
-            _ if focused => TEXT,
-            Key::Shift if shifted => ACCENT,
-            Key::Space => MUTED,
-            _ if special => MUTED,
-            _ => TEXT,
+            Key::Shift if shifted => desk::RED,
+            _ => look.ink,
         };
         let style = match key {
-            Key::Char(_) => TextStyle::new(28, Weight::SemiBold, ink),
-            _ => TextStyle::new(20, Weight::SemiBold, ink),
+            Key::Char(_) => words(30, Weight::Bold, ink),
+            _ => words(25, Weight::Bold, ink),
         };
-        let base = r.y + r.h / 2.0 + if matches!(key, Key::Char(_)) { 10.0 } else { 7.0 };
+        let base = gfx.baseline(r.y, r.h, style);
         gfx.text(r.x + r.w / 2.0, base, label, style, Align::Centre);
+    }
+}
+
+/// Draws a field into `r` with `shown` in it, or `placeholder` when that is empty, and a caret while
+/// it is `active`.
+pub fn draw_field(gfx: &mut Gfx<'_>, r: Rect, look: Palette, placeholder: &str, shown: &str, active: bool) {
+    const PAD: f32 = 32.0;
+    bay::panel(gfx, r, STEP, look.ink, look.paper);
+    let style = words(38, Weight::Bold, look.ink);
+    let (x, base) = (r.x + PAD, gfx.baseline(r.y, r.h, style));
+    if shown.is_empty() {
+        let quiet = words(38, Weight::Medium, look.soft);
+        gfx.text(x + 16.0, base, placeholder, quiet, Align::Left);
+    }
+    let room = r.w - 2.0 * PAD - 12.0;
+    let mut rest = shown;
+    let mut prefix = "";
+    while gfx.measure(rest, style) > room {
+        let mut chars = rest.chars();
+        chars.next();
+        rest = chars.as_str();
+        prefix = "…";
+    }
+    let w = gfx.text(x, base, &format!("{prefix}{rest}"), style, Align::Left);
+    if active {
+        let caret = Rect::new(x + w + 4.0, r.y + (r.h - 44.0) / 2.0, 6.0, 44.0);
+        gfx.fill_rect(caret, desk::RED);
     }
 }
 
@@ -670,9 +674,6 @@ mod tests {
                 .collect::<Vec<_>>()
         };
         assert_eq!(texts(InputKind::Keyboard), ["Save", "Cancel"]);
-        assert_eq!(
-            texts(InputKind::Controller),
-            ["Type", "Backspace", "Space", "Cancel", "Save"]
-        );
+        assert_eq!(texts(InputKind::Controller), ["Type", "Delete", "Cancel", "Save"]);
     }
 }

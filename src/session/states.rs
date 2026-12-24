@@ -11,6 +11,7 @@ use std::time::SystemTime;
 
 use super::saves;
 use crate::libretro::{Frame, PixelFormat};
+use crate::ui::Rect;
 
 /// How many manual Save State slots each Game has.
 pub const SLOTS: usize = 3;
@@ -177,6 +178,28 @@ pub struct Rgb {
     pub data: Vec<u8>,
 }
 
+impl Rgb {
+    /// The part of it that `part` says, in fractions of its size.
+    pub fn part(self, part: Rect) -> Rgb {
+        let at = |share: f32, size: u32| (share * size as f32).round().clamp(0.0, size as f32) as u32;
+        let (x0, x1) = (at(part.x, self.width), at(part.x + part.w, self.width));
+        let (y0, y1) = (at(part.y, self.height), at(part.y + part.h, self.height));
+        if (x0, y0, x1, y1) == (0, 0, self.width, self.height) || x0 >= x1 || y0 >= y1 {
+            return self;
+        }
+        let rows = self.data.chunks(self.width as usize * 3);
+        let rows = rows.skip(y0 as usize).take((y1 - y0) as usize);
+        Rgb {
+            width: x1 - x0,
+            height: y1 - y0,
+            data: rows
+                .flat_map(|row| &row[x0 as usize * 3..x1 as usize * 3])
+                .copied()
+                .collect(),
+        }
+    }
+}
+
 /// Expands a 5- or 6-bit channel to 8 bits.
 fn expand(v: u32, bits: u32) -> u8 {
     let max = (1 << bits) - 1;
@@ -288,6 +311,20 @@ pub fn when_label(then: Local, now: Local) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_part_of_a_picture_is_what_is_inside_it() {
+        let picture = Rgb {
+            width: 4,
+            height: 2,
+            data: (0..24).collect(),
+        };
+        let whole = picture.clone().part(Rect::new(0.0, 0.0, 1.0, 1.0));
+        assert_eq!(whole, picture);
+        let middle = picture.part(Rect::new(0.25, 0.5, 0.5, 0.5));
+        assert_eq!((middle.width, middle.height), (2, 1));
+        assert_eq!(middle.data, (15..21).collect::<Vec<u8>>());
+    }
 
     #[test]
     fn states_are_named_after_the_game_file_in_its_systems_states_folder() {

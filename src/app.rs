@@ -27,14 +27,14 @@ use crate::screens;
 use crate::session::input::{self, Mouse, Ports};
 use crate::session::sdl;
 use crate::ui::bay::{self, Daylight};
-use crate::ui::chrome::{self, TopBar};
+use crate::ui::chrome::TopBar;
 use crate::ui::controls::{ControlEvent, Controls, StickAxis};
 use crate::ui::cover::ShowPlaytime;
-use crate::ui::gfx::{Gfx, Layer, WindowMode};
+use crate::ui::gfx::{Gfx, WindowMode};
 use crate::ui::grid;
 use crate::ui::hit;
 use crate::ui::input::{Action, ButtonStyle, Input, InputKind, Pointer, TextInput, button_action};
-use crate::ui::nav::{Flow, Hits, Nav};
+use crate::ui::nav::{Covers, Flow, Hits, Nav};
 use crate::ui::text::Fonts;
 use crate::ui::theme::Colour;
 
@@ -692,66 +692,64 @@ struct View {
     pointer: Option<(f32, f32)>,
 }
 
-/// How far a screen fading in rises from, in logical pixels.
-const RISE: f32 = 16.0;
-
 /// Draws a frame (without presenting it) and returns where its clickable chrome went.
 fn draw(gfx: &mut Gfx<'_>, nav: &mut Nav, ctx: &Ctx, view: &View, clock: &str) -> Hits {
     // The menus, and what is drawn over a running Game, fill the window's shape (ADR 0018, 0020).
     gfx.fit();
+    let covers = nav.modal().map(|modal| modal.covers());
+    ctx.behind.set_covered(covers == Some(Covers::Side));
     if !nav.base().chrome() {
         gfx.clear(BLACK);
-        nav.base().draw(gfx, ctx);
+        if covers != Some(Covers::All) {
+            nav.base().draw(gfx, ctx);
+        }
         let Some(modal) = nav.modal() else {
             return Hits::default();
         };
         // The Pause Menu over a running Game.
         modal.draw(gfx, ctx);
-        let hints = chrome::hintbar(gfx, &modal.hints(), view.kind, ctx.button_style, view.pointer);
+        let look = ctx.behind.look();
+        let hints = bay::hintbar(
+            gfx,
+            &modal.hints(),
+            view.kind,
+            ctx.button_style,
+            view.pointer,
+            look,
+        );
         return Hits {
             hints,
             ..Hits::default()
         };
     }
-    chrome::background(gfx);
-    // A screen opened, closed back to or switched to fades in and rises into place.
-    let t = nav.base_appearance(ctx.animate);
-    let layer = Layer {
-        dx: 0.0,
-        dy: (1.0 - t) * RISE,
-        opacity: t,
-    };
-    gfx.with_layer(layer, |gfx| nav.base().draw(gfx, ctx));
+    match nav.modal() {
+        Some(modal) if covers == Some(Covers::All) => modal.draw(gfx, ctx),
+        _ => nav.base().draw(gfx, ctx),
+    }
     let labels = nav.tab_labels();
     let library = nav.has_library();
     let pill = nav.base().search_pill();
     let search = library && pill;
-    let shows_clock = nav.base().clock();
-    let look = nav.base().bay();
+    let look = ctx.behind.look();
     let bar = TopBar {
         // The Search screen's field takes the tabs' place too.
         tabs: labels.as_deref().filter(|_| pill).map(|l| (l, nav.active_tab())),
         back: nav.back_title(),
-        clock: shows_clock.then_some(clock),
+        clock: Some(clock),
         search,
         settings: library,
         kind: view.kind,
         style: ctx.button_style,
         pointer: view.pointer,
     };
-    let top = match look {
-        Some(look) => bay::topbar(gfx, &bar, look),
-        None => chrome::topbar(gfx, &bar),
-    };
-    // A modal dims everything below it, top bar included.
-    if let Some(modal) = nav.modal() {
+    let top = bay::topbar(gfx, &bar, look);
+    if let Some(modal) = nav.modal()
+        && covers != Some(Covers::All)
+    {
         modal.draw(gfx, ctx);
     }
     let hints = nav.top().hints();
-    let hints = match nav.top().bay() {
-        Some(look) => bay::hintbar(gfx, &hints, view.kind, ctx.button_style, view.pointer, look),
-        None => chrome::hintbar(gfx, &hints, view.kind, ctx.button_style, view.pointer),
-    };
+    let hints = bay::hintbar(gfx, &hints, view.kind, ctx.button_style, view.pointer, look);
     Hits {
         tabs: top.tabs,
         back: top.back,

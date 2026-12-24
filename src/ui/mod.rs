@@ -9,9 +9,11 @@ pub mod bay;
 pub mod chrome;
 pub mod controls;
 pub mod cover;
+pub mod desk;
 pub mod gfx;
 pub mod grid;
 pub mod input;
+pub mod lcd;
 pub mod logos;
 pub mod nav;
 pub mod scroll;
@@ -74,7 +76,7 @@ pub fn logical_height(pixel_w: u32, pixel_h: u32) -> u32 {
     h.clamp(f64::from(H), f64::from(MAX_H)) as u32
 }
 
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct Rect {
     pub x: f32,
     pub y: f32,

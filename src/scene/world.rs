@@ -158,13 +158,20 @@ const LIVING: f32 = 0.2;
 const FAR_AWAY: f32 = 0.05;
 
 /// The plants, the trilobite and the swimmer of the `shelf`-th island, `grown` from 0 to 1 (and a
-/// little over, as they sprout).
-pub fn draw_island_life(list: &mut DrawList, shelf: usize, last: bool, grown: f32, t: f32) {
+/// little over, as they sprout). At a `hush` of 1, those at the left are gone, for words to be read
+/// there.
+pub fn draw_island_life(list: &mut DrawList, shelf: usize, last: bool, grown: f32, hush: f32, t: f32) {
+    const AT_THE_LEFT: usize = 2;
+    let quiet = grown * (1.0 - hush);
     let i = shelf as f32;
     let place = island(shelf).matrix();
-    let wide = grown.min(1.0);
     for (n, (part, [x, z, size, turn])) in PLANTS.into_iter().enumerate() {
         let sway = 1.0 + (t * 1.3 + n as f32).sin() * 0.012;
+        let grown = if n < AT_THE_LEFT { quiet } else { grown };
+        if grown < 0.02 {
+            continue;
+        }
+        let wide = grown.min(1.0);
         let size = stretch(size * wide, size * grown * sway, size * wide);
         list.draw(
             part,
@@ -186,7 +193,11 @@ pub fn draw_island_life(list: &mut DrawList, shelf: usize, last: bool, grown: f3
     }
     let swim = mm([
         place,
-        shift(-4.7 + (t * 0.21).sin() * 0.5, -0.62 - (1.0 - wide) * 3.0, -4.6),
+        shift(
+            -4.7 + (t * 0.21).sin() * 0.5,
+            -0.62 - (1.0 - quiet.min(1.0)) * 3.0,
+            -4.6,
+        ),
         turn_y(1.15 + (t * 0.21 + 1.6).sin() * 0.3),
         scale(0.95),
     ]);

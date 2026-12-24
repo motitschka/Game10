@@ -11,6 +11,7 @@ use crate::library::db::SortOrder;
 use crate::screens::confirm::Confirm;
 use crate::screens::home::tilde;
 use crate::systems::SYSTEMS;
+use crate::ui::lcd::{Icon, Lcd};
 use crate::ui::nav::Transition;
 
 const GAMES_ROOT: usize = 0;
@@ -48,6 +49,10 @@ impl Section for Library {
         "Library"
     }
 
+    fn lcd(&self, _: &Ctx) -> Lcd {
+        Lcd::icon(Icon::Folder, "Library", "")
+    }
+
     fn rows(&mut self, ctx: &Ctx) -> Vec<Row> {
         let (visible, hidden) = self.counts(ctx);
         let root = tilde(&ctx.games_root, dirs::home_dir().as_deref());
@@ -57,12 +62,19 @@ impl Section for Library {
         };
         vec![
             Row::new("Games Root location").value(root),
-            Row::new("Rescan library").value(count).verb("Rescan"),
-            Row::new("Hidden games").value(format!("{hidden} hidden")).opens(),
+            Row::new("Rescan library")
+                .value(count)
+                .verb("Rescan")
+                .lcd(Lcd::icon(Icon::Lens, "Rescan", "")),
+            Row::new("Hidden games")
+                .value(format!("{hidden} hidden"))
+                .opens()
+                .lcd(Lcd::icon(Icon::Bin, format!("{hidden} hidden"), "")),
             Row::new("Reset Playtime and stats")
-                .sub("Clears Playtime and last played for every Game. Favorites and saves stay.")
+                .sub("For every Game. Favorites and saves stay.")
                 .danger()
-                .verb("Reset"),
+                .verb("Reset")
+                .lcd(Lcd::icon(Icon::Clock, "Playtime", "")),
         ]
     }
 
@@ -100,7 +112,7 @@ fn visible_ids(ctx: &Ctx) -> HashSet<i64> {
 
 /// Scans every System folder now (FR-LIB-3) and says what changed, "2 new Games, 1 gone", or "No
 /// changes", from the visible Games before and after.
-fn rescan(ctx: &mut Ctx) -> String {
+pub fn rescan(ctx: &mut Ctx) -> String {
     let before = visible_ids(ctx);
     if let Err(e) = ctx.scan_all(ctx::now()) {
         eprintln!("panthalassa: {e}");

@@ -1039,11 +1039,6 @@ impl<'tc> Gfx<'tc> {
         self.fill_round_rect_with(r, radius, |_| c);
     }
 
-    /// A rounded rect filled with a vertical gradient from `top` to `bottom`.
-    pub fn fill_round_rect_vgradient(&mut self, r: Rect, radius: f32, top: Colour, bottom: Colour) {
-        self.fill_round_rect_gradient(r, radius, top, bottom, (0.0, 1.0));
-    }
-
     /// A rounded rect filled with a linear gradient from `from` at its top-left corner to `to` at
     /// `end`, given as fractions of the rect's width and height: an SVG `linearGradient` from
     /// (0, 0) to `end` in bounding-box units.
@@ -1100,48 +1095,6 @@ impl<'tc> Gfx<'tc> {
         self.geometry(&vertices, &indices);
     }
 
-    /// A dashed outline of `width` centred on the rect's edge, like an SVG stroke with
-    /// `stroke-dasharray="dash gap"`.
-    pub fn stroke_round_rect_dashed(
-        &mut self,
-        r: Rect,
-        radius: f32,
-        width: f32,
-        dash: f32,
-        gap: f32,
-        c: Colour,
-    ) {
-        let outline = rounded_outline(r, radius);
-        let n = outline.len();
-        let mut along = 0.0;
-        for i in 0..n {
-            let (a, b) = (outline[i], outline[(i + 1) % n]);
-            let len = ((b.x - a.x).powi(2) + (b.y - a.y).powi(2)).sqrt();
-            if len == 0.0 {
-                continue;
-            }
-            // Walk this edge in pieces that end at dash or gap boundaries.
-            let mut t = 0.0;
-            while t < len {
-                let phase = along % (dash + gap);
-                let (on, left) = if phase < dash {
-                    (true, dash - phase)
-                } else {
-                    (false, dash + gap - phase)
-                };
-                let step = left.min(len - t);
-                if on {
-                    let p = |d: f32| (a.x + (b.x - a.x) * d / len, a.y + (b.y - a.y) * d / len);
-                    let (x1, y1) = p(t);
-                    let (x2, y2) = p(t + step);
-                    self.line(x1, y1, x2, y2, width, c);
-                }
-                t += step;
-                along += step;
-            }
-        }
-    }
-
     /// A straight line of `width` with square ends.
     pub fn line(&mut self, x1: f32, y1: f32, x2: f32, y2: f32, width: f32, c: Colour) {
         let len = ((x2 - x1).powi(2) + (y2 - y1).powi(2)).sqrt();
@@ -1193,49 +1146,9 @@ impl<'tc> Gfx<'tc> {
         self.canvas.set_clip_rect(rect);
     }
 
-    pub fn fill_circle(&mut self, cx: f32, cy: f32, radius: f32, c: Colour) {
-        self.fill_round_rect(
-            Rect::new(cx - radius, cy - radius, 2.0 * radius, 2.0 * radius),
-            radius,
-            c,
-        );
-    }
-
     pub fn stroke_circle(&mut self, cx: f32, cy: f32, radius: f32, width: f32, c: Colour) {
         let r = Rect::new(cx - radius, cy - radius, 2.0 * radius, 2.0 * radius);
         self.stroke_round_rect(r, radius, width, c);
-    }
-
-    /// An elliptical radial gradient from `c` at `opacity` in the centre to transparent at the
-    /// radii, like the mockups' background glow.
-    pub fn radial_glow(&mut self, cx: f32, cy: f32, rx: f32, ry: f32, c: Colour, opacity: f32) {
-        const RINGS: usize = 48;
-        const SEGMENTS: usize = 96;
-        let mut vertices = vec![vertex(FPoint::new(cx, cy), fcolour(c.alpha(opacity)))];
-        for ring in 1..=RINGS {
-            let t = ring as f32 / RINGS as f32;
-            let colour = fcolour(c.alpha(opacity * (1.0 - t)));
-            for s in 0..SEGMENTS {
-                let a = std::f32::consts::TAU * s as f32 / SEGMENTS as f32;
-                vertices.push(vertex(
-                    FPoint::new(cx + rx * t * a.cos(), cy + ry * t * a.sin()),
-                    colour,
-                ));
-            }
-        }
-        let mut indices = Vec::new();
-        for s in 0..SEGMENTS {
-            indices.extend_from_slice(&[0, 1 + s as i32, 1 + ((s + 1) % SEGMENTS) as i32]);
-        }
-        for ring in 1..RINGS {
-            band_indices(
-                SEGMENTS,
-                1 + ring * SEGMENTS,
-                1 + (ring - 1) * SEGMENTS,
-                &mut indices,
-            );
-        }
-        self.geometry(&vertices, &indices);
     }
 
     fn geometry(&mut self, vertices: &[Vertex], indices: &[i32]) {

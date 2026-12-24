@@ -1,28 +1,29 @@
 //! Settings → Library → Hidden games (US-15): every present Hidden Game with its cover, Display
-//! Title and System. Confirm unhides the focused one, which returns to its views.
+//! Title and System, and on the shark's handheld. Confirm unhides the focused one, which returns to its
+//! views.
 
-use super::TOP;
 use crate::ctx::Ctx;
 use crate::library::db::GameRow;
+use crate::screens::behind::{self, Shown};
 use crate::systems;
-use crate::ui::chrome;
-use crate::ui::cover::{self, ellipsize};
-use crate::ui::gfx::{Align, Gfx, TextStyle};
+use crate::ui::cover;
+use crate::ui::desk::{self, Words};
+use crate::ui::gfx::Gfx;
 use crate::ui::input::{Action, Input, Pointer};
+use crate::ui::lcd::{Icon, Lcd};
 use crate::ui::nav::{Hint, Screen, Transition};
 use crate::ui::scroll;
-use crate::ui::text::Weight;
-use crate::ui::theme::{ACCENT, MUTED, SURFACE, SURFACE2, TEXT};
-use crate::ui::{M, Rect, W, hit};
+use crate::ui::{Rect, hit};
 
+const TOP: f32 = desk::TOP + 94.0;
 const ROW_H: f32 = 112.0;
 const ROW_PITCH: f32 = 124.0;
-const THUMB_W: f32 = 64.0;
-const THUMB_H: f32 = 96.0;
+const THUMB_W: f32 = 58.0;
+const THUMB_H: f32 = 87.0;
 
-/// The list's bottom edge, 20 above the hint bar however tall the canvas is: 990 on 1080.
+/// The list's bottom edge.
 fn bottom() -> f32 {
-    chrome::hintbar_top() - 20.0
+    desk::bottom()
 }
 
 pub struct HiddenGames {
@@ -70,7 +71,12 @@ impl HiddenGames {
 
     /// Where row `i` is drawn at the current scroll.
     fn row_rect(&self, i: usize) -> Rect {
-        Rect::new(M, TOP + i as f32 * ROW_PITCH - self.scroll, W - 2.0 * M, ROW_H)
+        Rect::new(
+            desk::LEFT,
+            TOP + i as f32 * ROW_PITCH - self.scroll,
+            desk::WIDTH,
+            ROW_H,
+        )
     }
 
     fn row_hits(&self) -> Vec<(Rect, usize)> {
@@ -118,38 +124,44 @@ impl Screen for HiddenGames {
     }
 
     fn draw(&mut self, gfx: &mut Gfx<'_>, ctx: &Ctx) {
-        let heading = TextStyle::new(48, Weight::ExtraBold, TEXT);
-        gfx.text(M, 196.0, "Hidden games", heading, Align::Left);
-        if self.games.is_empty() {
-            let style = TextStyle::new(22, Weight::Medium, MUTED);
-            let text = "No hidden Games. Hide a Game from its Options Menu.";
-            gfx.text(M, TOP + 40.0, text, style, Align::Left);
-            return;
-        }
+        const REACH: f32 = 6.0;
         let view = self.fit_scroll();
-        gfx.clip(Some(Rect::new(0.0, TOP - 16.0, W, view + 16.0)));
-        for (r, i) in self.row_hits() {
-            let game = &self.games[i];
-            let focused = i == self.focus;
-            if focused {
-                gfx.fill_round_rect(r, 14.0, SURFACE2);
-                gfx.fill_round_rect(Rect::new(r.x, r.y + r.h / 2.0 - 20.0, 5.0, 40.0), 2.0, ACCENT);
-            } else {
-                gfx.fill_round_rect(r, 14.0, SURFACE.alpha(0.6));
+        let chosen = self.games.get(self.focus);
+        let shown = match chosen {
+            Some(game) => Shown::Game(game),
+            None => Shown::Lcd(Lcd::icon(Icon::Bin, "0 hidden", "")),
+        };
+        let r = self.row_rect(self.focus);
+        let moment = ctx.behind.desk(ctx, &shown, (r.x + r.w / 2.0, r.y + r.h / 2.0));
+        behind::draw_desk(gfx, ctx, &moment.frame, &shown);
+        let look = moment.look;
+        gfx.with_layer(moment.words, |gfx| {
+            let y = desk::heading(gfx, look, "Hidden games", desk::WIDTH);
+            if self.games.is_empty() {
+                let text = "No hidden Games. Hide a Game from its Options Menu.";
+                let place = (desk::LEFT, y);
+                desk::lines(gfx, place, desk::WIDTH, 2, desk::lead(look), text);
+                return;
             }
-            let thumb = Rect::new(r.x + 32.0, r.y + (r.h - THUMB_H) / 2.0, THUMB_W, THUMB_H);
-            let art = ctx.artwork.cover(&ctx.library, game);
-            cover::draw(gfx, thumb, game, &art, false, false);
-            let x = thumb.x + THUMB_W + 28.0;
-            let weight = if focused { Weight::Bold } else { Weight::SemiBold };
-            let title = TextStyle::new(22, weight, TEXT);
-            let label = ellipsize(&game.title, r.x + r.w - 32.0 - x, |s| gfx.measure(s, title));
-            gfx.text(x, r.y + r.h / 2.0 - 6.0, &label, title, Align::Left);
-            let system = systems::by_id(&game.system).map_or("", |s| s.name);
-            let meta = TextStyle::new(18, Weight::Medium, MUTED);
-            gfx.text(x, r.y + r.h / 2.0 + 26.0, system, meta, Align::Left);
-        }
-        gfx.clip(None);
+            let (x, w) = (desk::LEFT - REACH, desk::WIDTH + 2.0 * REACH);
+            gfx.clip(Some(Rect::new(x, TOP - REACH, w, view + 2.0 * REACH)));
+            for (r, i) in self.row_hits() {
+                let game = &self.games[i];
+                let on = desk::plate(gfx, r, look, i == self.focus);
+                let thumb = Rect::new(r.x + 22.0, r.y + (r.h - THUMB_H) / 2.0, THUMB_W, THUMB_H);
+                let art = ctx.artwork.cover(&ctx.library, game);
+                cover::draw_bay(gfx, thumb, game, &art);
+                let rest = r.x + THUMB_W + 14.0;
+                let words = Words {
+                    name: &game.title,
+                    sub: systems::by_id(&game.system).map_or("", |s| s.name),
+                    ..Words::default()
+                };
+                let r = Rect::new(rest, r.y, r.x + r.w - rest, r.h);
+                desk::row_words(gfx, r, on, words);
+            }
+            gfx.clip(None);
+        });
     }
 
     fn hints(&self) -> Vec<Hint> {
@@ -209,13 +221,13 @@ mod tests {
     #[test]
     fn the_scroll_is_re_clamped_when_the_canvas_grows() {
         let mut hidden = screen(20, 19);
-        // The last row's bottom at the bottom of the 750-tall list.
-        assert_eq!(hidden.fit_scroll(), 750.0);
-        assert_eq!(hidden.scroll, 19.0 * ROW_PITCH + ROW_H - 750.0);
+        // The last row's bottom at the bottom of the 822-tall list.
+        assert_eq!(hidden.fit_scroll(), 822.0);
+        assert_eq!(hidden.scroll, 19.0 * ROW_PITCH + ROW_H - 822.0);
         ui::with_h(1200.0, || {
-            assert_eq!(hidden.fit_scroll(), 870.0);
+            assert_eq!(hidden.fit_scroll(), 942.0);
             // No empty space left below the last row.
-            assert_eq!(hidden.scroll, 20.0 * ROW_PITCH - (ROW_PITCH - ROW_H) - 870.0);
+            assert_eq!(hidden.scroll, 20.0 * ROW_PITCH - (ROW_PITCH - ROW_H) - 942.0);
         });
     }
 }

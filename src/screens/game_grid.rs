@@ -1,41 +1,42 @@
 //! A titled grid of tall covers for a list of Games: "See all" on Home (FR-HOME-3), and a System's
-//! Console Page (FR-CAR-3), after `screen_console_page` and `screen_see_all` in
-//! `design/generate_mockups.py`.
+//! Console Page (FR-CAR-3), beside the shark with the chosen Game on its handheld, after
+//! `design/panthalassa/32-checker-bay-screens.js`.
 
 use std::collections::HashSet;
 use std::time::{Duration, Instant};
 
+use super::behind::{self, Shown};
 use super::details::DetailsPage;
 use super::options::OptionsMenu;
+use crate::artwork::Art;
 use crate::ctx::Ctx;
 use crate::emulators::Emulator;
 use crate::library::db::{DbError, GameRow, Library, SortOrder};
-use crate::systems::System;
+use crate::systems::{self, System};
 use crate::ui::anim::{Eased, FOCUS_TAU, SCROLL_TAU};
-use crate::ui::chrome;
-use crate::ui::cover::{self, CoverPlace, RING_REACH};
+use crate::ui::bay::{self, NAVY, Palette, STEP, YELLOW, names, words};
+use crate::ui::cover;
+use crate::ui::desk::{self, BELOW, LEFT, TOP, WIDTH};
 use crate::ui::gfx::{Align, Gfx, TextStyle};
 use crate::ui::grid::Grid;
-use crate::ui::input::{Action, Input, Pointer, glyph_label};
-use crate::ui::logos;
+use crate::ui::input::{Action, Input, Pointer};
+use crate::ui::lcd::{Icon, Lcd};
 use crate::ui::nav::{Hint, Screen, Transition};
 use crate::ui::text::Weight;
-use crate::ui::theme::{ACCENT, BG, Colour, LINE, MUTED, SURFACE, SURFACE2, TEXT, WARN};
-use crate::ui::{self, M, Rect, W, hit, scroll};
+use crate::ui::theme::Colour;
+use crate::ui::{self, Rect, W, hit, scroll};
 
 /// Where a grid's Games come from, in the grid's sort order (ignored by a grid that can't be
 /// sorted); called again whenever the library or the order changes.
 pub type Source = Box<dyn Fn(&Library, SortOrder) -> Result<Vec<GameRow>, DbError>>;
 
-/// The list of orders the Sort action opens (FR-CAR-5), anchored under the sort chip and
-/// right-aligned with it, drawn like the Options Menu's rows.
-const LIST_GAP: f32 = 12.0;
-const LIST_W: f32 = 360.0;
-const LIST_PAD: f32 = 12.0;
-const LIST_ROW_H: f32 = 72.0;
+/// The list of orders the Sort action opens (FR-CAR-5), over the right end of the grid.
+const LIST_W: f32 = 420.0;
+const LIST_PAD: f32 = 16.0;
+const LIST_ROW_H: f32 = 64.0;
 
-/// The muted line under the header line of a grid in a release order (FR-ART-5).
-const NOTE_Y: f32 = 268.0;
+/// The smaller line under the header line of a grid in a release order (FR-ART-5).
+const NOTE_Y: f32 = 248.0;
 const NO_KEY_NOTE: &str = "Release dates need a SteamGridDB API key (Settings → Artwork)";
 const STOPPED_NOTE: &str = "Release dates can't be fetched right now (SteamGridDB refused the requests)";
 
@@ -51,50 +52,30 @@ enum Sorting {
     Own,
 }
 
-/// A Console Page's extras, absent on Home's "See all": the colour tint, the empty-state hint
-/// pointing at the System's folder (FR-CAR-4), and the System itself, to check for a missing
+/// A Console Page's extras, absent on Home's "See all": the empty-state hint pointing at the System's folder (FR-CAR-4), and the System itself, to check for a missing
 /// Standalone Emulator (FR-CAR-9).
 struct Extra {
-    tint: Colour,
     empty_hint: String,
     system: &'static System,
 }
 
-const TOP: f32 = 288.0;
-/// The bottom of the grid's view: the hint bar, which follows the bottom of the canvas (`ui::h`).
+/// The top of the first row, and how far a chosen cover reaches out of its place.
+const GRID_TOP: f32 = BELOW + 18.0;
+const REACH: f32 = 20.0;
+/// How much larger the chosen cover is.
+const GROWN: f32 = 0.07;
+/// The bottom of the grid's view, which follows the bottom of the canvas (`ui::h`).
 fn bottom() -> f32 {
-    chrome::hintbar_top()
+    ui::h() - 24.0
 }
-/// The fade over the last row showing, when more lies below.
-const FADE_H: f32 = 110.0;
-/// The sort chip, after `screen_console_page` in `design/generate_mockups.py`.
-const CHIP_Y: f32 = 168.0;
-const CHIP_H: f32 = 52.0;
-const CHIP_PAD: f32 = 20.0;
-const ARROW_W: f32 = 10.0;
-/// A Console Page's System logo in place of the title (FR-CAR-2, FR-CAR-3): drawn at about
-/// `LOGO_AREA` px² whatever its shape, inside a `LOGO_MAX_W`×`LOGO_MAX_H` box from the title's left
-/// edge, centred at `LOGO_MID_Y`, 12 px above the title's capitals: so the tallest logo, the header
-/// line and the release note all fit above `TOP`, which keeps two whole rows of 8 showing at 1080.
-const LOGO_AREA: f32 = 22_000.0;
-const LOGO_MAX_W: f32 = 440.0;
-const LOGO_MAX_H: f32 = 96.0;
-const LOGO_MID_Y: f32 = 171.0;
-/// The baseline of a grid's text title (52 px).
-const TITLE_Y: f32 = 202.0;
-/// The baseline of the System's name beside a square logo, in the title's style: its capitals
-/// (about 0.73 em) centred on the logo.
-const NAME_Y: f32 = LOGO_MID_Y + 19.0;
-/// Between a square logo and the System's name beside it.
-const NAME_GAP: f32 = 20.0;
-/// The baseline of the line under the title ("n games · Sorted by …"): its capitals (20 px, about
-/// 0.73 em) start 12 px under the tallest logo.
-const HEADER_Y: f32 = 246.0;
 
-/// The missing-emulator notice (FR-CAR-9), after `screen_console_page_missing_emulator` in
-/// `design/generate_mockups.py`.
-const NOTICE_Y: f32 = 278.0;
-const NOTICE_H: f32 = 176.0;
+/// The button that opens the list of orders, for the mouse.
+const CHIP_H: f32 = 58.0;
+const CHIP_PAD: f32 = 26.0;
+
+/// The missing-emulator notice (FR-CAR-9).
+const NOTICE_H: f32 = 352.0;
+const NOTICE_PAD: f32 = 36.0;
 /// Gap between the notice and the grid or empty-state message below it.
 const NOTICE_GAP: f32 = 40.0;
 
@@ -248,24 +229,13 @@ pub fn refocus(old: &[GameRow], focus: usize, new: &[GameRow]) -> usize {
 
 /// The header line under the title: "<n> games", singular when one, with the sort order appended
 /// for a sortable grid (FR-CAR-5).
-/// The box a Console Page's logo is drawn in from the title's left edge `x`.
-fn logo_box(x: f32) -> Rect {
-    Rect::new(x, LOGO_MID_Y - LOGO_MAX_H / 2.0, LOGO_MAX_W, LOGO_MAX_H)
-}
-
-/// Where the System's name starts beside a Console Page's drawn `logo`: only a square logo
-/// (FR-CAR-3) has the name beside it.
-fn name_beside(logo: Rect) -> Option<f32> {
-    logos::is_square(logo.w, logo.h).then_some(logo.x + logo.w + NAME_GAP)
-}
-
 fn header(count: usize, order: Option<SortOrder>) -> String {
     let games = match count {
         1 => "1 game".to_owned(),
         n => format!("{n} games"),
     };
     match order {
-        Some(order) => format!("{games} · Sorted by {}", order.label()),
+        Some(order) => format!("{games}, sorted by {}", order.label()),
         None => games,
     }
 }
@@ -366,16 +336,11 @@ impl GameGrid {
         }
     }
 
-    /// Turns this into a Console Page: a `tint` from the System's colour, a sort chip for the stored
-    /// global order, `empty_hint` shown in place of the grid when the System has no Games
+    /// Turns this into a Console Page: a sort button for the stored global order, `empty_hint` shown in place of the grid when the System has no Games
     /// (FR-CAR-4, FR-CAR-5), and the System itself, so a missing Standalone Emulator can show its
     /// notice (FR-CAR-9).
-    pub fn sortable(mut self, tint: Colour, empty_hint: String, system: &'static System) -> GameGrid {
-        self.extra = Some(Extra {
-            tint,
-            empty_hint,
-            system,
-        });
+    pub fn sortable(mut self, empty_hint: String, system: &'static System) -> GameGrid {
+        self.extra = Some(Extra { empty_hint, system });
         self.sorting = Sorting::Global;
         self
     }
@@ -490,9 +455,9 @@ impl GameGrid {
     /// it (FR-CAR-9).
     fn top_y(&self) -> f32 {
         if self.notice_shown {
-            NOTICE_Y + NOTICE_H + NOTICE_GAP
+            BELOW + NOTICE_H + NOTICE_GAP
         } else {
-            TOP
+            GRID_TOP
         }
     }
 
@@ -650,8 +615,8 @@ impl GameGrid {
         let bottom_minus_top = bottom() - self.top_y();
         let s = scroll::keep_visible(
             self.scroll,
-            row * self.grid.pitch_y - RING_REACH,
-            self.grid.cover_h + 2.0 * RING_REACH + 40.0,
+            row * self.grid.pitch_y - REACH,
+            self.grid.cover_h + 2.0 * REACH,
             bottom_minus_top,
         );
         self.scroll = scroll::clamp(s, self.content_h(), bottom_minus_top);
@@ -666,40 +631,30 @@ impl GameGrid {
         }
     }
 
-    /// The sort chip, right-aligned next to the title; returns where it was drawn.
-    fn draw_sort_chip(&self, gfx: &mut Gfx<'_>, order: SortOrder, ctx: &Ctx) -> Rect {
-        let glyph_label = glyph_label(Action::Sort, ctx.input_kind, ctx.button_style);
-        let bold = TextStyle::new(19, Weight::Bold, TEXT);
-        let muted = TextStyle::new(19, Weight::Medium, MUTED);
-        let label = order.label();
-        let glyph_w = chrome::glyph_width(gfx, glyph_label);
-        let sort_w = gfx.measure("Sort:", muted);
-        let label_w = gfx.measure(label, bold);
-        let chip_w = CHIP_PAD + glyph_w + 10.0 + sort_w + 8.0 + label_w + 14.0 + ARROW_W + CHIP_PAD;
-        let r = Rect::new(W - M - chip_w, CHIP_Y, chip_w, CHIP_H);
-        gfx.fill_round_rect(r, CHIP_H / 2.0, SURFACE);
-        gfx.stroke_round_rect(r, CHIP_H / 2.0, 1.0, LINE);
-        let cy = r.y + r.h / 2.0;
-        let mut x = r.x + CHIP_PAD;
-        x += chrome::glyph(gfx, x, cy, glyph_label) + 10.0;
-        gfx.text(x, cy + 6.0, "Sort:", muted, Align::Left);
-        x += sort_w + 8.0;
-        gfx.text(x, cy + 6.0, label, bold, Align::Left);
-        // A small chevron, drawn rather than a text glyph (not every font covers "▾").
-        let ax = r.x + r.w - CHIP_PAD - ARROW_W / 2.0;
-        gfx.line(ax - 5.0, cy - 3.0, ax, cy + 3.0, 2.0, MUTED);
-        gfx.line(ax, cy + 3.0, ax + 5.0, cy - 3.0, 2.0, MUTED);
+    /// The button that opens the list of orders, at the right end of the heading; returns where it was
+    /// drawn.
+    fn draw_sort_chip(&self, gfx: &mut Gfx<'_>, look: Palette) -> Rect {
+        let style = words(26, Weight::Bold, look.ink);
+        let w = (gfx.measure("Sort", style) + 2.0 * CHIP_PAD + 34.0).round();
+        let r = Rect::new(LEFT + WIDTH - w, TOP + 6.0, w, CHIP_H);
+        bay::panel(gfx, r, STEP, look.ink, look.paper);
+        let y = gfx.baseline(r.y, r.h, style);
+        gfx.text(r.x + CHIP_PAD, y, "Sort", style, Align::Left);
+        // An arrow down in steps.
+        let (cx, cy) = (r.x + r.w - CHIP_PAD - 11.0, r.y + r.h / 2.0);
+        for (i, half) in [11.0, 7.0, 3.0].into_iter().enumerate() {
+            let y = cy - 6.0 + i as f32 * 4.0;
+            gfx.fill_rect(Rect::new(cx - half, y, 2.0 * half, 4.0), look.ink);
+        }
         r
     }
 
-    /// The open list of orders under the sort chip `chip`, right-aligned with it: one row per
-    /// order, the focused one highlighted as in the Options Menu, the current one ticked.
-    fn draw_sort_list(&mut self, gfx: &mut Gfx<'_>, chip: Rect, focused: usize) {
+    /// The open list of orders: one row per order, the focused one yellow, the current one ticked.
+    fn draw_sort_list(&mut self, gfx: &mut Gfx<'_>, look: Palette, focused: usize) {
         self.list_hits.clear();
         let h = SortOrder::ALL.len() as f32 * LIST_ROW_H + 2.0 * LIST_PAD;
-        let panel = Rect::new(chip.x + chip.w - LIST_W, chip.y + chip.h + LIST_GAP, LIST_W, h);
-        gfx.fill_round_rect(panel, 20.0, SURFACE);
-        gfx.stroke_round_rect(panel, 20.0, 1.0, LINE);
+        let panel = Rect::new(LEFT + WIDTH - LIST_W, TOP, LIST_W, h);
+        bay::panel(gfx, panel, STEP, look.ink, look.paper);
         for (i, &order) in SortOrder::ALL.iter().enumerate() {
             let r = Rect::new(
                 panel.x + LIST_PAD,
@@ -707,24 +662,15 @@ impl GameGrid {
                 panel.w - 2.0 * LIST_PAD,
                 LIST_ROW_H,
             );
-            let on = i == focused;
-            if on {
-                gfx.fill_round_rect(r, 14.0, SURFACE2);
-                gfx.fill_round_rect(Rect::new(r.x, r.y + 16.0, 5.0, 40.0), 2.0, ACCENT);
+            let on = desk::look_of(look, i == focused);
+            if i == focused {
+                bay::panel(gfx, r, STEP, on.ink, on.paper);
             }
-            let weight = if on { Weight::SemiBold } else { Weight::Medium };
-            gfx.text(
-                r.x + 32.0,
-                r.y + 45.0,
-                order.label(),
-                TextStyle::new(22, weight, TEXT),
-                Align::Left,
-            );
+            let style = words(27, Weight::SemiBold, on.ink);
+            let y = gfx.baseline(r.y, r.h, style);
+            gfx.text(r.x + 24.0, y, order.label(), style, Align::Left);
             if order == self.sort_order {
-                // A tick, drawn rather than a text glyph, as the chip's chevron is.
-                let (tx, ty) = (r.x + r.w - 24.0 - 18.0, r.y + 30.0);
-                gfx.line(tx, ty + 7.0, tx + 6.0, ty + 13.0, 3.0, ACCENT);
-                gfx.line(tx + 6.0, ty + 13.0, tx + 18.0, ty, 3.0, ACCENT);
+                desk::tick(gfx, r.x + r.w - 24.0 - 26.0, r.y + r.h / 2.0, 26.0, on.ink);
             }
             self.list_hits.push((r, i));
         }
@@ -732,78 +678,55 @@ impl GameGrid {
 
     /// The empty-state message in place of the grid, below the notice when it's shown (FR-CAR-4,
     /// FR-CAR-9, US-11).
-    fn draw_empty(&self, gfx: &mut Gfx<'_>) {
+    fn draw_empty(&self, gfx: &mut Gfx<'_>, look: Palette) {
+        const H: f32 = 156.0;
         let Some(extra) = &self.extra else { return };
-        let top = self.top_y();
-        gfx.text(
-            W / 2.0,
-            top + 140.0,
-            "No games yet",
-            TextStyle::new(28, Weight::Bold, TEXT),
-            Align::Centre,
-        );
-        gfx.text(
-            W / 2.0,
-            top + 180.0,
-            &extra.empty_hint,
-            TextStyle::new(20, Weight::Medium, MUTED),
-            Align::Centre,
-        );
+        let y = if self.notice_shown {
+            self.top_y() - 50.0
+        } else {
+            TOP + 90.0
+        };
+        let r = Rect::new(LEFT, y, WIDTH, H);
+        bay::panel(gfx, r, STEP, look.ink, look.paper);
+        let (x, room) = (r.x + NOTICE_PAD, r.w - 2.0 * NOTICE_PAD);
+        let y = desk::lines(gfx, (x, r.y + 24.0), room, 1, names(34, look.ink), "No games yet");
+        let style = words(27, Weight::Medium, look.soft);
+        desk::lines(gfx, (x, y + 4.0), room, 1, style, &extra.empty_hint);
     }
 
-    /// The missing-emulator notice above the grid or the empty-state message (FR-CAR-9), after
-    /// `screen_console_missing_emulator` in `design/generate_mockups.py`. Returns where its Copy
-    /// command and Check again buttons were drawn, for the mouse.
-    fn draw_notice(&self, gfx: &mut Gfx<'_>, emulator: &Emulator, system: &System) -> (Rect, Rect) {
-        let r = Rect::new(M, NOTICE_Y, W - 2.0 * M, NOTICE_H);
-        gfx.fill_round_rect(r, 18.0, WARN.alpha(0.1));
-        gfx.stroke_round_rect(r, 18.0, 2.0, WARN.alpha(0.55));
-        gfx.fill_circle(M + 52.0, NOTICE_Y + 52.0, 24.0, WARN);
-        gfx.text(
-            M + 52.0,
-            NOTICE_Y + 62.0,
-            "!",
-            TextStyle::new(28, Weight::ExtraBold, BG),
-            Align::Centre,
-        );
-        gfx.text(
-            M + 100.0,
-            NOTICE_Y + 50.0,
-            &notice_title(emulator),
-            TextStyle::new(26, Weight::Bold, TEXT),
-            Align::Left,
-        );
-        gfx.text(
-            M + 100.0,
-            NOTICE_Y + 82.0,
-            &notice_body(system),
-            TextStyle::new(18, Weight::Medium, MUTED),
-            Align::Left,
-        );
+    /// The missing-emulator notice above the grid or the empty-state message (FR-CAR-9). Returns where
+    /// its Copy command and Check again buttons were drawn, for the mouse.
+    fn draw_notice(
+        &self,
+        gfx: &mut Gfx<'_>,
+        look: Palette,
+        emulator: &Emulator,
+        system: &System,
+    ) -> (Rect, Rect) {
+        let r = Rect::new(LEFT, BELOW - 40.0, WIDTH, NOTICE_H);
+        bay::panel(gfx, r, STEP, look.ink, look.paper);
+        let x = r.x + NOTICE_PAD;
+        let room = r.w - 2.0 * NOTICE_PAD;
+        let title = notice_title(emulator);
+        let y = desk::lines(gfx, (x, r.y + 24.0), room, 1, names(42, look.ink), &title);
+        let style = words(27, Weight::Medium, look.soft);
+        let y = desk::lines(gfx, (x, y), room, 1, style, &notice_body(system));
 
-        let cy = NOTICE_Y + 106.0;
         let cmd = emulator.install_command();
-        let cmd_box = Rect::new(M + 100.0, cy, 640.0, 48.0);
-        gfx.fill_round_rect(cmd_box, 10.0, BG.alpha(0.4));
-        let mono = TextStyle::new(18, Weight::Medium, TEXT);
-        gfx.text(
-            cmd_box.x + 20.0,
-            cy + 31.0,
-            "$",
-            TextStyle::new(18, Weight::SemiBold, MUTED),
-            Align::Left,
-        );
-        gfx.text(cmd_box.x + 42.0, cy + 31.0, &cmd, mono, Align::Left);
+        let cmd_box = Rect::new(x, y + 14.0, room, 64.0);
+        gfx.fill_rect(cmd_box, look.soft.alpha(0.16));
+        let mono = TextStyle::new(25, Weight::SemiBold, look.ink);
+        let base = gfx.baseline(cmd_box.y, cmd_box.h, mono);
+        gfx.text(cmd_box.x + 22.0, base, &cmd, mono, Align::Left);
 
-        let copy_label = self.notice_label(NoticeFocus::Copy, "Copy command");
-        let copy = Rect::new(M + 760.0, cy, 206.0, 48.0);
-        self.draw_notice_button(gfx, copy, NoticeFocus::Copy, copy_label);
-
-        let check_label = self.notice_label(NoticeFocus::Check, "Check again");
-        let check = Rect::new(copy.x + copy.w + 20.0, cy, 168.0, 48.0);
-        self.draw_notice_button(gfx, check, NoticeFocus::Check, check_label);
-
-        (copy, check)
+        let y = cmd_box.y + cmd_box.h + 24.0;
+        let label = self.notice_label(NoticeFocus::Copy, "Copy command");
+        let on = self.notice_focus == Some(NoticeFocus::Copy);
+        let copy = desk::button(gfx, (x, y), look, label, on);
+        let label = self.notice_label(NoticeFocus::Check, "Check again");
+        let on = self.notice_focus == Some(NoticeFocus::Check);
+        let at = (copy.x + copy.w + desk::BUTTON_GAP, y);
+        (copy, desk::button(gfx, at, look, label, on))
     }
 
     /// A notice button's current label: transient feedback while it hasn't expired, else
@@ -815,22 +738,111 @@ impl GameGrid {
         }
     }
 
-    fn draw_notice_button(&self, gfx: &mut Gfx<'_>, r: Rect, button: NoticeFocus, label: &str) {
-        let focused = self.notice_focus == Some(button);
-        if focused {
-            gfx.stroke_round_rect(r.inset(-5.0), 15.0, 3.0, TEXT);
+    /// What the handheld shows, and where what is chosen is on the canvas.
+    fn shown(&self, ctx: &Ctx) -> (Shown<'_>, (f32, f32)) {
+        if let (Some(_), Some(emulator)) = (self.notice_focus, self.missing_emulator(ctx)) {
+            let lcd = Lcd::icon(Icon::Chip, emulator.name, "not installed");
+            return (Shown::Lcd(lcd), (LEFT + 300.0, BELOW + 220.0));
         }
-        gfx.fill_round_rect(r, 10.0, SURFACE);
-        if !focused {
-            gfx.stroke_round_rect(r, 10.0, 2.0, LINE);
+        match self.games.get(self.focus) {
+            Some(game) => {
+                let r = self.grid.cover(self.focus, self.top_y() - self.shown.value());
+                (Shown::Game(game), (r.x + r.w / 2.0, r.y + r.h / 2.0))
+            }
+            None => {
+                let lcd = Lcd::icon(Icon::Folder, "No games yet", "");
+                (Shown::Lcd(lcd), (LEFT + 300.0, TOP + 100.0))
+            }
         }
-        gfx.text(
-            r.x + r.w / 2.0,
-            r.y + r.h / 2.0 + 6.0,
-            label,
-            TextStyle::new(18, Weight::SemiBold, TEXT),
-            Align::Centre,
-        );
+    }
+
+    /// Draws the heading, and what is under it: the notice, the grid, or what to do without Games.
+    fn draw_desk(&mut self, gfx: &mut Gfx<'_>, ctx: &Ctx, look: Palette) {
+        self.sort_hit = None;
+        self.notice_hits = None;
+        let order = (self.is_sortable() && !self.games.is_empty()).then_some(self.sort_order);
+        let mut room = WIDTH;
+        if order.is_some() {
+            let chip = self.draw_sort_chip(gfx, look);
+            room -= chip.w + 30.0;
+            self.sort_hit = Some(chip);
+        }
+        let y = desk::heading(gfx, look, &self.title, room);
+        if let Some(emulator) = self.missing_emulator(ctx) {
+            let extra = self.extra.as_ref();
+            let system = extra.expect("the notice only shows on a Console Page").system;
+            self.notice_hits = Some(self.draw_notice(gfx, look, emulator, system));
+        }
+        self.hits.clear();
+        // An empty Console Page shows no header line, sort button or grid: sorting it would change
+        // the global order with no visible effect.
+        if self.extra.is_some() && self.games.is_empty() {
+            self.draw_empty(gfx, look);
+            return;
+        }
+        if !self.notice_shown {
+            let line = match self.games.len() {
+                0 => "No games here yet".to_owned(),
+                n => header(n, order),
+            };
+            desk::lines(gfx, (LEFT, y), WIDTH, 1, desk::lead(look), &line);
+            if let Some(note) = self.release_note(ctx) {
+                let style = words(22, Weight::Medium, look.ink);
+                desk::lines(gfx, (LEFT + 1.0, NOTE_Y), WIDTH, 1, style, &note);
+            }
+        }
+        self.draw_covers(gfx, ctx);
+        if let Some(focused) = self.sort_list {
+            self.draw_sort_list(gfx, look, focused);
+        }
+    }
+
+    fn draw_covers(&mut self, gfx: &mut Gfx<'_>, ctx: &Ctx) {
+        let (top, bottom) = (self.top_y(), ui::h());
+        let scroll = self.shown.value();
+        let clip_top = top - REACH;
+        gfx.clip(Some(Rect::new(0.0, clip_top, W, bottom - clip_top)));
+        let grid = self.grid;
+        let first_row = ((scroll - REACH) / grid.pitch_y).floor().max(0.0) as usize;
+        let last_row = ((scroll + bottom - top) / grid.pitch_y).ceil() as usize;
+        let shown = first_row * grid.cols..((last_row + 1) * grid.cols).min(self.games.len());
+        // The chosen cover, which reaches over its neighbours, comes last. While a notice button has
+        // focus, none is.
+        let chosen = (self.notice_focus.is_none() && shown.contains(&self.focus)).then_some(self.focus);
+        let others = shown.filter(|&i| Some(i) != chosen);
+        for i in others.chain(chosen) {
+            let r = grid.cover(i, top - scroll);
+            let game = &self.games[i];
+            let art = ctx.artwork.cover(&ctx.library, game);
+            let grown = if Some(i) == chosen { self.ring.value() } else { 0.0 };
+            let system = self.extra.is_none().then_some(game.system.as_str());
+            draw_cover(gfx, r, game, &art, grown, system);
+            let (y, end) = (r.y.max(clip_top), (r.y + r.h).min(bottom));
+            self.hits.push((Rect::new(r.x, y, r.w, end - y), i));
+        }
+        gfx.clip(None);
+    }
+}
+
+/// Draws `game`'s cover in its place `r` of a grid, chosen as far as `grown` says (0 to 1): larger and
+/// with a yellow edge. `system` is the one its tag names, in a grid of several Systems.
+pub fn draw_cover(gfx: &mut Gfx<'_>, r: Rect, game: &GameRow, art: &Art, grown: f32, system: Option<&str>) {
+    let k = GROWN * grown / 2.0;
+    let r = Rect::new(
+        r.x - r.w * k,
+        r.y - r.h * k,
+        r.w * (1.0 + 2.0 * k),
+        r.h * (1.0 + 2.0 * k),
+    );
+    if grown > 0.0 {
+        gfx.fill_rect(r.inset(-10.0 * grown), NAVY);
+        gfx.fill_rect(r.inset(-5.0 * grown), YELLOW);
+    }
+    gfx.fill_rect(r, bay::WHITE);
+    cover::draw_bay(gfx, r.inset(5.0), game, art);
+    if let Some(system) = system.and_then(systems::by_id) {
+        let at = (r.x, r.y + 12.0);
+        desk::tag(gfx, at, r.w, system.short, Colour::hex(system.colour));
     }
 }
 
@@ -930,124 +942,29 @@ impl Screen for GameGrid {
         self.keep_dating(ctx, Instant::now());
         self.sync_notice(ctx);
         self.refit();
-        let mut title_x = M;
-        if let Some(extra) = &self.extra {
-            chrome::background_tinted(gfx, extra.tint, 0.35);
-            gfx.fill_round_rect(Rect::new(M, 152.0, 8.0, 76.0), 4.0, extra.tint);
-            title_x += 30.0;
-        }
-        // A Console Page is headed by its System's logo in place of its name (FR-CAR-3), with the
-        // name beside a square one.
-        let logo = self.extra.as_ref().and_then(|extra| {
-            let r = logos::draw(gfx, extra.system.id, LOGO_AREA, logo_box(title_x), Align::Left)?;
-            Some((r, extra.system.name))
-        });
-        let title = TextStyle::new(52, Weight::ExtraBold, TEXT);
-        match logo {
-            Some((r, name)) => {
-                if let Some(x) = name_beside(r) {
-                    gfx.text(x, NAME_Y, name, title, Align::Left);
-                }
-            }
-            None => {
-                gfx.text(title_x, TITLE_Y, &self.title, title, Align::Left);
-            }
-        }
-        self.sort_hit = None;
-        self.notice_hits = None;
-        if let Some(emulator) = self.missing_emulator(ctx) {
-            let system = self
-                .extra
-                .as_ref()
-                .expect("the notice only shows on a Console Page")
-                .system;
-            self.notice_hits = Some(self.draw_notice(gfx, emulator, system));
-        }
-        // An empty Console Page shows no header line, sort chip or grid: sorting it would change
-        // the global order with no visible effect.
-        let empty_console_page = self.extra.is_some() && self.games.is_empty();
-        if !empty_console_page {
-            let order = (self.is_sortable() && !self.games.is_empty()).then_some(self.sort_order);
-            gfx.text(
-                title_x + 2.0,
-                HEADER_Y,
-                &header(self.games.len(), order),
-                TextStyle::new(20, Weight::Medium, MUTED),
-                Align::Left,
-            );
-            if let Some(order) = order {
-                self.sort_hit = Some(self.draw_sort_chip(gfx, order, ctx));
-            }
-            if let Some(note) = self.release_note(ctx) {
-                let style = TextStyle::new(17, Weight::Medium, MUTED);
-                gfx.text(title_x + 2.0, NOTE_Y, &note, style, Align::Left);
-            }
-        }
-
-        self.hits.clear();
-        if empty_console_page {
-            self.draw_empty(gfx);
-            return;
-        }
-        let (top, bottom) = (self.top_y(), bottom());
         self.shown.set(self.scroll);
-        let scroll = self.shown.step(ctx.animate, SCROLL_TAU);
+        self.shown.step(ctx.animate, SCROLL_TAU);
         if self.ringed != Some(self.focus) {
             self.ring.jump(if self.ringed.is_some() { 0.0 } else { 1.0 });
             self.ring.set(1.0);
             self.ringed = Some(self.focus);
         }
-        let ring = self.ring.step(ctx.animate, FOCUS_TAU);
-        let clip_top = top - RING_REACH - 4.0;
-        gfx.clip(Some(Rect::new(0.0, clip_top, W, bottom - clip_top)));
-        let grid = self.grid;
-        let first_row = ((scroll - RING_REACH) / grid.pitch_y).floor().max(0.0) as usize;
-        let last_row = ((scroll + bottom - top) / grid.pitch_y).ceil() as usize;
-        // The focused cover's Playtime fades in with its ring (FR-UI-8).
-        let caption = TextStyle::new(17, Weight::Medium, MUTED.alpha(ring));
-        for i in first_row * grid.cols..((last_row + 1) * grid.cols).min(self.games.len()) {
-            let r = grid.cover(i, top - scroll);
-            let game = &self.games[i];
-            // While a notice button has focus, no cover is drawn focused.
-            let art = ctx.artwork.cover(&ctx.library, game);
-            let focused = i == self.focus && self.notice_focus.is_none();
-            cover::draw_focused(gfx, r, game, &art, true, if focused { ring } else { 0.0 });
-            if cover::shows_playtime(ctx.show_playtime, CoverPlace::Grid, focused, game.playtime_secs) {
-                gfx.text(
-                    r.x,
-                    r.y + r.h + 32.0,
-                    &cover::playtime_label(game.playtime_secs),
-                    caption,
-                    Align::Left,
-                );
+        self.ring.step(ctx.animate, FOCUS_TAU);
+        let (shown, at) = self.shown(ctx);
+        let moment = ctx.behind.desk(ctx, &shown, at);
+        behind::draw_desk(gfx, ctx, &moment.frame, &shown);
+        let look = moment.look;
+        let chosen = matches!(shown, Shown::Game(_));
+        if moment.covered {
+            return;
+        }
+        gfx.with_layer(moment.words, |gfx| {
+            self.draw_desk(gfx, ctx, look);
+            if let Some(game) = self.games.get(self.focus).filter(|_| chosen) {
+                let playtime = cover::shows_playtime(ctx.show_playtime, game.playtime_secs);
+                behind::caption(gfx, look, game, playtime);
             }
-            self.hits.push((
-                Rect::new(
-                    r.x,
-                    r.y.max(clip_top),
-                    r.w,
-                    (r.y + r.h).min(bottom) - r.y.max(clip_top),
-                ),
-                i,
-            ));
-        }
-        if self.content_h() - scroll > bottom - top {
-            let fade = Rect::new(0.0, bottom - FADE_H, W, FADE_H);
-            gfx.fill_round_rect_vgradient(fade, 0.0, BG.alpha(0.0), BG);
-        }
-        gfx.clip(None);
-        if self.games.is_empty() {
-            gfx.text(
-                M,
-                top + 40.0,
-                "No games here yet",
-                TextStyle::new(22, Weight::Medium, MUTED),
-                Align::Left,
-            );
-        }
-        if let (Some(focused), Some(chip)) = (self.sort_list, self.sort_hit) {
-            self.draw_sort_list(gfx, chip, focused);
-        }
+        });
     }
 
     fn hints(&self) -> Vec<Hint> {
@@ -1113,36 +1030,15 @@ mod tests {
         }
     }
 
-    /// A square logo (Switch 2's) is held by the box's height and has the System's name 20 px to its
-    /// right, centred on it in the title's style; a wide one (3DS's) has no name beside it. Either
-    /// way the line under the header starts at least 12 px under the logo.
-    #[test]
-    fn a_square_logo_has_the_systems_name_beside_it() {
-        let x = M + 30.0;
-        let square = logos::fit_area(340.0, 340.0, LOGO_AREA, logo_box(x), Align::Left);
-        assert_eq!(square, Rect::new(x, 123.0, 96.0, 96.0));
-        assert_eq!(name_beside(square), Some(x + 96.0 + 20.0));
-        // Capitals 0.73 em of 52 px, centred on the logo.
-        assert!((NAME_Y - 0.73 * 52.0 / 2.0 - (square.y + square.h / 2.0)).abs() < 1.0);
-
-        let wide = logos::fit_area(800.0, 95.0, LOGO_AREA, logo_box(x), Align::Left);
-        assert!((wide.w * wide.h / LOGO_AREA - 1.0).abs() < 0.15, "{wide:?}");
-        assert!(wide.w <= LOGO_MAX_W && wide.h <= LOGO_MAX_H);
-        assert_eq!(name_beside(wide), None);
-
-        let lowest_logo = LOGO_MID_Y + LOGO_MAX_H / 2.0;
-        assert!(HEADER_Y - 0.73 * 20.0 >= lowest_logo + 12.0);
-    }
-
     #[test]
     fn header_is_singular_for_one_game_and_appends_the_sort_order() {
         assert_eq!(header(0, None), "0 games");
         assert_eq!(header(1, None), "1 game");
         assert_eq!(header(6, None), "6 games");
-        assert_eq!(header(6, Some(SortOrder::AZ)), "6 games · Sorted by A–Z");
+        assert_eq!(header(6, Some(SortOrder::AZ)), "6 games, sorted by A–Z");
         assert_eq!(
             header(1, Some(SortOrder::MostPlayed)),
-            "1 game · Sorted by Most played"
+            "1 game, sorted by Most played"
         );
     }
 
@@ -1219,7 +1115,7 @@ mod tests {
         let games: Vec<_> = (0..50).map(found).collect();
         ctx.library.sync_system("snes", &games, 0).unwrap();
         let source: Source = Box::new(|library, order| library.system_games("snes", order));
-        let mut grid = GameGrid::new("SNES", source).sortable(Colour::hex(0), "hint".into(), snes());
+        let mut grid = GameGrid::new("SNES", source).sortable("hint".into(), snes());
         grid.handle(Input::Action(Action::Back), ctx); // initial load
         grid
     }
@@ -1287,8 +1183,8 @@ mod tests {
         let mut ctx = Ctx::empty();
         let mut grid = fifty_sorted(&mut ctx);
         grid.handle(Input::Action(Action::Last), &mut ctx);
-        grid.handle(Input::Action(Action::PageUp), &mut ctx); // Game 33, far from the first
-        assert!(grid.focus == 33 && grid.scroll > 0.0);
+        grid.handle(Input::Action(Action::PageUp), &mut ctx); // Game 37, far from the first
+        assert!(grid.focus == 37 && grid.scroll > 0.0);
         let last = grid.games[49].id;
 
         grid.handle(Input::Action(Action::Sort), &mut ctx);
@@ -1322,7 +1218,7 @@ mod tests {
     fn a_click_on_the_chip_opens_the_list_a_click_on_a_row_picks_and_one_outside_closes() {
         let mut ctx = Ctx::empty();
         let mut grid = fifty_sorted(&mut ctx);
-        let chip = Rect::new(1500.0, CHIP_Y, 300.0, CHIP_H);
+        let chip = Rect::new(1500.0, 168.0, 300.0, CHIP_H);
         grid.sort_hit = Some(chip); // as last drawn
         grid.handle(Input::Pointer(Pointer::Click { x: 1600.0, y: 190.0 }), &mut ctx);
         assert_eq!(grid.sort_list, Some(0));
@@ -1362,7 +1258,7 @@ mod tests {
     fn page_keys_move_by_the_rows_that_show_and_home_and_end_to_the_ends() {
         let mut ctx = Ctx::empty();
         let mut grid = fifty_sorted(&mut ctx);
-        assert_eq!(grid.page_rows(), 2, "two whole rows show at 8 per row");
+        assert_eq!(grid.page_rows(), 2, "two whole rows show at 6 per row");
         let press = |grid: &mut GameGrid, ctx: &mut Ctx, key| {
             grid.handle(Input::Action(key), ctx);
             grid.focus
@@ -1371,11 +1267,11 @@ mod tests {
         let downs: Vec<_> = (0..4)
             .map(|_| press(&mut grid, &mut ctx, Action::PageDown))
             .collect();
-        assert_eq!(downs, [17, 33, 49, 49], "the shorter last row ends on its last");
+        assert_eq!(downs, [13, 25, 37, 49], "the shorter last row ends on its last");
         let ups: Vec<_> = (0..4)
             .map(|_| press(&mut grid, &mut ctx, Action::PageUp))
             .collect();
-        assert_eq!(ups, [33, 17, 1, 1], "stops on the first row, same column");
+        assert_eq!(ups, [37, 25, 13, 1], "stops on the first row, same column");
         assert_eq!(press(&mut grid, &mut ctx, Action::Last), 49);
         assert!(grid.focus_in_view(), "scrolled with the focus");
         assert_eq!(press(&mut grid, &mut ctx, Action::First), 0);
@@ -1401,9 +1297,9 @@ mod tests {
         let mut ctx = Ctx::empty();
         let initial: Vec<_> = (0..50).map(found).collect();
         ctx.library.sync_system("snes", &initial, 0).unwrap();
-        let mut grid = GameGrid::new("NES", console_source()).sortable(Colour::hex(0), "hint".into(), snes());
+        let mut grid = GameGrid::new("NES", console_source()).sortable("hint".into(), snes());
         grid.handle(Input::Action(Action::Back), &mut ctx); // initial load
-        grid.focus = 40; // row 5
+        grid.focus = 40; // row 6
         grid.reveal_focus();
 
         // 40 Games sorting earlier are added: the focused Game (old index 40) moves to index 80.
@@ -1417,41 +1313,41 @@ mod tests {
         ctx.revision += 1;
 
         grid.handle(Input::Action(Action::Back), &mut ctx);
-        assert_eq!(grid.focus, 80, "the focused Game moved to row 10");
+        assert_eq!(grid.focus, 80, "the focused Game moved to row 13");
         let row_top = (grid.focus / grid.grid.cols) as f32 * grid.grid.pitch_y;
         assert!(
-            row_top - grid.scroll >= 0.0 && row_top - grid.scroll <= bottom() - TOP,
-            "row 10 should be scrolled into view, but scroll is {}",
+            row_top - grid.scroll >= 0.0 && row_top - grid.scroll <= bottom() - GRID_TOP,
+            "row 13 should be scrolled into view, but scroll is {}",
             grid.scroll
         );
     }
 
-    /// A Console Page of 50 Games (7 rows), loaded, with the last Game focused and in view.
+    /// A Console Page of 50 Games (9 rows), loaded, with the last Game focused and in view.
     fn grid_scrolled_to_the_end(ctx: &mut Ctx) -> GameGrid {
         let games: Vec<_> = (0..50).map(found).collect();
         ctx.library.sync_system("snes", &games, 0).unwrap();
-        let mut grid = GameGrid::new("NES", console_source()).sortable(Colour::hex(0), "hint".into(), snes());
+        let mut grid = GameGrid::new("NES", console_source()).sortable("hint".into(), snes());
         grid.handle(Input::Action(Action::Back), ctx); // initial load
         grid.focus = 49;
         grid.reveal_focus();
         grid
     }
 
-    /// Where the last row's focus ring and caption end, in content coordinates, at 8 per row.
+    /// How far down the chosen cover of the last row reaches, in content coordinates, at 6 per row.
     fn last_row_end() -> f32 {
         let grid = Grid::default();
-        6.0 * grid.pitch_y + grid.cover_h + RING_REACH + 40.0
+        8.0 * grid.pitch_y + grid.cover_h + REACH
     }
 
     #[test]
     fn a_taller_canvas_shows_more_rows_and_scrolls_less_to_the_last() {
         let mut ctx = Ctx::empty();
         let grid = grid_scrolled_to_the_end(&mut ctx);
-        assert_eq!(grid.scroll, last_row_end() - (1010.0 - TOP));
+        assert_eq!(grid.scroll, last_row_end() - (1056.0 - GRID_TOP));
         ui::with_h(1200.0, || {
-            assert_eq!(bottom(), 1130.0);
+            assert_eq!(bottom(), 1176.0);
             let grid = grid_scrolled_to_the_end(&mut ctx);
-            assert_eq!(grid.scroll, last_row_end() - (1130.0 - TOP));
+            assert_eq!(grid.scroll, last_row_end() - (1176.0 - GRID_TOP));
         });
     }
 
@@ -1463,14 +1359,14 @@ mod tests {
             grid.refit();
             assert_eq!(
                 grid.scroll,
-                grid.content_h() - (1130.0 - TOP),
+                grid.content_h() - (1176.0 - GRID_TOP),
                 "no space left under the last row"
             );
         });
         grid.refit();
         assert_eq!(
             grid.scroll,
-            last_row_end() - (1010.0 - TOP),
+            last_row_end() - (1056.0 - GRID_TOP),
             "the focused Game shows in full"
         );
         // Wheeled away from the focused Game: an unchanged height leaves the scroll alone.
@@ -1480,15 +1376,14 @@ mod tests {
     }
 
     #[test]
-    fn with_6_games_per_row_down_moves_by_6() {
+    fn with_5_games_per_row_down_moves_by_5() {
         let mut ctx = Ctx::empty();
-        ctx.games_per_row = 6;
+        ctx.games_per_row = 5;
         let games: Vec<_> = (0..20).map(found).collect();
         ctx.library.sync_system("snes", &games, 0).unwrap();
-        let mut grid =
-            GameGrid::new("SNES", console_source()).sortable(Colour::hex(0), "hint".into(), snes());
+        let mut grid = GameGrid::new("SNES", console_source()).sortable("hint".into(), snes());
         grid.handle(Input::Action(Action::Down), &mut ctx);
-        assert_eq!(grid.focus, 6);
+        assert_eq!(grid.focus, 5);
         grid.handle(Input::Action(Action::Up), &mut ctx);
         assert_eq!(grid.focus, 0);
     }
@@ -1500,27 +1395,27 @@ mod tests {
         let mut ctx = Ctx::empty();
         let mut grid = grid_scrolled_to_the_end(&mut ctx);
         let focused = grid.games[49].id;
-        let end_at_8 = grid.scroll;
+        let end_at_6 = grid.scroll;
 
-        ctx.set_games_per_row(6);
+        ctx.set_games_per_row(5);
         grid.handle(Input::Pointer(Pointer::Move { x: 0.0, y: 0.0 }), &mut ctx);
 
-        assert_eq!(grid.grid.cols, 6);
+        assert_eq!(grid.grid.cols, 5);
         assert_eq!(grid.games[grid.focus].id, focused, "the same Game has focus");
-        let row_top = (grid.focus / 6) as f32 * grid.grid.pitch_y;
+        let row_top = (grid.focus / 5) as f32 * grid.grid.pitch_y;
         assert!(
-            row_top - grid.scroll >= 0.0 && row_top + grid.grid.cover_h - grid.scroll <= bottom() - TOP,
+            row_top - grid.scroll >= 0.0 && row_top + grid.grid.cover_h - grid.scroll <= bottom() - GRID_TOP,
             "its row is in view, but scroll is {}",
             grid.scroll
         );
-        assert!(grid.scroll > end_at_8, "9 taller rows reach further down than 7");
+        assert!(grid.scroll > end_at_6, "10 taller rows reach further down than 9");
     }
 
     #[test]
     fn cycle_sort_updates_the_cached_sort_order() {
         let mut ctx = Ctx::empty();
         ctx.library.sync_system("snes", &[found(0)], 0).unwrap();
-        let mut grid = GameGrid::new("NES", console_source()).sortable(Colour::hex(0), "hint".into(), snes());
+        let mut grid = GameGrid::new("NES", console_source()).sortable("hint".into(), snes());
         grid.handle(Input::Action(Action::Back), &mut ctx); // initial load
         assert_eq!(grid.sort_order, SortOrder::AZ);
 
@@ -1533,7 +1428,7 @@ mod tests {
     #[test]
     fn sort_is_ignored_on_an_empty_console_page() {
         let mut ctx = Ctx::empty();
-        let mut grid = GameGrid::new("NES", console_source()).sortable(Colour::hex(0), "hint".into(), snes());
+        let mut grid = GameGrid::new("NES", console_source()).sortable("hint".into(), snes());
         grid.handle(Input::Action(Action::Back), &mut ctx); // initial load, no games
         assert!(grid.games.is_empty());
 
@@ -1553,7 +1448,7 @@ mod tests {
         let mut ctx = Ctx::empty();
         let many: Vec<_> = (0..20).map(found).collect();
         ctx.library.sync_system("snes", &many, 0).unwrap();
-        let mut grid = GameGrid::new("NES", console_source()).sortable(Colour::hex(0), "hint".into(), snes());
+        let mut grid = GameGrid::new("NES", console_source()).sortable("hint".into(), snes());
         grid.handle(Input::Action(Action::Back), &mut ctx); // initial load
         assert_eq!(grid.games.len(), 20);
         // The previous frame's hit rect for item 10.
@@ -1581,8 +1476,7 @@ mod tests {
         ctx.games_root = dir.path().to_owned();
         // An installed Standalone Emulator's Game, which Confirm used to launch directly.
         ctx.library.sync_system("wiiu", &[found_wii_u(0)], 0).unwrap();
-        let mut grid =
-            GameGrid::new("Wii U", wii_u_source()).sortable(Colour::hex(0), "hint".into(), wii_u());
+        let mut grid = GameGrid::new("Wii U", wii_u_source()).sortable("hint".into(), wii_u());
         grid.handle(Input::Action(Action::Down), &mut ctx); // initial load
         assert_eq!(grid.hints()[0], Hint::new(&[Action::Confirm], "Details"));
 
@@ -1608,8 +1502,7 @@ mod tests {
         let mut ctx = Ctx::empty();
         let games: Vec<_> = (0..3).map(found).collect();
         ctx.library.sync_system("snes", &games, 0).unwrap();
-        let mut grid =
-            GameGrid::new("SNES", console_source()).sortable(Colour::hex(0), "hint".into(), snes());
+        let mut grid = GameGrid::new("SNES", console_source()).sortable("hint".into(), snes());
         grid.handle(Input::Action(Action::Back), &mut ctx); // initial load
         assert!(grid.hints().contains(&Hint::new(&[Action::Options], "Options")));
 
@@ -1638,8 +1531,7 @@ mod tests {
         let mut ctx = Ctx::empty();
         let games: Vec<_> = (0..3).map(found).collect();
         ctx.library.sync_system("snes", &games, 0).unwrap();
-        let mut grid =
-            GameGrid::new("SNES", console_source()).sortable(Colour::hex(0), "hint".into(), snes());
+        let mut grid = GameGrid::new("SNES", console_source()).sortable("hint".into(), snes());
         grid.handle(Input::Action(Action::Right), &mut ctx); // initial load, focus on B001
         let Transition::Push(mut menu) = grid.handle(Input::Action(Action::Options), &mut ctx) else {
             panic!("Y should open the Options Menu");
@@ -1662,8 +1554,7 @@ mod tests {
     #[test]
     fn options_on_an_empty_grid_opens_nothing() {
         let mut ctx = Ctx::empty();
-        let mut grid =
-            GameGrid::new("SNES", console_source()).sortable(Colour::hex(0), "hint".into(), snes());
+        let mut grid = GameGrid::new("SNES", console_source()).sortable("hint".into(), snes());
         assert!(matches!(
             grid.handle(Input::Action(Action::Options), &mut ctx),
             Transition::None
@@ -1724,7 +1615,7 @@ mod tests {
     fn missing_cemu_page() -> (Ctx, GameGrid) {
         let mut ctx = Ctx::empty();
         ctx.emulators = Emulators::from_installed(Vec::<String>::new());
-        let grid = GameGrid::new("Wii U", wii_u_source()).sortable(Colour::hex(0), "hint".into(), wii_u());
+        let grid = GameGrid::new("Wii U", wii_u_source()).sortable("hint".into(), wii_u());
         (ctx, grid)
     }
 
@@ -1747,8 +1638,7 @@ mod tests {
     fn an_embedded_system_never_gets_a_notice() {
         let mut ctx = Ctx::empty();
         ctx.emulators = Emulators::from_installed(Vec::<String>::new());
-        let mut grid =
-            GameGrid::new("SNES", console_source()).sortable(Colour::hex(0), "hint".into(), snes());
+        let mut grid = GameGrid::new("SNES", console_source()).sortable("hint".into(), snes());
         grid.handle(Input::Action(Action::Back), &mut ctx); // initial load
         assert!(!grid.notice_shown);
         assert_eq!(grid.notice_focus, None);
@@ -1873,7 +1763,7 @@ mod tests {
         /// SNES's Console Page, sorted by the stored global order.
         fn console_page() -> GameGrid {
             let source: Source = Box::new(|library, order| library.system_games("snes", order));
-            GameGrid::new("SNES", source).sortable(Colour::hex(0), "hint".into(), snes())
+            GameGrid::new("SNES", source).sortable("hint".into(), snes())
         }
 
         fn ids(games: &[GameRow]) -> Vec<i64> {

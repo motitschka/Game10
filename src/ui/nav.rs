@@ -1,14 +1,23 @@
 //! Screens and the navigation between them: top-level tabs (Home, Consoles), each with a stack of
 //! pushed sub-screens.
 
-use super::anim::{Eased, FADE_TAU};
-use super::bay::Palette;
 use super::gfx::Gfx;
 use super::input::{Action, Input, Pointer};
 use super::{Rect, hit};
 use crate::ctx::Ctx;
 use crate::screens::pause::PauseMenu;
 use crate::session::sdl::Session;
+
+/// How much of the screen below it a modal covers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Covers {
+    /// A dialog in the middle: what is round it stays.
+    Middle,
+    /// A panel at the right, which takes the place of what the screen says there.
+    Side,
+    /// All of it: the modal draws the whole picture, and the screen below isn't drawn.
+    All,
+}
 
 /// A full-screen view. The app draws the background, top bar and hint bar around it.
 pub trait Screen {
@@ -26,6 +35,10 @@ pub trait Screen {
     /// their actions.
     fn is_modal(&self) -> bool {
         false
+    }
+    /// What a modal covers.
+    fn covers(&self) -> Covers {
+        Covers::Middle
     }
     /// Whether the background, top bar and hint bar are drawn around it. A running Game has none.
     fn chrome(&self) -> bool {
@@ -69,11 +82,6 @@ pub trait Screen {
         // The wheel scrolls; it never opens or closes a screen.
         let _ = self.handle(Input::Pointer(Pointer::Wheel { dy: -dx }), ctx);
     }
-    /// The colours of the top bar and the hint bar round it, if it has the Checker Bay look; the
-    /// screens that don't yet have the dark ones ([`super::chrome`]).
-    fn bay(&self) -> Option<Palette> {
-        None
-    }
     /// The Pause Menu, if it is one.
     fn pause_menu(&mut self) -> Option<&mut PauseMenu> {
         None
@@ -85,10 +93,6 @@ pub trait Screen {
     /// Whether the top bar draws the search pill, and any tabs, over it. The Search screen draws
     /// its own field there instead.
     fn search_pill(&self) -> bool {
-        true
-    }
-    /// Whether the top bar draws the clock over it. First-run Setup shows its progress there.
-    fn clock(&self) -> bool {
         true
     }
     /// While the top screen returns true, controller buttons and sticks don't become menu
@@ -180,12 +184,6 @@ pub struct Nav {
     active: usize,
     /// Search and Settings, for a Nav with a library; First-run Setup has none.
     entries: Option<Entries>,
-    /// How far the base screen has faded in, 0 to 1, and which screen that was (by address):
-    /// a screen opened, closed back to or switched to fades in.
-    appear: Eased,
-    shown: Option<usize>,
-    /// Whether that one has the Checker Bay look.
-    shown_bay: bool,
 }
 
 impl Nav {
@@ -203,9 +201,6 @@ impl Nav {
             tabs,
             active: 0,
             entries: None,
-            appear: Eased::new(1.0),
-            shown_bay: false,
-            shown: None,
         }
     }
 
@@ -260,23 +255,6 @@ impl Nav {
     pub fn base(&mut self) -> &mut dyn Screen {
         let i = self.base_index();
         self.tabs[self.active].stack[i].as_mut()
-    }
-
-    /// How far the base screen has faded in, 0 to 1, stepping its fade: a different base screen
-    /// than last time starts from 0. The first screen shown starts faded in, and so does one with the
-    /// Checker Bay look after another: the scene behind them goes on.
-    pub fn base_appearance(&mut self, animate: bool) -> f32 {
-        let i = self.base_index();
-        let id = self.tabs[self.active].stack[i].as_ref() as *const dyn Screen as *const () as usize;
-        if self.shown != Some(id) {
-            let bay = self.tabs[self.active].stack[i].bay().is_some();
-            let goes_on = self.shown.is_none() || (bay && self.shown_bay);
-            self.appear.jump(if goes_on { 1.0 } else { 0.0 });
-            self.appear.set(1.0);
-            self.shown = Some(id);
-            self.shown_bay = bay;
-        }
-        self.appear.step(animate, FADE_TAU)
     }
 
     /// The modal on top, if any.
@@ -636,42 +614,6 @@ mod tests {
         assert_eq!(nav.active_tab(), 1);
         nav.handle(Input::Action(Action::Confirm), &Hits::default(), &mut ctx);
         assert_eq!(nav.active_tab(), 0);
-    }
-
-    /// A screen with the Checker Bay look, or without.
-    struct Look(bool);
-
-    impl Screen for Look {
-        fn title(&self) -> &str {
-            "look"
-        }
-        fn handle(&mut self, _: Input, _: &mut Ctx) -> Transition {
-            Transition::None
-        }
-        fn draw(&mut self, _: &mut Gfx<'_>, _: &Ctx) {}
-        fn hints(&self) -> Vec<Hint> {
-            Vec::new()
-        }
-        fn bay(&self) -> Option<Palette> {
-            self.0.then(|| Palette::at(0.0))
-        }
-    }
-
-    /// The scene goes on behind them, so the shark's way from one to the other is in full view.
-    #[test]
-    fn screens_in_the_scene_follow_each_other_without_a_fade() {
-        let mut nav = Nav::with_tabs(vec![
-            ("Home", Box::new(Look(true)) as Box<dyn Screen>),
-            ("Systems", Box::new(Look(true))),
-        ]);
-        let mut ctx = Ctx::empty();
-        assert_eq!(nav.base_appearance(true), 1.0);
-        nav.handle(Input::Action(Action::NextTab), &Hits::default(), &mut ctx);
-        assert_eq!(nav.base_appearance(true), 1.0);
-        nav.push(Box::new(Look(false)));
-        assert!(nav.base_appearance(true) < 1.0, "out of the scene");
-        nav.pop();
-        assert!(nav.base_appearance(true) < 1.0, "back into it");
     }
 
     #[test]

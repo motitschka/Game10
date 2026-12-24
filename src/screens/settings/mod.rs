@@ -1,5 +1,6 @@
-//! Settings (FR-SET-1), after `settings_page` and `settings_row` in `design/generate_mockups.py`:
-//! the sections down the left, the focused section's rows on the right. Up and Down move within a
+//! Settings (FR-SET-1), after `settings` in `design/panthalassa/32-checker-bay-screens.js`: the
+//! sections down the left, the focused section's rows beside them, and the shark, whose handheld shows
+//! what the focused row is about. Up and Down move within a
 //! column; Right or Confirm goes from a section into its rows, Left or Back goes back (Back alone
 //! where Left moves the row, as on Home's), and Back on the sections leaves Settings. Each section lives in its own file as a [`Section`], so this file
 //! only knows the focus, the layout and the mouse.
@@ -13,37 +14,38 @@ mod display;
 mod games_root;
 mod hidden;
 mod home;
-mod library;
+pub mod library;
+
+use std::borrow::Cow;
 
 use crate::ctx::Ctx;
-use crate::ui::anim::{Eased, FOCUS_TAU};
-use crate::ui::chrome;
-use crate::ui::cover::ellipsize;
-use crate::ui::gfx::{Align, Gfx, TextStyle};
+use crate::screens::behind::{self, Shown};
+use crate::ui::anim::{Eased, SCROLL_TAU};
+use crate::ui::bay::{MARGIN, Palette, words};
+use crate::ui::desk::{self, ROW_GAP, ROW_H, SUB_H, Words};
+use crate::ui::gfx::{Align, Gfx};
 use crate::ui::input::{Action, Input, Pointer};
+use crate::ui::lcd::{Icon, Lcd};
 use crate::ui::nav::{Entry, Hint, Screen, Transition};
+use crate::ui::scroll;
 use crate::ui::text::Weight;
-use crate::ui::theme::{ACCENT, DANGER, LINE, MUTED, SURFACE, SURFACE2, TEXT, WARN};
-use crate::ui::{M, Rect, W, hit};
+use crate::ui::{Rect, hit};
 
 /// The first section and the first row.
-const TOP: f32 = 240.0;
-const SECTION_PITCH: f32 = 76.0;
-const SECTION_W: f32 = 360.0;
-const SECTION_H: f32 = 64.0;
+const TOP: f32 = desk::TOP + 94.0;
+const SECTION_PITCH: f32 = 64.0;
+const SECTION_W: f32 = 260.0;
+const SECTION_H: f32 = 58.0;
+const SECTION_PAD: f32 = 26.0;
 /// Left edge of the rows column.
-const RX: f32 = M + 448.0;
-const RW: f32 = W - M - RX;
-const ROW_H: f32 = 76.0;
-/// A row with a sub-line.
-const ROW_SUB_H: f32 = 92.0;
-const ROW_GAP: f32 = 12.0;
+const RX: f32 = MARGIN + 280.0;
+const RW: f32 = desk::LEFT + desk::WIDTH - RX;
 /// Extra space above a danger row, which stands apart from the rest.
 const DANGER_GAP: f32 = 24.0;
 /// Space above the first row of a group, for its heading.
 const GROUP_H: f32 = 52.0;
-/// The value of a choice row, between its ‹ and ›.
-const CHOICE_VALUE: TextStyle = TextStyle::new(20, Weight::SemiBold, TEXT);
+/// How far a wheel notch scrolls the rows.
+const WHEEL_STEP: f32 = 96.0;
 
 /// One row of a section, as it is now.
 #[derive(Debug, Clone, PartialEq)]
@@ -51,19 +53,25 @@ pub struct Row {
     pub label: &'static str,
     /// Right-aligned, e.g. a path or a count.
     pub value: Option<String>,
-    /// Whether the value is a warning, drawn in `WARN`.
+    /// Whether the value is a warning, drawn in red.
     pub warn: bool,
-    /// A muted line under the label.
-    pub sub: Option<&'static str>,
+    /// A smaller line under the label.
+    pub sub: Option<Cow<'static, str>>,
+    /// Over how many lines `sub` may go.
+    pub sub_lines: usize,
+    /// How much of it is done, from 0 to 1, while it is on its way: a download.
+    pub part: Option<f32>,
+    /// What the shark's handheld shows while the row has the focus, if not what the section's does.
+    pub lcd: Option<Lcd>,
     /// Whether it opens a sub-list, shown with a "›".
     pub opens: bool,
-    /// A destructive action: drawn in `DANGER`, set apart below the others.
+    /// A destructive action, set apart below the others.
     pub danger: bool,
     /// What Confirm does, for the hint bar.
     pub verb: &'static str,
     /// Confirm does nothing on it, so the hint bar names no verb.
     pub inert: bool,
-    /// Whether `value` is a cycled choice, drawn "‹ value ›" with accent arrows instead of a plain
+    /// Whether `value` is a cycled choice, drawn between two arrows instead of a plain
     /// right-aligned value; its hint is "← →" Change rather than a Confirm verb.
     pub choice: bool,
     /// The heading of the group of rows this one starts, drawn above it, e.g. Display's "Screens".
@@ -80,6 +88,9 @@ impl Row {
             value: None,
             warn: false,
             sub: None,
+            sub_lines: 1,
+            part: None,
+            lcd: None,
             opens: false,
             danger: false,
             verb: "Open",
@@ -109,9 +120,27 @@ impl Row {
         Row { warn: true, ..self }
     }
 
-    pub fn sub(self, sub: &'static str) -> Row {
+    pub fn sub(self, sub: impl Into<Cow<'static, str>>) -> Row {
         Row {
-            sub: Some(sub),
+            sub: Some(sub.into()),
+            ..self
+        }
+    }
+
+    /// Lets the line under the label go over `n` lines.
+    pub fn sub_lines(self, n: usize) -> Row {
+        Row { sub_lines: n, ..self }
+    }
+
+    /// Shows it `part` of the way done, if it is on its way.
+    pub fn part(self, part: Option<f32>) -> Row {
+        Row { part, ..self }
+    }
+
+    /// Has the shark's handheld show `lcd` while the row has the focus.
+    pub fn lcd(self, lcd: Lcd) -> Row {
+        Row {
+            lcd: Some(lcd),
             ..self
         }
     }
@@ -137,7 +166,7 @@ impl Row {
         Row { moves: true, ..self }
     }
 
-    /// Marks `value` as a cycled choice, drawn "‹ value ›" instead of a plain right-aligned value.
+    /// Marks `value` as a cycled choice, drawn between two arrows instead of a plain right-aligned value.
     pub fn choice(self, value: impl Into<String>) -> Row {
         Row {
             value: Some(value.into()),
@@ -167,25 +196,18 @@ pub trait Section {
     fn moved_to(&mut self) -> Option<usize> {
         None
     }
-    /// What a section without rows shows in the rows column.
-    fn draw_body(&mut self, _gfx: &mut Gfx<'_>, _ctx: &Ctx) {}
+    /// What the shark's handheld shows for the section.
+    fn lcd(&self, _ctx: &Ctx) -> Lcd {
+        Lcd::icon(Icon::Fin, self.name(), "")
+    }
+    /// What a section without rows shows in `r`, the rows column.
+    fn draw_body(&mut self, _gfx: &mut Gfx<'_>, _ctx: &Ctx, _r: Rect, _look: Palette) {}
     /// Called when the section gets the focus, so it re-checks what it shows.
     fn shown(&mut self, _ctx: &Ctx) {}
     /// Called once a frame for every section, focused or not, so a download goes on meanwhile.
     fn tick(&mut self, _ctx: &mut Ctx) {}
     /// Whether it has work going that closing Settings would cancel: a Core download.
     fn working(&self) -> bool {
-        false
-    }
-    /// Where each of `rows` is drawn, with its index, for the mouse: the cards of [`row_rects`]
-    /// unless the section lays out its rows itself.
-    fn layout(&self, rows: &[Row]) -> Vec<(Rect, usize)> {
-        row_rects(rows)
-    }
-    /// Draws `rows` in the section's own [`Section::layout`] and returns true, for a table the cards
-    /// don't fit. `focused` is the focused row while the focus is in the rows. The default draws
-    /// nothing and returns false, so Settings draws the cards.
-    fn draw_rows(&mut self, _gfx: &mut Gfx<'_>, _ctx: &Ctx, _rows: &[Row], _focused: Option<usize>) -> bool {
         false
     }
 }
@@ -203,11 +225,12 @@ pub struct Settings {
     focus: Focus,
     /// The focused section's rows as last read, for the hints and the mouse.
     rows: Vec<Row>,
-    /// Where the sections' highlight is drawn, eased between sections.
-    section_bar: Eased,
-    /// Where the rows' highlight is drawn (top and height), eased between rows; `None` until the
-    /// focus enters a section's rows, and again after it leaves.
-    row_bar: Option<(Eased, Eased)>,
+    /// How far the rows are scrolled.
+    scroll: Eased,
+    /// Scroll the focused row into view on the next draw.
+    reveal: bool,
+    /// The canvas height the rows were last drawn at.
+    scroll_h: f32,
     /// The ‹ and › of the focused section's choice rows as last drawn, with their row and the
     /// action they stand for (FR-UI-1).
     arrows: Vec<(Rect, (usize, Action))>,
@@ -242,8 +265,9 @@ impl Settings {
             row: 0,
             focus: Focus::Sections,
             rows: Vec::new(),
-            section_bar: Eased::new(section_rect(0).y),
-            row_bar: None,
+            scroll: Eased::new(0.0),
+            reveal: false,
+            scroll_h: crate::ui::h(),
             arrows: Vec::new(),
             pointer: None,
         }
@@ -277,6 +301,7 @@ impl Settings {
             self.section = i;
             self.row = 0;
             self.arrows.clear();
+            self.scroll.jump(0.0);
             self.sections[i].shown(ctx);
         }
         self.focus = Focus::Sections;
@@ -288,12 +313,14 @@ impl Settings {
         if !self.rows.is_empty() {
             self.focus = Focus::Rows;
             self.row = 0;
+            self.reveal = true;
         }
     }
 
     fn move_row(&mut self, dir: isize) {
         let last = self.rows.len().saturating_sub(1) as isize;
         self.row = (self.row as isize + dir).clamp(0, last) as usize;
+        self.reveal = true;
     }
 
     /// A click on a section focuses it, and one on the focused section enters it. A click on a
@@ -314,7 +341,7 @@ impl Settings {
             self.row = i;
             let step = self.sections[self.section].handle(i, Input::Action(action), ctx);
             return step.unwrap_or(Transition::None);
-        } else if let Some(i) = hit(&self.sections[self.section].layout(&self.rows), x, y) {
+        } else if let Some(i) = hit(&self.placed(), x, y) {
             if i == self.row && self.focus == Focus::Rows {
                 return self.sections[self.section].confirm(i, ctx);
             }
@@ -330,131 +357,119 @@ impl Settings {
         if self.pointer.replace((x, y)) == Some((x, y)) {
             return;
         }
-        if let Some(i) = hit(&self.sections[self.section].layout(&self.rows), x, y) {
+        if let Some(i) = hit(&self.placed(), x, y) {
             self.focus = Focus::Rows;
             self.row = i;
         }
     }
 
-    fn draw_sections(&self, gfx: &mut Gfx<'_>) {
-        if self.focus == Focus::Sections {
-            // The highlight glides between sections rather than jumping.
-            let r = Rect {
-                y: self.section_bar.value(),
-                ..section_rect(0)
-            };
-            gfx.fill_round_rect(r, 14.0, SURFACE2);
-            gfx.fill_round_rect(Rect::new(r.x, r.y + 12.0, 5.0, 40.0), 2.0, ACCENT);
+    /// Where the rows that show are now, with their index.
+    fn placed(&self) -> Vec<(Rect, usize)> {
+        let (top, bottom) = (TOP, desk::bottom());
+        row_rects(&self.rows)
+            .into_iter()
+            .map(|(r, i)| (r.y - self.scroll.value(), r, i))
+            .filter(|&(y, r, _)| y + r.h > top && y < bottom)
+            .map(|(y, r, i)| {
+                let (from, to) = (y.max(top), (y + r.h).min(bottom));
+                (Rect::new(r.x, from, r.w, to - from), i)
+            })
+            .collect()
+    }
+
+    /// Fits the scroll to the rows before a draw: the focused one brought into view when asked or after
+    /// a resize, and no space left past the last one.
+    fn fit_scroll(&mut self, ctx: &Ctx) {
+        let rects = row_rects(&self.rows);
+        let view = desk::bottom() - TOP;
+        let content = rects.last().map_or(0.0, |(r, _)| r.y + r.h - TOP);
+        let resized = std::mem::replace(&mut self.scroll_h, crate::ui::h()) != crate::ui::h();
+        let mut to = self.scroll.target();
+        if let Some(&(r, _)) = rects.get(self.row)
+            && (std::mem::take(&mut self.reveal) || resized)
+        {
+            // A group's heading comes into view with its first row.
+            let head = self.rows[self.row].group.map_or(0.0, |_| GROUP_H);
+            to = scroll::keep_visible(to, r.y - TOP - head, r.h + head, view);
         }
+        self.scroll.set(scroll::clamp(to, content, view));
+        self.scroll.step(ctx.animate, SCROLL_TAU);
+    }
+
+    /// What the shark's handheld shows, and where what has the focus is, for its eyes.
+    fn shown(&self, ctx: &Ctx) -> (Lcd, (f32, f32)) {
+        let middle = |r: Rect| (r.x + r.w / 2.0, r.y + r.h / 2.0);
+        let section = &self.sections[self.section];
+        if self.focus == Focus::Sections {
+            return (section.lcd(ctx), middle(section_rect(self.section)));
+        }
+        let lcd = self.rows.get(self.row).and_then(|row| row.lcd.clone());
+        let at = self.placed().into_iter().find(|&(_, i)| i == self.row);
+        (
+            lcd.unwrap_or_else(|| section.lcd(ctx)),
+            at.map_or((RX, TOP), |(r, _)| middle(r)),
+        )
+    }
+
+    fn draw_sections(&self, gfx: &mut Gfx<'_>, look: Palette) {
         for (i, section) in self.sections.iter().enumerate() {
             let r = section_rect(i);
             let on = i == self.section;
-            let ink = match (on, self.focus) {
-                (true, Focus::Sections) => TextStyle::new(24, Weight::Bold, TEXT),
-                (true, Focus::Rows) => {
-                    gfx.fill_round_rect(r, 14.0, SURFACE);
-                    TextStyle::new(24, Weight::Bold, ACCENT)
-                }
-                (false, _) => TextStyle::new(24, Weight::Medium, MUTED),
-            };
-            gfx.text(M, r.y + 41.0, section.name(), ink, Align::Left);
-        }
-    }
-
-    fn draw_rows(&mut self, gfx: &mut Gfx<'_>) {
-        let rects = row_rects(&self.rows);
-        self.arrows = arrow_hits(&self.rows, |value| gfx.measure(value, CHOICE_VALUE));
-        for &(r, _) in &rects {
-            gfx.fill_round_rect(r, 14.0, SURFACE.alpha(0.6));
-        }
-        // The highlight glides between rows, over their backgrounds and under their text.
-        if self.focus == Focus::Rows
-            && let Some((y, h)) = &self.row_bar
-        {
-            let r = Rect::new(RX, y.value(), RW, h.value());
-            gfx.fill_round_rect(r, 14.0, SURFACE2);
-            gfx.fill_round_rect(Rect::new(r.x, r.y + r.h / 2.0 - 20.0, 5.0, 40.0), 2.0, ACCENT);
-        }
-        for (row, (r, i)) in self.rows.iter().zip(rects) {
-            if let Some(name) = row.group {
-                let style = TextStyle::new(14, Weight::Bold, MUTED);
-                gfx.text(RX + 8.0, r.y - 18.0, &name.to_uppercase(), style, Align::Left);
-            }
-            let focused = self.focus == Focus::Rows && i == self.row;
-            let base = r.y + r.h / 2.0 + if row.sub.is_some() { -6.0 } else { 8.0 };
-            let weight = if focused { Weight::Bold } else { Weight::SemiBold };
-            let ink = if row.danger { DANGER } else { TEXT };
-            let label = TextStyle::new(22, weight, ink);
-            let label_w = gfx.text(RX + 32.0, base, row.label, label, Align::Left);
-            if let Some(sub) = row.sub {
-                let style = TextStyle::new(16, Weight::Medium, MUTED);
-                gfx.text(RX + 32.0, base + 30.0, sub, style, Align::Left);
-            }
-            let right = CHOICE_RIGHT;
-            if row.choice {
-                if let Some(value) = &row.value {
-                    let base = r.y + r.h / 2.0 + 9.0;
-                    let arrow = TextStyle::new(26, Weight::SemiBold, ACCENT);
-                    gfx.text(right, base, "›", arrow, Align::Right);
-                    let value_x = right - CHOICE_VALUE_GAP;
-                    gfx.text(value_x, base - 2.0, value, CHOICE_VALUE, Align::Right);
-                    let value_w = gfx.measure(value, CHOICE_VALUE);
-                    gfx.text(back_arrow_x(value_w), base, "‹", arrow, Align::Right);
-                }
+            let style = words(28, Weight::Bold, look.ink);
+            let ink = if on {
+                let w = gfx.measure(section.name(), style).round() + 2.0 * SECTION_PAD;
+                desk::plate(gfx, Rect { w, ..r }, look, self.focus == Focus::Sections).ink
             } else {
-                let mut right = right;
-                if row.opens {
-                    let arrow = TextStyle::new(26, Weight::SemiBold, MUTED);
-                    gfx.text(right, r.y + r.h / 2.0 + 9.0, "›", arrow, Align::Right);
-                    right -= 36.0;
-                }
-                if let Some(value) = &row.value {
-                    let style = TextStyle::new(18, Weight::Medium, if row.warn { WARN } else { MUTED });
-                    let room = right - (RX + 32.0 + label_w + 48.0);
-                    let value = ellipsize(value, room, |s| gfx.measure(s, style));
-                    gfx.text(right, r.y + r.h / 2.0 + 7.0, &value, style, Align::Right);
-                }
-            }
+                look.ink
+            };
+            let base = gfx.baseline(r.y, r.h, style);
+            let style = words(28, Weight::Bold, ink);
+            gfx.text(r.x + SECTION_PAD, base, section.name(), style, Align::Left);
         }
     }
-}
 
-/// The right edge of a choice row's ›, its value and its ‹, and the room each arrow takes for a click.
-const CHOICE_RIGHT: f32 = RX + RW - 32.0;
-const CHOICE_VALUE_GAP: f32 = 30.0;
-const ARROW_HIT_W: f32 = 30.0;
-
-/// The right edge of a choice row's ‹, left of a value `value_w` wide.
-fn back_arrow_x(value_w: f32) -> f32 {
-    CHOICE_RIGHT - CHOICE_VALUE_GAP - value_w - 8.0
-}
-
-/// The ‹ and › of each choice row among `rows`, as drawn by `Settings::draw_rows` with a value
-/// `measure` wide, each with its row and the action it stands for: Left for ‹, Right for ›.
-fn arrow_hits(rows: &[Row], mut measure: impl FnMut(&str) -> f32) -> Vec<(Rect, (usize, Action))> {
-    let mut hits = Vec::new();
-    for (row, (r, i)) in rows.iter().zip(row_rects(rows)) {
-        let Some(value) = row.value.as_deref().filter(|_| row.choice) else {
-            continue;
-        };
-        // Each arrow glyph is about 10 px wide; its hit rect takes the row's height and a little
-        // either side of it.
-        let back = back_arrow_x(measure(value));
-        hits.push((Rect::new(back - 20.0, r.y, ARROW_HIT_W, r.h), (i, Action::Left)));
-        let forward = Rect::new(CHOICE_RIGHT - 20.0, r.y, ARROW_HIT_W + 6.0, r.h);
-        hits.push((forward, (i, Action::Right)));
+    fn draw_rows(&mut self, gfx: &mut Gfx<'_>, look: Palette) {
+        // The corners of what is above and below still show a little.
+        const REACH: f32 = 6.0;
+        let (top, bottom) = (TOP - REACH, desk::bottom() + REACH);
+        gfx.clip(Some(Rect::new(RX - REACH, top, RW + 2.0 * REACH, bottom - top)));
+        for (row, (r, i)) in self.rows.iter().zip(row_rects(&self.rows)) {
+            let y = r.y - self.scroll.value();
+            let r = Rect { y, ..r };
+            if r.y + r.h < top || r.y - GROUP_H > bottom {
+                continue;
+            }
+            if let Some(name) = row.group {
+                let style = words(26, Weight::Bold, look.ink);
+                let base = gfx.baseline(r.y - GROUP_H + 4.0, GROUP_H - 8.0, style);
+                gfx.text(r.x + 8.0, base, name, style, Align::Left);
+            }
+            let chosen = self.focus == Focus::Rows && i == self.row;
+            let on = desk::plate(gfx, r, look, chosen);
+            let words = Words {
+                name: row.label,
+                sub: row.sub.as_deref().unwrap_or_default(),
+                sub_lines: row.sub_lines,
+                value: row.value.as_deref().unwrap_or_default(),
+                warn: row.warn && !chosen,
+                steps: row.choice,
+                opens: row.opens,
+            };
+            if let Some((back, on)) = desk::row_words(gfx, r, on, words) {
+                self.arrows.push((back, (i, Action::Left)));
+                self.arrows.push((on, (i, Action::Right)));
+            }
+            if let Some(part) = row.part {
+                desk::done(gfx, r, part);
+            }
+        }
+        gfx.clip(None);
     }
-    hits
-}
-
-/// The rule between the sections and the rows, from their top to 30 above the hint bar.
-fn divider() -> Rect {
-    Rect::new(M + 400.0, TOP, 1.0, chrome::hintbar_top() - 30.0 - TOP)
 }
 
 /// Where section `i` is drawn.
 fn section_rect(i: usize) -> Rect {
-    Rect::new(M - 24.0, TOP + i as f32 * SECTION_PITCH, SECTION_W, SECTION_H)
+    Rect::new(MARGIN, TOP + i as f32 * SECTION_PITCH, SECTION_W, SECTION_H)
 }
 
 /// Where each row is drawn, with its index.
@@ -468,7 +483,7 @@ fn row_rects(rows: &[Row]) -> Vec<(Rect, usize)> {
         if row.group.is_some() {
             y += GROUP_H;
         }
-        let h = if row.sub.is_some() { ROW_SUB_H } else { ROW_H };
+        let h = ROW_H + row.sub_lines.saturating_sub(1) as f32 * SUB_H;
         rects.push((Rect::new(RX, y, RW, h), i));
         y += h + ROW_GAP;
     }
@@ -487,6 +502,7 @@ impl Screen for Settings {
         {
             if let Some(row) = self.sections[self.section].moved_to() {
                 self.row = row;
+                self.reveal = true;
                 self.refresh(ctx);
             }
             return transition;
@@ -508,6 +524,10 @@ impl Screen for Settings {
             }
             (_, Input::Pointer(Pointer::Click { x, y })) => return self.click(x, y, ctx),
             (_, Input::Pointer(Pointer::Move { x, y })) => self.hover(x, y),
+            (_, Input::Pointer(Pointer::Wheel { dy })) => {
+                // As far as there are rows: the next draw sees to that.
+                self.scroll.set(self.scroll.target() - dy * WHEEL_STEP);
+            }
             _ => {}
         }
         Transition::None
@@ -515,39 +535,23 @@ impl Screen for Settings {
 
     fn draw(&mut self, gfx: &mut Gfx<'_>, ctx: &Ctx) {
         self.refresh(ctx);
-        self.section_bar.set(section_rect(self.section).y);
-        self.section_bar.step(ctx.animate, FOCUS_TAU);
-        let target = row_rects(&self.rows)
-            .get(self.row)
-            .filter(|_| self.focus == Focus::Rows)
-            .map(|&(r, _)| r);
-        match (target, &mut self.row_bar) {
-            (Some(r), Some((y, h))) => {
-                y.set(r.y);
-                h.set(r.h);
-                y.step(ctx.animate, FOCUS_TAU);
-                h.step(ctx.animate, FOCUS_TAU);
-            }
-            // Entering the rows, the highlight starts on the focused row.
-            (Some(r), None) => self.row_bar = Some((Eased::new(r.y), Eased::new(r.h))),
-            (None, _) => self.row_bar = None,
-        }
-        gfx.text(
-            M,
-            196.0,
-            "Settings",
-            TextStyle::new(48, Weight::ExtraBold, TEXT),
-            Align::Left,
-        );
-        self.draw_sections(gfx);
-        gfx.fill_rect(divider(), LINE);
-        let focused = (self.focus == Focus::Rows).then_some(self.row);
+        self.fit_scroll(ctx);
+        let (lcd, at) = self.shown(ctx);
+        let shown = Shown::Lcd(lcd);
+        let moment = ctx.behind.desk(ctx, &shown, at);
+        behind::draw_desk(gfx, ctx, &moment.frame, &shown);
+        let look = moment.look;
         self.arrows.clear();
-        if self.rows.is_empty() {
-            self.sections[self.section].draw_body(gfx, ctx);
-        } else if !self.sections[self.section].draw_rows(gfx, ctx, &self.rows, focused) {
-            self.draw_rows(gfx);
-        }
+        gfx.with_layer(moment.words, |gfx| {
+            desk::heading(gfx, look, "Settings", desk::WIDTH);
+            self.draw_sections(gfx, look);
+            if self.rows.is_empty() {
+                let r = Rect::new(RX, TOP, RW, desk::bottom() - TOP);
+                self.sections[self.section].draw_body(gfx, ctx, r, look);
+            } else {
+                self.draw_rows(gfx, look);
+            }
+        });
     }
 
     fn tick(&mut self, ctx: &mut Ctx) -> Transition {
@@ -602,14 +606,6 @@ mod tests {
     use super::*;
     use std::cell::RefCell;
     use std::rc::Rc;
-
-    #[test]
-    fn the_divider_ends_30_above_the_hint_bar_however_tall_the_canvas() {
-        assert_eq!(divider(), Rect::new(M + 400.0, TOP, 1.0, 740.0));
-        crate::ui::with_h(1200.0, || {
-            assert_eq!(divider(), Rect::new(M + 400.0, TOP, 1.0, 860.0));
-        });
-    }
 
     /// A section with `n` rows that logs what reaches it.
     struct Fake {
@@ -798,8 +794,16 @@ mod tests {
             act(&mut s, ctx, Action::Down);
         }
         assert_eq!(at(&s), (Focus::Sections, "Display", 0));
-        // As drawn, with a stand-in for the font's widths.
-        s.arrows = arrow_hits(&s.rows, |value| value.len() as f32 * 11.0);
+        // As they are drawn, left and right of the value.
+        s.arrows = (row_rects(&s.rows).into_iter())
+            .flat_map(|(r, i)| {
+                let arrow = |x| Rect::new(r.x + r.w - x, r.y, 44.0, r.h);
+                [
+                    (arrow(230.0), (i, Action::Left)),
+                    (arrow(74.0), (i, Action::Right)),
+                ]
+            })
+            .collect();
         // What a mouse sends: a move onto the spot, then the click there.
         let mouse = |s: &mut Settings, ctx: &mut Ctx, x: f32, y: f32| {
             s.handle(Input::Pointer(Pointer::Move { x, y }), ctx);
@@ -809,28 +813,25 @@ mod tests {
             let &(r, _) = s.arrows.iter().find(|(_, hit)| *hit == (row, action)).unwrap();
             (r.x + r.w / 2.0, r.y + r.h / 2.0)
         };
-        assert_eq!(ctx.games_per_row, 8);
+        assert_eq!(ctx.games_per_row, 6);
 
         let (x, y) = arrow(&s, 2, Action::Left);
         mouse(&mut s, ctx, x, y);
-        assert_eq!(ctx.games_per_row, 7, "‹ steps back once");
+        assert_eq!(ctx.games_per_row, 5, "‹ steps back once");
         assert_eq!(at(&s), (Focus::Rows, "Display", 2), "and focuses the row");
 
         act(&mut s, ctx, Action::Back);
         let (x, y) = arrow(&s, 2, Action::Right);
         mouse(&mut s, ctx, x, y);
-        assert_eq!(ctx.games_per_row, 8, "› steps forward once");
+        assert_eq!(ctx.games_per_row, 6, "› steps forward once");
         mouse(&mut s, ctx, x, y);
-        assert_eq!(ctx.games_per_row, 9, "and again");
+        assert_eq!(ctx.games_per_row, 7, "and again");
 
         act(&mut s, ctx, Action::Back);
         let title = row_rects(&s.rows)[2].0;
         mouse(&mut s, ctx, RX + 42.0, title.y + 10.0);
         assert_eq!(at(&s), (Focus::Rows, "Display", 2));
-        assert_eq!(
-            ctx.games_per_row, 10,
-            "a click on the title steps it forward once"
-        );
+        assert_eq!(ctx.games_per_row, 8, "a click on the title steps it forward once");
     }
 
     /// The keyboard moves the focus away from the row under a pointer that stays still: a move
@@ -877,17 +878,64 @@ mod tests {
     }
 
     #[test]
-    fn a_danger_row_stands_apart_and_a_row_with_a_sub_line_is_taller() {
-        let rows = [Row::new("a"), Row::new("b"), Row::new("c").sub("s").danger()];
+    fn a_danger_row_stands_apart_and_a_row_with_two_lines_under_its_name_is_taller() {
+        let rows = [
+            Row::new("a"),
+            Row::new("b").sub("s").sub_lines(2),
+            Row::new("c").danger(),
+        ];
         let rects: Vec<_> = row_rects(&rows).into_iter().map(|(r, _)| (r.y, r.h)).collect();
-        assert_eq!(rects, [(240.0, 76.0), (328.0, 76.0), (440.0, 92.0)]);
+        assert_eq!(rects, [(228.0, 84.0), (324.0, 112.0), (472.0, 84.0)]);
     }
 
-    /// As in `settings_group` in the mockups: the heading's 52 px above the group's first row.
     #[test]
     fn a_row_starting_a_group_leaves_room_for_its_heading() {
         let rows = [Row::new("a").sub("s"), Row::new("b").group("G"), Row::new("c")];
         let rects: Vec<_> = row_rects(&rows).into_iter().map(|(r, _)| r.y).collect();
-        assert_eq!(rects, [240.0, 396.0, 484.0]);
+        assert_eq!(rects, [228.0, 376.0, 472.0]);
+    }
+
+    /// Settings with one section of twenty rows, the focus in them.
+    fn long(ctx: &mut Ctx) -> Settings {
+        let log = Rc::default();
+        let name = "Long";
+        let mut s = Settings::with_sections(vec![Box::new(Fake { name, n: 20, log })]);
+        act(&mut s, ctx, Action::Up);
+        act(&mut s, ctx, Action::Right);
+        s
+    }
+
+    #[test]
+    fn the_focused_row_scrolls_into_view_and_a_taller_canvas_leaves_no_space_below() {
+        let ctx = &mut Ctx::empty();
+        let mut s = long(ctx);
+        s.fit_scroll(ctx);
+        assert_eq!(s.scroll.value(), 0.0);
+        for _ in 0..19 {
+            act(&mut s, ctx, Action::Down);
+        }
+        s.fit_scroll(ctx);
+        let (last, i) = s.placed().pop().unwrap();
+        assert_eq!((i, last.y + last.h, last.h), (19, desk::bottom(), ROW_H));
+        crate::ui::with_h(1200.0, || {
+            s.fit_scroll(ctx);
+            let (last, _) = s.placed().pop().unwrap();
+            assert_eq!(last.y + last.h, desk::bottom());
+        });
+    }
+
+    #[test]
+    fn the_wheel_scrolls_the_rows_and_a_click_lands_on_the_row_that_shows_there() {
+        let ctx = &mut Ctx::empty();
+        let mut s = long(ctx);
+        s.fit_scroll(ctx);
+        s.handle(Input::Pointer(Pointer::Wheel { dy: -2.0 }), ctx);
+        s.fit_scroll(ctx);
+        assert_eq!(at(&s), (Focus::Rows, "Long", 0), "the focus stays");
+        click(&mut s, ctx, Rect::new(RX, TOP, RW, ROW_H));
+        assert_eq!(s.row(), 2, "two rows further down");
+        s.handle(Input::Pointer(Pointer::Wheel { dy: 9.0 }), ctx);
+        s.fit_scroll(ctx);
+        assert_eq!(s.scroll.value(), 0.0, "no further than the first row");
     }
 }

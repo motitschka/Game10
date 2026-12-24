@@ -6,31 +6,18 @@ use super::{Row, Section};
 use crate::artwork::Artwork as Service;
 use crate::config::{self, ApiKey};
 use crate::ctx::Ctx;
+use crate::screens::behind::{self, Shown, Typing};
 use crate::screens::confirm::Confirm;
 use crate::screens::home::tilde;
-use crate::screens::message::dim;
-use crate::ui::gfx::{Align, Gfx, TextStyle};
+use crate::ui::gfx::Gfx;
 use crate::ui::input::{Action, Input, InputKind};
-use crate::ui::nav::{Hint, Screen, Transition};
-use crate::ui::text::Weight;
-use crate::ui::text_entry::{KEYBOARD_H, KEYBOARD_W, Outcome, TextEntry, mask};
-use crate::ui::theme::{DANGER, LINE, MUTED, SURFACE, TEXT};
-use crate::ui::{self, Rect, W};
+use crate::ui::lcd::{Icon, Lcd};
+use crate::ui::nav::{Covers, Hint, Screen, Transition};
+use crate::ui::text_entry::{Outcome, TextEntry};
 
 const KEY: usize = 0;
 const REMOVE: usize = 1;
 
-/// The key entry card, placed like the Rename card in `options.rs`; the Games Root entry's too.
-pub(super) const CARD_W: f32 = 1240.0;
-pub(super) const CARD_H: f32 = 768.0;
-pub(super) const CARD_X: f32 = (W - CARD_W) / 2.0;
-/// The card's top on a 1080 canvas; [`card_y`] keeps it centred on a taller one.
-const CARD_Y: f32 = 120.0;
-
-/// The card's top: [`CARD_Y`] on a 1080 canvas, moved down by half of any extra height.
-pub(super) fn card_y() -> f32 {
-    CARD_Y + (ui::h() - ui::H) / 2.0
-}
 /// SteamGridDB's keys are 32 characters; room to spare, so a long paste isn't cut short.
 const MAX_KEY_CHARS: usize = 128;
 /// What a key with characters no key has gets, without echoing what was typed.
@@ -43,9 +30,14 @@ impl Section for Artwork {
         "Artwork"
     }
 
+    fn lcd(&self, _: &Ctx) -> Lcd {
+        Lcd::icon(Icon::Key, "Artwork", "")
+    }
+
     fn rows(&mut self, ctx: &Ctx) -> Vec<Row> {
-        let key =
-            Row::new("SteamGridDB API key").sub("Get a key at steamgriddb.com → Profile → Preferences → API");
+        let key = Row::new("SteamGridDB API key")
+            .sub("Get a key at steamgriddb.com, under Profile, Preferences, API")
+            .sub_lines(2);
         let Some(set) = ctx.artwork.key() else {
             return vec![key.value("Not set").verb("Set")];
         };
@@ -54,7 +46,13 @@ impl Section for Artwork {
         } else {
             key.value(ends_in(set))
         };
-        vec![key.verb("Change"), Row::new("Remove key").danger().verb("Remove")]
+        vec![
+            key.verb("Change"),
+            Row::new("Remove key")
+                .danger()
+                .verb("Remove")
+                .lcd(Lcd::icon(Icon::Bin, "Remove key", "")),
+        ]
     }
 
     fn confirm(&mut self, i: usize, ctx: &mut Ctx) -> Transition {
@@ -66,12 +64,12 @@ impl Section for Artwork {
     }
 }
 
-/// "Set · ends in 3f9a": the key's last four characters, or none of it if it is no longer than
+/// "Set, ends in 3f9a": the key's last four characters, or none of it if it is no longer than
 /// that.
 fn ends_in(key: &ApiKey) -> String {
     let key = key.expose();
     match key.char_indices().rev().nth(4) {
-        Some((i, ch)) => format!("Set · ends in {}", &key[i + ch.len_utf8()..]),
+        Some((i, ch)) => format!("Set, ends in {}", &key[i + ch.len_utf8()..]),
         None => "Set".to_owned(),
     }
 }
@@ -152,6 +150,10 @@ impl Screen for KeyEntry {
         true
     }
 
+    fn covers(&self) -> Covers {
+        Covers::All
+    }
+
     fn text_input(&self) -> bool {
         true
     }
@@ -170,30 +172,17 @@ impl Screen for KeyEntry {
 
     fn draw(&mut self, gfx: &mut Gfx<'_>, ctx: &Ctx) {
         self.kind = ctx.input_kind;
-        dim(gfx);
-        let card_y = card_y();
-        let card = Rect::new(CARD_X, card_y, CARD_W, CARD_H);
-        gfx.fill_round_rect(card, 20.0, SURFACE);
-        gfx.stroke_round_rect(card, 20.0, 1.0, LINE);
-        let x = CARD_X + (CARD_W - KEYBOARD_W) / 2.0;
-        let heading = TextStyle::new(28, Weight::ExtraBold, TEXT);
-        gfx.text(x, card_y + 72.0, self.title(), heading, Align::Left);
-        let field = Rect::new(x, card_y + 136.0, KEYBOARD_W, 88.0);
-        self.entry
-            .draw_field_showing(gfx, field, "", &mask(self.entry.text()));
-        let (line, ink) = match &self.error {
-            Some(error) => (error.clone(), DANGER),
-            None => (format!("Saved to {} on this device only", self.secrets), MUTED),
+        let line = format!("Saved to {}, on this device only.", self.secrets);
+        let typing = Typing {
+            title: "SteamGridDB API key",
+            shown: Shown::Lcd(Lcd::icon(Icon::Key, "Your key", "")),
+            placeholder: "Paste or type your key",
+            masked: true,
+            line: &line,
+            count: "",
+            error: self.error.as_deref(),
         };
-        gfx.text(
-            x,
-            card_y + 256.0,
-            &line,
-            TextStyle::new(16, Weight::Medium, ink),
-            Align::Left,
-        );
-        let top = card_y + CARD_H - 48.0 - KEYBOARD_H;
-        self.entry.draw_keyboard(gfx, x, top);
+        behind::draw_typing(gfx, ctx, &mut self.entry, &typing);
     }
 
     fn hints(&self) -> Vec<Hint> {
@@ -209,18 +198,9 @@ mod tests {
     use crate::screens::settings::Settings;
     use crate::ui::input::{Action, Input, TextInput};
     use crate::ui::nav::{Hits, Nav};
+    use crate::ui::text_entry::mask;
 
     const SECRET: &str = "0123456789abcdef0123456789ab3f9a";
-
-    #[test]
-    fn the_card_stays_centred_above_the_hint_bar_however_tall_the_canvas() {
-        assert_eq!(card_y(), 120.0);
-        ui::with_h(1200.0, || {
-            assert_eq!(card_y(), 180.0);
-            let (above, below) = (card_y(), crate::ui::chrome::hintbar_top() - card_y() - CARD_H);
-            assert!((above - below).abs() <= 2.0, "{above} above, {below} below");
-        });
-    }
 
     /// A Ctx whose Config and data folder are in a temporary directory, with `key` saved and
     /// Artwork started with it.
@@ -260,8 +240,8 @@ mod tests {
         assert_eq!(labels(&rows), ["SteamGridDB API key"]);
         assert_eq!(rows[KEY].value.as_deref(), Some("Not set"));
         assert_eq!(
-            rows[KEY].sub,
-            Some("Get a key at steamgriddb.com → Profile → Preferences → API")
+            rows[KEY].sub.as_deref(),
+            Some("Get a key at steamgriddb.com, under Profile, Preferences, API")
         );
         assert!(!rows[KEY].warn);
     }
@@ -271,7 +251,7 @@ mod tests {
         let (_dir, ctx) = world(Some(SECRET));
         let rows = Artwork.rows(&ctx);
         assert_eq!(labels(&rows), ["SteamGridDB API key", "Remove key"]);
-        assert_eq!(rows[KEY].value.as_deref(), Some("Set · ends in 3f9a"));
+        assert_eq!(rows[KEY].value.as_deref(), Some("Set, ends in 3f9a"));
         assert!(rows[REMOVE].danger && !rows[KEY].danger);
         let shown = format!("{rows:?}");
         assert!(!shown.contains(&SECRET[..28]), "{shown}");
@@ -280,7 +260,7 @@ mod tests {
             "Set",
             "a key that short shows none of it"
         );
-        assert_eq!(ends_in(&ApiKey::new("abcde")), "Set · ends in bcde");
+        assert_eq!(ends_in(&ApiKey::new("abcde")), "Set, ends in bcde");
     }
 
     #[test]
@@ -389,10 +369,7 @@ mod tests {
             "Artwork was replaced"
         );
         assert_eq!(entry.entry.text(), "", "the field is cleared");
-        assert_eq!(
-            Artwork.rows(ctx)[KEY].value.as_deref(),
-            Some("Set · ends in 3f9a")
-        );
+        assert_eq!(Artwork.rows(ctx)[KEY].value.as_deref(), Some("Set, ends in 3f9a"));
     }
 
     #[test]

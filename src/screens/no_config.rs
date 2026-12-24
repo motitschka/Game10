@@ -2,12 +2,13 @@
 
 use crate::config::ConfigError;
 use crate::ctx::Ctx;
-use crate::ui::gfx::{Align, Gfx, TextStyle};
+use crate::screens::behind::{self, Shown};
+use crate::ui::Rect;
+use crate::ui::desk;
+use crate::ui::gfx::Gfx;
 use crate::ui::input::{Action, Input, Pointer};
+use crate::ui::lcd::{Icon, Lcd};
 use crate::ui::nav::{Hint, Screen, Transition};
-use crate::ui::text::Weight;
-use crate::ui::theme::{MUTED, TEXT};
-use crate::ui::{self, M, W};
 
 pub struct NoConfig {
     heading: &'static str,
@@ -23,11 +24,6 @@ impl NoConfig {
     }
 }
 
-/// Where `n` lines `line_height` apart start, to sit centred on the canvas, however tall (`ui::h`).
-fn body_top(n: usize, line_height: f32) -> f32 {
-    ui::h() / 2.0 - (n as f32 * line_height) / 2.0
-}
-
 impl Screen for NoConfig {
     fn title(&self) -> &str {
         "First-run Setup"
@@ -40,27 +36,18 @@ impl Screen for NoConfig {
         }
     }
 
-    fn draw(&mut self, gfx: &mut Gfx<'_>, _: &Ctx) {
-        let body = TextStyle::new(22, Weight::Regular, MUTED);
-        let lines = gfx.wrap(&self.body, body, W - 4.0 * M);
-        let line_height = 34.0;
-        let top = body_top(lines.len(), line_height);
-        gfx.text(
-            W / 2.0,
-            top - 30.0,
-            self.heading,
-            TextStyle::new(40, Weight::Bold, TEXT),
-            Align::Centre,
-        );
-        for (i, line) in lines.iter().enumerate() {
-            gfx.text(
-                W / 2.0,
-                top + 30.0 + i as f32 * line_height,
-                line,
-                body,
-                Align::Centre,
-            );
-        }
+    fn draw(&mut self, gfx: &mut Gfx<'_>, ctx: &Ctx) {
+        let shown = Shown::Lcd(Lcd::icon(Icon::Folder, "Config", ""));
+        let moment = ctx
+            .behind
+            .desk(ctx, &shown, (desk::LEFT + 400.0, desk::TOP + 60.0));
+        behind::draw_desk(gfx, ctx, &moment.frame, &shown);
+        let look = moment.look;
+        gfx.with_layer(moment.words, |gfx| {
+            let y = desk::heading(gfx, look, self.heading, desk::WIDTH);
+            let r = Rect::new(desk::LEFT, y + 20.0, desk::WIDTH, 0.0);
+            desk::note(gfx, r, look, &self.body);
+        });
     }
 
     fn hints(&self) -> Vec<Hint> {
@@ -88,11 +75,5 @@ mod tests {
             screen.handle(Input::Action(Action::Confirm), &mut Ctx::empty()),
             Transition::None
         ));
-    }
-
-    #[test]
-    fn the_message_stays_centred_on_a_taller_canvas() {
-        assert_eq!(body_top(2, 34.0), 506.0);
-        ui::with_h(1200.0, || assert_eq!(body_top(2, 34.0), 566.0));
     }
 }

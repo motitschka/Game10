@@ -1,22 +1,31 @@
-//! Step 1, "Pick your Systems": every System as a tile with a checkbox, after
-//! `screen_setup_systems` in `design/generate_mockups.py`.
+//! Step 1, "Pick your Systems": every System as a tile to tick.
 
-use super::{Button, CONTENT_Y, Go, Model, PILL_H, Step, checkbox, system_chip};
+use super::{Button, CONTENT_Y, Go, Model, Step, mark};
 use crate::ctx::Ctx;
 use crate::emulators;
 use crate::systems::{Kind, SYSTEMS, System};
-use crate::ui::chrome::glyph;
-use crate::ui::gfx::{Align, Gfx, TextStyle};
-use crate::ui::input::{Action, Input, Pointer, glyph_label};
+use crate::ui::bay::{self, Palette, STEP, words};
+use crate::ui::cover::{ellipsize, fit_lines};
+use crate::ui::desk;
+use crate::ui::gfx::{Align, Gfx};
+use crate::ui::input::{Action, Input, Pointer};
+use crate::ui::lcd::{Icon, Lcd};
 use crate::ui::nav::Hint;
 use crate::ui::text::Weight;
-use crate::ui::theme::{ACCENT, LINE, MUTED, SURFACE, SURFACE2, TEXT};
-use crate::ui::{M, Rect, W, hit};
+use crate::ui::theme::Colour;
+use crate::ui::{Rect, hit};
 
-const COLS: usize = 7;
-const GAP: f32 = 24.0;
-const TILE_H: f32 = 148.0;
-const TILE_W: f32 = (W - 2.0 * M - (COLS - 1) as f32 * GAP) / COLS as f32;
+const COLS: usize = 4;
+const GAP: f32 = 13.0;
+const TILE_H: f32 = 112.0;
+const TILE_W: f32 = (desk::WIDTH - (COLS - 1) as f32 * GAP) / COLS as f32;
+
+/// Where System `i`'s tile is.
+fn tile(i: usize) -> Rect {
+    let (row, col) = (i / COLS, i % COLS);
+    let x = desk::LEFT + col as f32 * (TILE_W + GAP);
+    Rect::new(x, CONTENT_Y + row as f32 * (TILE_H + GAP), TILE_W, TILE_H)
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Focus {
@@ -52,8 +61,8 @@ impl Systems {
     fn move_focus(&mut self, action: Action) {
         let n = SYSTEMS.len();
         let bottom = [
-            Focus::SelectAll,
             Focus::Button(Button::Back),
+            Focus::SelectAll,
             Focus::Button(Button::Continue),
         ];
         match self.focus {
@@ -66,7 +75,6 @@ impl Systems {
                     Action::Down if i + COLS < n => self.focus_tile(i + COLS),
                     // From the row above the last, onto the last row's end.
                     Action::Down if i / COLS < (n - 1) / COLS => self.focus_tile(n - 1),
-                    Action::Down if col < COLS / 2 => self.focus = Focus::SelectAll,
                     Action::Down => self.focus = Focus::Button(Button::Continue),
                     _ => {}
                 }
@@ -97,18 +105,34 @@ impl Systems {
         Go::Stay
     }
 
-    fn draw_tile(&self, gfx: &mut Gfx<'_>, r: Rect, system: &System, on: bool, focused: bool) {
-        if focused {
-            gfx.stroke_round_rect(r.inset(-6.0), 20.0, 4.0, ACCENT);
+    fn draw_tile(&self, gfx: &mut Gfx<'_>, look: Palette, i: usize, ticked: bool) {
+        const PAD: f32 = 18.0;
+        const MARK: f32 = 44.0;
+        const NAME_H: f32 = 28.0;
+        const SUB_H: f32 = 26.0;
+        let (system, r) = (&SYSTEMS[i], tile(i));
+        let on = desk::look_of(look, self.focus == Focus::Tile(i));
+        // One that isn't ticked is duller, unless it is the chosen one.
+        let dull = !ticked && self.focus != Focus::Tile(i);
+        let paper = on.paper.mix(on.ink, if dull { 0.14 } else { 0.0 });
+        bay::panel(gfx, r, STEP, on.ink, paper);
+        let y = r.y + (r.h - MARK) / 2.0;
+        let colour = Colour::hex(system.colour);
+        mark(gfx, (r.x + PAD, y), MARK, colour, on, ticked);
+        let x = r.x + PAD + MARK + 15.0;
+        let room = r.x + r.w - 12.0 - x;
+        let style = words(25, Weight::Bold, on.ink);
+        let names = fit_lines(system.name, room, 2, |s| gfx.measure(s, style));
+        let mut y = r.y + (r.h - names.len() as f32 * NAME_H - SUB_H) / 2.0;
+        for name in &names {
+            let base = gfx.baseline(y, NAME_H, style);
+            gfx.text(x, base, name, style, Align::Left);
+            y += NAME_H;
         }
-        gfx.fill_round_rect(r, 14.0, if on { SURFACE2 } else { SURFACE });
-        gfx.stroke_round_rect(r, 14.0, 1.0, LINE);
-        system_chip(gfx, r.x + 20.0, r.y + 20.0, 52.0, system);
-        checkbox(gfx, r.x + r.w - 50.0, r.y + 31.0, on);
-        let name = TextStyle::new(21, Weight::Bold, TEXT);
-        gfx.text(r.x + 20.0, r.y + 106.0, system.name, name, Align::Left);
-        let sub = TextStyle::new(16, Weight::Medium, MUTED);
-        gfx.text(r.x + 20.0, r.y + 132.0, &plays_in(system), sub, Align::Left);
+        let style = words(19, Weight::Medium, on.ink);
+        let sub = ellipsize(&plays_in(system), room, |s| gfx.measure(s, style));
+        let base = gfx.baseline(y, SUB_H, style);
+        gfx.text(x, base, &sub, style, Align::Left);
     }
 }
 
@@ -135,7 +159,7 @@ impl Step for Systems {
     }
 
     fn explanation(&self) -> &'static str {
-        "Tick the Systems you have Games for. You can add folders for others later."
+        "Tick the ones you have Games for. You can add folders for others later."
     }
 
     fn can_continue(&self, model: &Model) -> bool {
@@ -166,38 +190,38 @@ impl Step for Systems {
         Go::Stay
     }
 
-    fn draw(&mut self, gfx: &mut Gfx<'_>, model: &Model, ctx: &Ctx) {
+    fn draw(&mut self, gfx: &mut Gfx<'_>, model: &Model, _: &Ctx, look: Palette) {
         self.tile_hits.clear();
-        for (i, system) in SYSTEMS.iter().enumerate() {
-            let (row, col) = (i / COLS, i % COLS);
-            let x = M + col as f32 * (TILE_W + GAP);
-            let y = CONTENT_Y + row as f32 * (TILE_H + GAP);
-            let r = Rect::new(x, y, TILE_W, TILE_H);
-            self.draw_tile(gfx, r, system, model.ticked[i], self.focus == Focus::Tile(i));
-            self.tile_hits.push((r, i));
+        for (i, &ticked) in model.ticked.iter().enumerate() {
+            self.draw_tile(gfx, look, i, ticked);
+            self.tile_hits.push((tile(i), i));
         }
+    }
 
-        // The Select all pill, as `action_pill` draws it, with X's glyph.
-        let label = TextStyle::new(22, Weight::Bold, TEXT);
-        let y = super::buttons_y();
-        let w = 28.0 + 46.0 + gfx.measure("Select all", label) + 28.0;
-        let r = Rect::new(M, y, w, PILL_H);
-        if self.focus == Focus::SelectAll {
-            gfx.stroke_round_rect(r.inset(-6.0), r.h / 2.0 + 6.0, 3.0, super::WHITE);
+    fn lcd(&self, model: &Model, _: &Ctx) -> Lcd {
+        match self.focus {
+            Focus::Tile(i) => Lcd::System(SYSTEMS[i].name, SYSTEMS[i].colour, model.ticked[i]),
+            _ => Lcd::icon(Icon::Fin, selected_label(model.ticked().count()), ""),
         }
-        gfx.fill_round_rect(r, r.h / 2.0, SURFACE.alpha(0.85));
-        gfx.stroke_round_rect(r, r.h / 2.0, 2.0, LINE);
-        glyph(
-            gfx,
-            M + 28.0,
-            y + 32.0,
-            glyph_label(Action::Sort, ctx.input_kind, ctx.button_style),
-        );
-        gfx.text(M + 74.0, y + 40.0, "Select all", label, Align::Left);
+    }
+
+    fn watched(&self) -> Option<(f32, f32)> {
+        match self.focus {
+            Focus::Tile(i) => Some((tile(i).x + TILE_W / 2.0, tile(i).y + TILE_H / 2.0)),
+            _ => None,
+        }
+    }
+
+    fn extra(&self) -> Option<(&'static str, bool)> {
+        Some(("Select all", self.focus == Focus::SelectAll))
+    }
+
+    fn extra_at(&mut self, r: Rect) {
         self.select_all_hit = Some(r);
-        let count = selected_label(model.ticked().count());
-        let muted = TextStyle::new(20, Weight::Medium, MUTED);
-        gfx.text(M + w + 24.0, y + 39.0, &count, muted, Align::Left);
+    }
+
+    fn note(&self, model: &Model) -> String {
+        selected_label(model.ticked().count())
     }
 
     fn hints(&self, _: &Model) -> Vec<Hint> {
@@ -242,7 +266,7 @@ mod tests {
         act(&mut setup, ctx, Action::Confirm);
         act(&mut setup, ctx, Action::Down);
         act(&mut setup, ctx, Action::Confirm);
-        assert_eq!(ticked(&setup), ["snes", "3ds"], "in System Order");
+        assert_eq!(ticked(&setup), ["snes", "gc"], "in System Order");
         act(&mut setup, ctx, Action::Confirm);
         assert_eq!(ticked(&setup), ["snes"]);
     }
@@ -262,24 +286,23 @@ mod tests {
     fn continue_is_blocked_until_a_system_is_ticked() {
         let ctx = &mut Ctx::empty();
         let mut setup = Setup::new(PathBuf::from("/g"));
-        // Down to the bottom row's Continue button, then A.
-        for _ in 0..3 {
+        // Down past the five rows to Continue, then A.
+        for _ in 0..5 {
             act(&mut setup, ctx, Action::Down);
         }
-        act(&mut setup, ctx, Action::Right);
-        act(&mut setup, ctx, Action::Right);
         act(&mut setup, ctx, Action::Confirm);
         assert_eq!(setup.step(), 1, "nothing is ticked");
-        act(&mut setup, ctx, Action::Up);
-        act(&mut setup, ctx, Action::Confirm);
+        for action in [Action::Up, Action::Up, Action::Right, Action::Confirm] {
+            act(&mut setup, ctx, action);
+        }
+        assert_eq!(ticked(&setup), ["ps1"]);
         act(&mut setup, ctx, Action::Down);
-        act(&mut setup, ctx, Action::Right);
-        act(&mut setup, ctx, Action::Right);
+        act(&mut setup, ctx, Action::Down);
         act(&mut setup, ctx, Action::Confirm);
         assert_eq!(
             setup.step(),
             3,
-            "PlayStation 2 needs no emulator, so step 2 is passed over"
+            "PlayStation needs no emulator, so step 2 is passed over"
         );
     }
 

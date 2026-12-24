@@ -4,24 +4,13 @@
 //! download runs at a time and the rest wait in a [`CoreQueue`], which lives as long as Settings:
 //! closing Settings drops the running `Download`, which cancels it and removes its temp files.
 
-use super::{RW, RX, Row, Section, TOP};
+use super::{Row, Section};
 use crate::cores::{self, CoreInfo};
 use crate::ctx::Ctx;
-use crate::screens::core_queue::{self, CoreQueue, Job, progress_bar};
+use crate::screens::core_queue::{self, CoreQueue, Job, percent};
 use crate::systems::SYSTEMS;
-use crate::ui::Rect;
-use crate::ui::gfx::{Align, Gfx, TextStyle};
+use crate::ui::lcd::{Icon, Lcd};
 use crate::ui::nav::Transition;
-use crate::ui::text::Weight;
-use crate::ui::theme::{ACCENT, DIM, LINE, MUTED, SUCCESS, SURFACE, SURFACE2, TEXT, WARN};
-
-const UPDATE_ALL_H: f32 = 64.0;
-/// The first Core row's top, under Update all.
-const CORES_TOP: f32 = TOP + 72.0;
-/// Twelve Core rows fit between Update all and the hint bar.
-const PITCH: f32 = 58.0;
-const ROW_H: f32 = 54.0;
-const BAR_W: f32 = 240.0;
 
 /// One Core's row.
 struct Entry {
@@ -78,6 +67,10 @@ impl Section for Cores {
         "Cores"
     }
 
+    fn lcd(&self, _: &Ctx) -> Lcd {
+        Lcd::icon(Icon::Chip, "Cores", "")
+    }
+
     fn rows(&mut self, ctx: &Ctx) -> Vec<Row> {
         let installed = self.installed(ctx).to_vec();
         let count = installed.iter().filter(|&&on| on).count();
@@ -86,7 +79,7 @@ impl Section for Cores {
             1 => "Redownloads the 1 installed Core".to_owned(),
             n => format!("Redownloads the {n} installed Cores"),
         };
-        let mut update = Row::new("Update all").value(value).verb("Update all");
+        let mut update = Row::new("Update all").sub(value).verb("Update all");
         if self.update_targets(ctx).is_empty() {
             update = update.inert();
         }
@@ -99,8 +92,17 @@ impl Section for Cores {
                 _ => "Download",
             };
             let row = Row::new(entry.core.name)
+                .sub(entry.systems.clone())
                 .value(core_queue::status(job, installed[i]))
                 .verb(verb);
+            let row = match job {
+                Job::Running(f) => row.part(Some(f.unwrap_or(0.0))).lcd(Lcd::Load(
+                    percent(f.unwrap_or(0.0)) as u8,
+                    entry.core.name.to_owned(),
+                )),
+                Job::Failed => row.warn().lcd(Lcd::icon(Icon::Chip, "Download failed", "")),
+                _ => row.lcd(Lcd::icon(Icon::Chip, entry.core.name, "")),
+            };
             rows.push(if self.queue.busy(i) { row.inert() } else { row });
         }
         rows
@@ -129,61 +131,6 @@ impl Section for Cores {
     fn working(&self) -> bool {
         self.queue.running()
     }
-
-    fn layout(&self, rows: &[Row]) -> Vec<(Rect, usize)> {
-        (0..rows.len())
-            .map(|i| match i {
-                0 => (Rect::new(RX, TOP, RW, UPDATE_ALL_H), 0),
-                _ => (Rect::new(RX, CORES_TOP + (i - 1) as f32 * PITCH, RW, ROW_H), i),
-            })
-            .collect()
-    }
-
-    fn draw_rows(&mut self, gfx: &mut Gfx<'_>, ctx: &Ctx, rows: &[Row], focused: Option<usize>) -> bool {
-        let installed = self.installed(ctx).to_vec();
-        for (row, (r, i)) in rows.iter().zip(self.layout(rows)) {
-            let on = focused == Some(i);
-            if on {
-                gfx.fill_round_rect(r, 14.0, SURFACE2);
-                gfx.fill_round_rect(Rect::new(r.x, r.y + r.h / 2.0 - 20.0, 5.0, 40.0), 2.0, ACCENT);
-            } else {
-                gfx.fill_round_rect(r, 14.0, SURFACE.alpha(0.6));
-            }
-            let entry = i.checked_sub(1).and_then(|e| self.entries.get(e));
-            let base = r.y + r.h / 2.0 + if entry.is_some() { -6.0 } else { 8.0 };
-            let weight = if on { Weight::Bold } else { Weight::SemiBold };
-            gfx.text(
-                RX + 32.0,
-                base,
-                row.label,
-                TextStyle::new(22, weight, TEXT),
-                Align::Left,
-            );
-            let right = RX + RW - 32.0;
-            let value_y = r.y + r.h / 2.0 + 7.0;
-            let value = row.value.as_deref().unwrap_or_default();
-            let Some(entry) = entry else {
-                let style = TextStyle::new(18, Weight::Medium, MUTED);
-                gfx.text(right, value_y, value, style, Align::Right);
-                continue;
-            };
-            let sub = TextStyle::new(16, Weight::Medium, MUTED);
-            gfx.text(RX + 32.0, base + 30.0, &entry.systems, sub, Align::Left);
-            let (style, x) = match self.queue.job(i - 1) {
-                Job::Running(f) => {
-                    let bar = Rect::new(right - BAR_W, r.y + r.h / 2.0 - 4.0, BAR_W, 8.0);
-                    progress_bar(gfx, bar, f.unwrap_or(0.0), LINE, ACCENT);
-                    (TextStyle::new(18, Weight::Medium, TEXT), bar.x - 20.0)
-                }
-                Job::Failed => (TextStyle::new(18, Weight::SemiBold, WARN), right),
-                Job::Done => (TextStyle::new(18, Weight::Medium, SUCCESS), right),
-                Job::Idle if !installed[i - 1] => (TextStyle::new(18, Weight::Medium, DIM), right),
-                Job::Idle | Job::Waiting => (TextStyle::new(18, Weight::Medium, MUTED), right),
-            };
-            gfx.text(x, value_y, value, style, Align::Right);
-        }
-        true
-    }
 }
 
 #[cfg(test)]
@@ -191,7 +138,7 @@ mod tests {
     use super::*;
     use crate::cores::DownloadState;
     use crate::cores::testing::{core_zip, manual, spawn, spawn_failing};
-    use crate::cores::{BEETLE_PSX_HW, MESEN, MGBA, MUPEN64PLUS_NEXT, PPSSPP};
+    use crate::cores::{BEETLE_PSX_HW, BSNES, MESEN, MGBA, MUPEN64PLUS_NEXT, PPSSPP};
     use crate::screens::settings::{Focus, Settings};
     use crate::ui::input::{Action, Input, Pointer};
     use crate::ui::nav::{Hint, Screen};
@@ -268,17 +215,6 @@ mod tests {
     }
 
     #[test]
-    fn every_core_row_shows_above_the_hint_bar() {
-        let (_dir, ctx, _) = world();
-        let mut cores = Cores::default();
-        let rows = cores.rows(&ctx);
-        let last = cores.layout(&rows).last().unwrap().0;
-        // `chrome::hintbar` draws from y = 1010 down. Twelve Cores fill the page: a thirteenth
-        // needs a new layout.
-        assert!(last.y + last.h <= 1010.0, "{} Cores: {last:?}", rows.len() - 1);
-    }
-
-    #[test]
     fn update_all_then_each_core_once_ordered_by_its_first_system_with_its_systems() {
         let (_dir, ctx, _) = world();
         let mut cores = Cores::default();
@@ -329,10 +265,7 @@ mod tests {
 
         set(&started, 0, DownloadState::Failed("no network".to_owned()));
         cores.tick(&mut ctx);
-        assert_eq!(
-            value(&mut cores, &ctx, &MUPEN64PLUS_NEXT),
-            "Download failed · Retry"
-        );
+        assert_eq!(value(&mut cores, &ctx, &MUPEN64PLUS_NEXT), "Download failed");
         assert_eq!(cores.rows(&ctx)[row_of(&MUPEN64PLUS_NEXT)].verb, "Retry");
 
         cores.confirm(row_of(&MUPEN64PLUS_NEXT), &mut ctx);
@@ -347,10 +280,7 @@ mod tests {
         assert_eq!(value(&mut cores, &ctx, &MUPEN64PLUS_NEXT), "Downloaded");
         let rows = cores.rows(&ctx);
         assert_eq!(rows[row_of(&MUPEN64PLUS_NEXT)].verb, "Redownload");
-        assert_eq!(
-            rows[0].value.as_deref(),
-            Some("Redownloads the 2 installed Cores")
-        );
+        assert_eq!(rows[0].sub.as_deref(), Some("Redownloads the 2 installed Cores"));
     }
 
     #[test]
@@ -421,10 +351,7 @@ mod tests {
         install(&ctx, &PPSSPP);
         let mut cores = Cores::default();
         let rows = cores.rows(&ctx);
-        assert_eq!(
-            rows[0].value.as_deref(),
-            Some("Redownloads the 3 installed Cores")
-        );
+        assert_eq!(rows[0].sub.as_deref(), Some("Redownloads the 3 installed Cores"));
         assert_eq!((rows[0].verb, rows[0].inert), ("Update all", false));
 
         cores.confirm(0, &mut ctx);
@@ -463,7 +390,7 @@ mod tests {
         let (_dir, mut ctx, started) = world();
         let mut cores = Cores::default();
         let rows = cores.rows(&ctx);
-        assert_eq!(rows[0].value.as_deref(), Some("No Cores installed yet"));
+        assert_eq!(rows[0].sub.as_deref(), Some("No Cores installed yet"));
         assert!(rows[0].inert);
         cores.confirm(0, &mut ctx);
         assert!(names(&started).is_empty());
@@ -489,7 +416,7 @@ mod tests {
 
         ctx.start_download = Box::new(spawn_failing);
         cores.confirm(row_of(&MESEN), &mut ctx);
-        wait_for(&mut cores, &mut ctx, &MESEN, "Download failed · Retry");
+        wait_for(&mut cores, &mut ctx, &MESEN, "Download failed");
         assert!(!cores::is_installed(&ctx.data_dir, &MESEN));
     }
 
@@ -519,19 +446,15 @@ mod tests {
         act(&mut s, ctx, &[Action::Down]);
         assert_eq!(s.hints(), a("Download"));
 
-        let r = Cores::default().layout(&s.rows)[row_of(&BEETLE_PSX_HW)].0;
+        let r = super::super::row_rects(&s.rows)[row_of(&BSNES)].0;
         let click = Input::Pointer(Pointer::Click {
             x: r.x + 10.0,
             y: r.y + 10.0,
         });
         s.handle(click, ctx);
-        assert_eq!(s.row(), row_of(&BEETLE_PSX_HW));
+        assert_eq!(s.row(), row_of(&BSNES));
         s.handle(click, ctx);
-        assert_eq!(
-            names(&started),
-            ["Beetle PSX HW"],
-            "a click on the focused row confirms"
-        );
+        assert_eq!(names(&started), ["bsnes"], "a click on the focused row confirms");
         set(&started, 0, DownloadState::Failed("no network".to_owned()));
         s.tick(ctx);
         act(&mut s, ctx, &[Action::Up, Action::Down]);

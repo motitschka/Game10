@@ -8,17 +8,20 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use super::details::last_played_label;
-use crate::artwork::Art;
+use crate::artwork::{Art, Picture};
 use crate::ctx::Ctx;
-use crate::library::db::GameRow;
-use crate::scene::{Card, Frame, Scene};
+use crate::library::db::{GameRow, Shelf};
+use crate::scene::{Card, Frame, Scene, Seat};
 use crate::systems;
 use crate::ui::Rect;
 use crate::ui::anim::lerp;
 use crate::ui::bay::{self, NAVY, Palette, STEP, YELLOW, names, words};
 use crate::ui::cover::{self, ellipsize, fit_lines};
+use crate::ui::desk;
 use crate::ui::gfx::{Align, CoverLook, Gfx, Layer};
+use crate::ui::lcd::Lcd;
 use crate::ui::text::Weight;
+use crate::ui::text_entry::{self, FIELD_H, TextEntry, mask};
 use crate::ui::theme::Colour;
 
 /// The box about the chosen Game: its place on the 1080 design, and the space inside it.
@@ -45,6 +48,10 @@ pub enum Page {
     Systems,
     Console,
     Details,
+    /// A list or a grid at the left, with the shark beside it.
+    Desk,
+    /// The Pause Menu over a running Game, with the shark asleep.
+    Paused,
 }
 
 /// The scene behind the menus; a clone is the same one.
@@ -59,6 +66,13 @@ struct State {
     drawn: Option<Instant>,
     page: Option<Page>,
     since: f32,
+    /// What the handheld shows at the desk.
+    lcd: Option<Lcd>,
+    /// The handheld's own picture where there is no OpenGL, and what it shows.
+    flat: Option<(String, Picture)>,
+    /// Whether a panel lies over the right of the picture.
+    covered: bool,
+    look: Option<Palette>,
 }
 
 /// A screen's picture of the scene.
@@ -69,6 +83,8 @@ pub struct Moment {
     pub dt: f32,
     /// What the screen writes over the scene comes in while the shark is on its way.
     pub words: Layer,
+    /// Whether a panel lies over the right of the picture: what a screen says there isn't drawn.
+    pub covered: bool,
 }
 
 impl Behind {
@@ -91,12 +107,18 @@ impl Behind {
             .drawn
             .map_or(0.0, |then| (now - then).as_secs_f32().min(0.1));
         state.drawn = Some(now);
+        let opens = page == Page::Paused && state.page != Some(page);
         let is_new = state.scene.is_none();
         let scene = state.scene.get_or_insert_with(make);
         scene.set_still(!ctx.animate);
         scene.set_evening(ctx.evening);
         show(scene);
-        if is_new {
+        scene.sleep(page == Page::Paused);
+        if opens {
+            // Nobody has seen the scene while the Game ran.
+            scene.rest();
+            state.since = 0.0;
+        } else if is_new {
             scene.rest();
             state.since = f32::INFINITY;
         } else if state.page != Some(page) {
@@ -104,17 +126,91 @@ impl Behind {
         }
         state.page = Some(page);
         state.since += if ctx.animate { dt } else { f32::INFINITY };
+        let look = Palette::at(scene.evening());
+        state.look = Some(look);
         let come = ((state.since - WORDS_WAIT) / WORDS_TAKE).clamp(0.0, 1.0);
         Moment {
             frame: scene.step(dt),
-            look: Palette::at(scene.evening()),
+            look,
             dt,
+            covered: state.covered,
             words: Layer {
                 dx: 0.0,
                 dy: lerp(WORDS_RISE, 0.0, 1.0 - (1.0 - come).powi(3)),
                 opacity: come,
             },
         }
+    }
+
+    /// Moves the scene on to now, with the shark beside a list or a grid: `shown` on its handheld, and
+    /// its eyes on what is chosen there, whose middle is at `at` on the canvas.
+    pub fn desk(&self, ctx: &Ctx, shown: &Shown<'_>, at: (f32, f32)) -> Moment {
+        let is_new = match shown {
+            Shown::Game(_) => self.0.borrow_mut().lcd.take().is_some(),
+            Shown::Lcd(lcd) => {
+                let was = &mut self.0.borrow_mut().lcd;
+                let is_new = was.as_ref().is_some_and(|was| !lcd.goes_on_from(was));
+                *was = Some(lcd.clone());
+                is_new
+            }
+        };
+        self.step(
+            ctx,
+            Page::Desk,
+            // Home's islands without any covers, for the shark to stand on.
+            || Scene::new(vec![Vec::new(); Shelf::ALL.len()], ctx.evening, !ctx.animate),
+            |scene| {
+                scene.show_desk(shown.cover());
+                scene.watch(at.0 / crate::ui::W, at.1 / crate::ui::h());
+                if is_new && matches!(shown, Shown::Lcd(_)) {
+                    scene.nudge();
+                }
+            },
+        )
+    }
+
+    /// Moves the scene on to now, with the shark asleep beside the handheld that shows `lcd`.
+    pub fn paused(&self, ctx: &Ctx) -> Moment {
+        let seat = self.seat().unwrap_or(Seat::Shelf(0));
+        self.step(
+            ctx,
+            Page::Paused,
+            || Scene::new(vec![vec![LCD]], ctx.evening, !ctx.animate),
+            |scene| scene.show_details(seat, LCD),
+        )
+    }
+
+    /// The colours of what is over the scene, as of its last picture.
+    pub fn look(&self) -> Palette {
+        self.0.borrow().look.unwrap_or(Palette::at(0.0))
+    }
+
+    /// Draws `lcd` flat in `r`, painted anew only when it shows something else.
+    fn draw_flat(&self, gfx: &mut Gfx<'_>, lcd: &Lcd, r: Rect) {
+        let shows = format!("{lcd:?}");
+        let flat = &mut self.0.borrow_mut().flat;
+        if flat.as_ref().is_none_or(|(was, _)| *was != shows) {
+            let ((w, h), rgba) = lcd.paint(gfx);
+            *flat = Some((shows, Picture::new(w, h, rgba)));
+        }
+        if let Some((_, picture)) = flat {
+            gfx.draw_builtin_picture(picture, r);
+        }
+    }
+
+    /// Whether the shark is beside a list or a grid.
+    pub fn is_desk(&self) -> bool {
+        self.0.borrow().page == Some(Page::Desk)
+    }
+
+    /// From now on a panel lies over the right of the picture, or none does.
+    pub fn set_covered(&self, covered: bool) {
+        self.0.borrow_mut().covered = covered;
+    }
+
+    /// Where the shark is, for a page that it goes on to from here.
+    pub fn seat(&self) -> Option<Seat> {
+        self.0.borrow().scene.as_ref().map(Scene::seat)
     }
 
     /// The next screen stands where it is at once, without the shark jumping there.
@@ -128,11 +224,91 @@ impl Behind {
     }
 }
 
+/// What the handheld shows beside a list or a grid.
+pub enum Shown<'a> {
+    Game(&'a GameRow),
+    Lcd(Lcd),
+}
+
+impl Shown<'_> {
+    fn cover(&self) -> u64 {
+        match self {
+            Shown::Game(game) => game.id as u64,
+            Shown::Lcd(_) => LCD,
+        }
+    }
+}
+
+/// The number of the cover that is the handheld's own picture.
+const LCD: u64 = 1 << 62;
+
+/// Draws the scene of [`Behind::paused`] with `lcd` on the handheld.
+pub fn draw_paused(gfx: &mut Gfx<'_>, ctx: &Ctx, frame: &Frame, lcd: &Lcd) {
+    draw_scene(gfx, ctx, frame, |cover| (cover == LCD).then_some(Face::Lcd(lcd)));
+}
+
+/// Draws the scene of [`Behind::desk`].
+pub fn draw_desk(gfx: &mut Gfx<'_>, ctx: &Ctx, frame: &Frame, shown: &Shown<'_>) {
+    draw_scene(gfx, ctx, frame, |cover| match shown {
+        Shown::Game(game) if cover == game.id as u64 => Some(Face::Game(game)),
+        Shown::Lcd(lcd) if cover == LCD => Some(Face::Lcd(lcd)),
+        _ => None,
+    });
+}
+
+/// A picture in which something is typed.
+pub struct Typing<'a> {
+    pub title: &'a str,
+    pub shown: Shown<'a>,
+    /// What the empty field says.
+    pub placeholder: &'a str,
+    /// What is typed shows as dots.
+    pub masked: bool,
+    /// Under the field, at the left and at the right.
+    pub line: &'a str,
+    pub count: &'a str,
+    /// Why what was typed can't be taken, in place of the line.
+    pub error: Option<&'a str>,
+}
+
+/// Draws the scene with the shark beside a heading, `entry`'s field and its keyboard.
+pub fn draw_typing(gfx: &mut Gfx<'_>, ctx: &Ctx, entry: &mut TextEntry, typing: &Typing<'_>) {
+    const LINE_H: f32 = 36.0;
+    let at = (desk::LEFT + desk::WIDTH / 2.0, desk::TOP + 160.0);
+    let moment = ctx.behind.desk(ctx, &typing.shown, at);
+    draw_desk(gfx, ctx, &moment.frame, &typing.shown);
+    let look = moment.look;
+    gfx.with_layer(moment.words, |gfx| {
+        let y = desk::heading(gfx, look, typing.title, desk::WIDTH);
+        let field = Rect::new(desk::LEFT, y + 8.0, desk::WIDTH, FIELD_H);
+        if typing.masked {
+            let dots = mask(entry.text());
+            text_entry::draw_field(gfx, field, look, typing.placeholder, &dots, true);
+        } else {
+            entry.draw_field(gfx, field, look, typing.placeholder);
+        }
+        let y = field.y + field.h + 14.0;
+        if let Some(error) = typing.error {
+            desk::note(gfx, Rect { y, ..field }, desk::CHOSEN, error);
+        } else {
+            let style = words(26, Weight::SemiBold, look.ink);
+            let base = gfx.baseline(y, LINE_H, style);
+            let w = gfx.text(field.x + field.w, base, typing.count, style, Align::Right);
+            let room = field.w - w - if w > 0.0 { 40.0 } else { 0.0 };
+            let line = ellipsize(typing.line, room, |s| gfx.measure(s, style));
+            gfx.text(field.x, base, &line, style, Align::Left);
+        }
+        entry.draw_keyboard(gfx, look);
+    });
+}
+
 /// What a cover in the scene shows.
 pub enum Face<'a> {
     Game(&'a GameRow),
     /// A title over a line below it, for a card that isn't a Game's.
     Title(&'a str, String),
+    /// The handheld's own picture.
+    Lcd(&'a Lcd),
 }
 
 /// Draws the scene with its covers, whose numbers `face` knows; the ones it doesn't know are on their
@@ -147,7 +323,7 @@ pub fn draw_scene<'a>(gfx: &mut Gfx<'_>, ctx: &Ctx, frame: &Frame, face: impl Fn
             let face = face(card.cover)?;
             let art = match &face {
                 Face::Game(game) => ctx.artwork.cover(&ctx.library, game),
-                Face::Title(..) => Art::Placeholder,
+                Face::Title(..) | Face::Lcd(_) => Art::Placeholder,
             };
             Some((card, face, art))
         })
@@ -179,7 +355,8 @@ pub fn draw_scene<'a>(gfx: &mut Gfx<'_>, ctx: &Ctx, frame: &Frame, face: impl Fn
         );
         match (face, art) {
             (Face::Game(_), Art::Ready(picture)) => gfx.draw_picture(picture, r, 0.0),
-            (Face::Game(game), _) => cover::draw(gfx, r, game, art, false, false),
+            (Face::Game(game), _) => cover::draw_bay(gfx, r, game, art),
+            (Face::Lcd(lcd), _) => ctx.behind.draw_flat(gfx, lcd, r),
             (Face::Title(..), _) => {
                 gfx.fill_rect(r, YELLOW);
                 let style = words(28, Weight::Bold, NAVY);
@@ -201,6 +378,10 @@ fn dress(gfx: &mut Gfx<'_>, cover: u64, face: &Face, art: &Art) {
         return;
     }
     let (title, tag, colour) = match face {
+        Face::Lcd(lcd) => {
+            let look = CoverLook::Drawn(format!("{lcd:?}"));
+            return gfx.scene_cover(cover, look, |gfx| lcd.paint(gfx));
+        }
         Face::Game(game) => {
             let system = systems::by_id(&game.system);
             let colour = Colour::hex(system.map_or(0x5B6477, |s| s.colour));
@@ -318,6 +499,61 @@ pub fn covers_at(frame: &Frame, covers: &[u64]) -> Vec<(Rect, usize)> {
             Some((place(frame, card), i))
         })
         .collect()
+}
+
+/// How much of a side panel's height its head takes.
+pub const SIDE_HEAD: f32 = 204.0;
+
+/// Draws the head of the side panel `r`: `game`'s cover, its Display Title and `line`.
+pub fn side_head(gfx: &mut Gfx<'_>, ctx: &Ctx, look: Palette, r: Rect, game: &GameRow, line: &str) {
+    const PAD: f32 = 30.0;
+    let art = Rect::new(r.x + PAD + 4.0, r.y + PAD + 4.0, 96.0, 144.0);
+    gfx.fill_rect(art.inset(-8.0), look.ink);
+    gfx.fill_rect(art.inset(-4.0), bay::WHITE);
+    cover::draw_bay(gfx, art, game, &ctx.artwork.cover(&ctx.library, game));
+    let x = art.x + art.w + 30.0;
+    let room = r.x + r.w - PAD - x;
+    let style = names(40, look.ink);
+    let title = fit_lines(&game.title, room, 2, |s| gfx.measure(s, style));
+    let mut y = art.y + (art.h - title.len() as f32 * 46.0 - 40.0) / 2.0;
+    for text in title {
+        let base = gfx.baseline(y, 46.0, style);
+        gfx.text(x, base, &text, style, Align::Left);
+        y += 46.0;
+    }
+    let style = words(26, Weight::SemiBold, look.ink);
+    let line = ellipsize(line, room, |s| gfx.measure(s, style));
+    let base = gfx.baseline(y + 4.0, 36.0, style);
+    gfx.text(x, base, &line, style, Align::Left);
+}
+
+/// Draws the small box about the Game chosen in a grid: its Display Title, its System, and its
+/// Playtime if `playtime` says so.
+pub fn caption(gfx: &mut Gfx<'_>, look: Palette, game: &GameRow, playtime: bool) {
+    const CAPTION: (f32, f32) = (580.0, 142.0);
+    const PAD: f32 = 32.0;
+    let (w, h) = CAPTION;
+    let r = Rect::new(crate::ui::W - bay::MARGIN - w, crate::ui::h() - 116.0 - h, w, h);
+    bay::panel(gfx, r, STEP, look.ink, look.paper);
+    let room = w - 2.0 * PAD;
+    let size = 46.0 * (room / gfx.measure(&game.title, names(46, look.ink)).max(1.0)).min(1.0);
+    let style = names(size.max(32.0) as u16, look.ink);
+    let title = ellipsize(&game.title, room, |s| gfx.measure(s, style));
+    let y = gfx.baseline(r.y + 20.0, 58.0, style);
+    gfx.text(r.x + PAD, y, &title, style, Align::Left);
+    let Some(system) = systems::by_id(&game.system) else {
+        return;
+    };
+    let mut line = system.name.to_owned();
+    if playtime {
+        line = format!("{line}, {}", self::playtime(game.playtime_secs));
+    }
+    let style = words(26, Weight::SemiBold, look.ink);
+    let mut x = r.x + PAD;
+    x += bay::swatch(gfx, x, r.y + 98.0, Colour::hex(system.colour), look) + 12.0;
+    let y = gfx.baseline(r.y + 80.0, 36.0, style);
+    let line = ellipsize(&line, r.x + w - PAD - x, |s| gfx.measure(s, style));
+    gfx.text(x, y, &line, style, Align::Left);
 }
 
 /// Draws the box about `game`.

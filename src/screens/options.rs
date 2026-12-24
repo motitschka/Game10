@@ -1,14 +1,14 @@
-//! The Options Menu for one Game (FR-DET-3, FR-DET-4), after `screen_options` in
-//! `design/generate_mockups.py`: a panel on the right over the dimmed screen. With five Favorites
-//! already, adding a sixth shows a picker of them in the same panel (FR-HOME-6, US-6). Rename
-//! opens a wider panel with a text field and an on-screen keyboard (US-3): the menu stays one
-//! modal, so saving closes it like every other action. Loading a Save State shows a picker of
-//! the Game's slots in the same panel, each with its screenshot and time (FR-EMB-5), and starts
-//! the Game from the one chosen. Delete save data shows what the Game has in the same panel, and
-//! deletes the part chosen once a confirmation says so; the menu then shows what is left. Choose
-//! artwork opens the artwork picker over the menu, its own modal, which goes back to the menu when
-//! done. A Wii Game has a Controller row (FR-NEW-3), after `screen_options_wii`: its choice, the Wii
-//! Remote and Nunchuk or the Classic Controller, changes in place and is kept for the Game.
+//! The Options Menu for one Game (FR-DET-3, FR-DET-4): a panel at the right of the picture, after
+//! `options` in `design/panthalassa/32-checker-bay-screens.js`. With five Favorites already, adding a
+//! sixth shows a picker of them in the same panel (FR-HOME-6, US-6). Rename takes the whole picture,
+//! with a text field and an on-screen keyboard beside the shark (US-3): the menu stays one modal, so
+//! saving closes it like every other action. Loading a Save State shows the Game's slots in the same
+//! panel, each with its screenshot and time (FR-EMB-5), and starts the Game from the one chosen.
+//! Delete save data shows what the Game has in the same panel, and deletes the part chosen once a
+//! confirmation says so; the menu then shows what is left. Choose artwork opens the artwork picker
+//! over the menu, its own modal, which goes back to the menu when done. A Wii Game has a Controller
+//! row (FR-NEW-3): its choice, the Wii Remote and Nunchuk or the Classic Controller, changes in place
+//! and is kept for the Game.
 
 use std::cell::RefCell;
 use std::path::Path;
@@ -20,59 +20,46 @@ use crate::ctx::{self, Ctx, Play, Start};
 use crate::launch;
 use crate::library::db::GameRow;
 use crate::screens::artwork_picker::ArtworkPicker;
+use crate::screens::behind::{self, SIDE_HEAD, Shown, Typing};
 use crate::screens::confirm::Confirm;
 use crate::screens::message::Message;
 use crate::session::states::{self, InGameSave, Rgb, SLOTS, SaveData, StatePaths};
 use crate::session::{saves, sdl, switch_saves};
 use crate::systems::{self, Kind};
-use crate::ui::anim::{Eased, FADE_TAU, FOCUS_TAU};
-use crate::ui::cover::{self, ellipsize, playtime_label};
-use crate::ui::gfx::{Align, Gfx, Layer, TextStyle};
+use crate::ui::anim::{Eased, FADE_TAU};
+use crate::ui::bay::{self, Palette, STEP, WHITE};
+use crate::ui::cover;
+use crate::ui::desk::{self, Words};
+use crate::ui::gfx::{Gfx, Layer};
 use crate::ui::input::{Action, Input, InputKind, Pointer};
-use crate::ui::nav::{Hint, Screen, Transition};
-use crate::ui::text::Weight;
-use crate::ui::text_entry::{KEYBOARD_H, KEYBOARD_W, Outcome, TextEntry};
-use crate::ui::theme::{ACCENT, Colour, DIM, LINE, MUTED, STAR, SURFACE, SURFACE2, TEXT};
-use crate::ui::{self, H, Rect, W, hit};
+use crate::ui::nav::{Covers, Hint, Screen, Transition};
+use crate::ui::text_entry::{Outcome, TextEntry};
+use crate::ui::{Rect, hit};
 
 /// At most this many Favorites exist (FR-HOME-6).
 pub const MAX_FAVORITES: usize = 5;
 
-const PANEL_W: f32 = 600.0;
-const PANEL_X: f32 = W - PANEL_W;
-const ITEM_Y: f32 = 252.0;
-const ITEM_PITCH: f32 = 86.0;
-/// The rows sit closer when there are nine (a Wii Game's), so the last stays clear of the hint bar.
-const ITEM_PITCH_NINE: f32 = 80.0;
-const PICK_Y: f32 = 290.0;
-const PICK_PITCH: f32 = 112.0;
-/// The rename panel, centred above the hint bar.
-const RENAME_W: f32 = 1240.0;
-const RENAME_H: f32 = 768.0;
-const RENAME_X: f32 = (W - RENAME_W) / 2.0;
-/// The rename panel's top: 120 on a 1080 canvas, and as much lower as keeps it centred on a
-/// taller one (`ui::h`).
-fn rename_y() -> f32 {
-    120.0 + (ui::h() - H) / 2.0
-}
+/// The space inside the panel, at its sides and under its last row.
+const PAD: f32 = 30.0;
+const PAD_BELOW: f32 = 22.0;
+/// A row's height, and the least it is on a menu with so many that they'd reach the hint bar.
+const ITEM_H: f32 = 74.0;
+const PICK_H: f32 = 84.0;
+const SLOT_GAP: f32 = 14.0;
 
-/// The dim over the page and the side panel run the full height of the canvas (`ui::h`).
-fn dim_rect() -> Rect {
-    Rect::new(0.0, 0.0, W, ui::h())
-}
-fn panel_rect() -> Rect {
-    Rect::new(PANEL_X, 0.0, PANEL_W, ui::h())
+/// The panel for `rows` rows, each `row_h` tall or less, so that it ends above the hint bar; and how
+/// tall they are.
+fn panel_for(rows: usize, row_h: f32, at_desk: bool) -> (Rect, f32) {
+    let top = desk::side(0.0, at_desk).y;
+    let room = desk::hints_top() - 12.0 - top - SIDE_HEAD - PAD_BELOW;
+    let row_h = row_h.min((room / rows.max(1) as f32).floor());
+    let h = SIDE_HEAD + rows as f32 * row_h + PAD_BELOW;
+    (desk::side(h, at_desk), row_h)
 }
 
 /// The longest Display Title typing can make, in characters.
 pub const MAX_TITLE_CHARS: usize = 100;
 
-const SLOT_Y: f32 = 290.0;
-const SLOT_PITCH: f32 = 176.0;
-const SLOT_ROW_H: f32 = 160.0;
-/// A slot's screenshot, 4:3 like the Pause Menu's.
-const THUMB_W: f32 = 176.0;
-const THUMB_H: f32 = 132.0;
 const THUMB_KEYS: [&str; SLOTS] = ["options-slot-1", "options-slot-2", "options-slot-3"];
 /// The delete view's rows, in order.
 const DELETE_ROWS: [SaveData; 4] = [
@@ -123,7 +110,7 @@ impl Item {
         }
     }
 
-    /// Whether choosing it opens a further view, shown with a "›".
+    /// Whether choosing it opens a further view, shown with an arrow.
     fn opens_view(self) -> bool {
         matches!(
             self,
@@ -157,8 +144,8 @@ type ReadSlot = Option<(Slot, Option<Rgb>)>;
 pub struct OptionsMenu {
     /// How far the menu has come in, 0 to 1: the panel slides and fades in over the dimmed screen.
     appear: Eased,
-    /// Where the list's highlight bar is drawn, eased between rows; `None` before the first draw.
-    bar: Option<Eased>,
+    /// Where the panel was last drawn: a click outside it closes the menu.
+    panel: Rect,
     game: GameRow,
     /// "<System> · <Playtime> played".
     meta: String,
@@ -227,7 +214,7 @@ impl OptionsMenu {
         let short = system.map_or("?", |s| s.short);
         let meta = match game.playtime_secs {
             0 => short.to_owned(),
-            secs => format!("{short}  ·  {} played", playtime_label(secs)),
+            secs => format!("{short}, {} played", behind::playtime(secs)),
         };
         let embedded = system.is_some_and(|s| s.kind == Kind::Embedded);
         let wii = (game.system == "wii").then(|| {
@@ -280,7 +267,7 @@ impl OptionsMenu {
         };
         OptionsMenu {
             appear: Eased::new(0.0),
-            bar: None,
+            panel: desk::side(0.0, false),
             game,
             meta,
             items,
@@ -715,208 +702,151 @@ impl OptionsMenu {
         self.entry = None;
     }
 
-    fn draw_rename(&mut self, gfx: &mut Gfx<'_>) {
-        let rename_y = rename_y();
-        let panel = Rect::new(RENAME_X, rename_y, RENAME_W, RENAME_H);
-        gfx.fill_round_rect(panel, 20.0, SURFACE);
-        gfx.stroke_round_rect(panel, 20.0, 1.0, LINE);
-        let x = RENAME_X + (RENAME_W - KEYBOARD_W) / 2.0;
-        let heading = TextStyle::new(30, Weight::ExtraBold, TEXT);
-        gfx.text(x, rename_y + 72.0, "Rename", heading, Align::Left);
-        let meta = TextStyle::new(18, Weight::Medium, MUTED);
-        gfx.text(x, rename_y + 106.0, &self.meta, meta, Align::Left);
+    fn draw_rename(&mut self, gfx: &mut Gfx<'_>, ctx: &Ctx) {
         let Some(entry) = &mut self.entry else {
             return;
         };
-        let field = Rect::new(x, rename_y + 136.0, KEYBOARD_W, 88.0);
-        entry.draw_field(gfx, field, &self.cleaned);
-        let note = TextStyle::new(16, Weight::Medium, DIM);
-        let reset = format!("Leave empty to use “{}”. The file keeps its name.", self.cleaned);
-        let reset = ellipsize(&reset, KEYBOARD_W - 120.0, |s| gfx.measure(s, note));
-        gfx.text(x, rename_y + 256.0, &reset, note, Align::Left);
         let count = format!("{} / {MAX_TITLE_CHARS}", entry.text().chars().count());
-        gfx.text(x + KEYBOARD_W, rename_y + 256.0, &count, note, Align::Right);
-        let top = rename_y + RENAME_H - 48.0 - KEYBOARD_H;
-        entry.draw_keyboard(gfx, x, top);
+        let line = format!("Leave it empty for “{}”. The file keeps its name.", self.cleaned);
+        let typing = Typing {
+            title: "Rename",
+            shown: Shown::Game(&self.game),
+            placeholder: &self.cleaned,
+            masked: false,
+            line: &line,
+            count: &count,
+            error: None,
+        };
+        behind::draw_typing(gfx, ctx, entry, &typing);
     }
 
-    fn draw_list(&mut self, gfx: &mut Gfx<'_>, animate: bool) {
-        self.item_hits.clear();
-        let pitch = if self.items.len() <= 8 {
-            ITEM_PITCH
-        } else {
-            ITEM_PITCH_NINE
-        };
-        // The highlight glides between rows rather than jumping.
-        let target = ITEM_Y + self.item as f32 * pitch;
-        let bar = self.bar.get_or_insert_with(|| Eased::new(target));
-        bar.set(target);
-        let bar_y = bar.step(animate, FOCUS_TAU);
-        let row = Rect::new(PANEL_X + 24.0, bar_y, PANEL_W - 48.0, 72.0);
-        gfx.fill_round_rect(row, 14.0, SURFACE2);
-        gfx.fill_round_rect(Rect::new(row.x, bar_y + 16.0, 5.0, 40.0), 2.0, ACCENT);
+    /// Draws the panel with its head, for `rows` rows below it; returns the first one's place. The next
+    /// one is right under it.
+    fn draw_side(
+        &mut self,
+        gfx: &mut Gfx<'_>,
+        ctx: &Ctx,
+        (rows, row_h): (usize, f32),
+        line: &str,
+    ) -> (Rect, Palette) {
+        let look = ctx.behind.look();
+        let (panel, row_h) = panel_for(rows, row_h, ctx.behind.is_desk());
+        self.panel = panel;
+        bay::panel(gfx, panel, STEP, look.ink, look.paper);
+        behind::side_head(gfx, ctx, look, panel, &self.game, line);
+        let first = Rect::new(panel.x + PAD, panel.y + SIDE_HEAD, panel.w - 2.0 * PAD, row_h);
+        (first, look)
+    }
+
+    fn draw_list(&mut self, gfx: &mut Gfx<'_>, ctx: &Ctx) {
+        let line = self.meta.clone();
+        let (mut r, look) = self.draw_side(gfx, ctx, (self.items.len(), ITEM_H), &line);
         for (i, &item) in self.items.iter().enumerate() {
-            let y = ITEM_Y + i as f32 * pitch;
-            let r = Rect::new(PANEL_X + 24.0, y, PANEL_W - 48.0, 72.0);
-            let on = i == self.item;
             let enabled = self.enabled(item);
-            let (ink, icon_ink) = match item {
-                _ if !enabled => (DIM, DIM),
-                Item::Favorite if self.game.favorite => (TEXT, STAR),
-                _ => (TEXT, MUTED),
+            let note = self.item_note(item).unwrap_or_default();
+            let value = match item {
+                Item::LoadSaveState => format!("{} of {SLOTS}", self.filled()),
+                Item::Controller => self.wii.map_or_else(String::new, |wii| wii.label().to_owned()),
+                _ => String::new(),
             };
-            icon(gfx, item, PANEL_X + 62.0, y + 38.0, icon_ink);
-            let weight = if on { Weight::SemiBold } else { Weight::Medium };
-            let label = item.label(self.game.favorite);
-            gfx.text(
-                PANEL_X + 100.0,
-                y + 45.0,
-                label,
-                TextStyle::new(22, weight, ink),
-                Align::Left,
-            );
-            let side = if enabled { MUTED } else { DIM };
-            if item == Item::LoadSaveState {
-                let count = format!("{} of {SLOTS}", self.filled());
-                let style = TextStyle::new(18, Weight::Medium, side);
-                gfx.text(W - 76.0, y + 45.0, &count, style, Align::Right);
-            }
-            if let Some(why) = self.item_note(item) {
-                let style = TextStyle::new(18, Weight::Medium, side);
-                gfx.text(W - 76.0, y + 45.0, &why, style, Align::Right);
-            }
-            if item.opens_view() {
-                let arrow = TextStyle::new(26, Weight::SemiBold, side);
-                gfx.text(W - 48.0, y + 45.0, "›", arrow, Align::Right);
-            }
-            // The choice "‹ value ›", as a Settings choice row draws it.
-            if let (Item::Controller, Some(wii)) = (item, self.wii) {
-                let base = y + 36.0 + 9.0;
-                let arrow = TextStyle::new(26, Weight::SemiBold, ACCENT);
-                let value = TextStyle::new(20, Weight::SemiBold, TEXT);
-                gfx.text(W - 48.0, base, "›", arrow, Align::Right);
-                gfx.text(W - 78.0, base - 2.0, wii.label(), value, Align::Right);
-                let value_w = gfx.measure(wii.label(), value);
-                gfx.text(W - 78.0 - value_w - 8.0, base, "‹", arrow, Align::Right);
-            }
+            let row = Words {
+                name: item.label(self.game.favorite),
+                sub: &note,
+                value: &value,
+                steps: item == Item::Controller,
+                opens: item.opens_view(),
+                ..Words::default()
+            };
+            desk::faded(gfx, enabled, |gfx| row_at(gfx, r, look, i == self.item, row));
             self.item_hits.push((r, i));
+            r.y += r.h;
         }
     }
 
-    /// The slot picker, after the Pause Menu's Load view: each slot's screenshot, name and time,
-    /// the empty ones faded and never focused.
-    fn draw_load(&mut self, gfx: &mut Gfx<'_>) {
-        self.pick_hits.clear();
-        let heading = TextStyle::new(24, Weight::ExtraBold, TEXT);
-        gfx.text(PANEL_X + 48.0, 238.0, "Load save state", heading, Align::Left);
-        let sub = TextStyle::new(18, Weight::Medium, MUTED);
-        gfx.text(PANEL_X + 48.0, 268.0, "Choose a slot", sub, Align::Left);
+    /// The slot picker: each slot's screenshot, name and time, the empty ones faded and never focused.
+    fn draw_load(&mut self, gfx: &mut Gfx<'_>, ctx: &Ctx) {
+        let w = (desk::side(0.0, false).w - 2.0 * PAD - (SLOTS - 1) as f32 * SLOT_GAP) / SLOTS as f32;
+        let (first, look) = self.draw_side(gfx, ctx, (1, desk::slot_h(w)), "Start from which slot?");
         for (i, &filled) in self.filled.iter().enumerate() {
             // A filled slot not read yet shows no time or screenshot for now.
             let slot = self.slots.get(i).and_then(Option::as_ref);
-            let y = SLOT_Y + i as f32 * SLOT_PITCH;
-            let r = Rect::new(PANEL_X + 24.0, y, PANEL_W - 48.0, SLOT_ROW_H);
-            let fade = if filled { 1.0 } else { 0.4 };
-            if i == self.pick && filled {
-                gfx.fill_round_rect(r, 14.0, SURFACE2);
-                let bar_y = y + (SLOT_ROW_H - 40.0) / 2.0;
-                gfx.fill_round_rect(Rect::new(r.x, bar_y, 5.0, 40.0), 2.0, ACCENT);
-            }
-            let thumb = Rect::new(PANEL_X + 48.0, y + 14.0, THUMB_W, THUMB_H);
-            match slot {
-                Some(s) if s.has_thumb && gfx.draw_image(THUMB_KEYS[i], thumb) => {
-                    gfx.stroke_round_rect(thumb, 10.0, 2.0, LINE);
-                }
-                _ if filled => {
-                    gfx.fill_round_rect(thumb, 10.0, SURFACE2);
-                    gfx.stroke_round_rect(thumb, 10.0, 2.0, LINE);
-                }
-                _ => {
-                    gfx.fill_round_rect(thumb, 10.0, SURFACE2.alpha(fade));
-                    gfx.stroke_round_rect_dashed(thumb, 10.0, 2.0, 10.0, 8.0, LINE.alpha(fade));
-                }
-            }
-            let x = thumb.x + THUMB_W + 24.0;
-            let name = TextStyle::new(22, Weight::Bold, TEXT.alpha(fade));
-            gfx.text(x, y + 68.0, &format!("Slot {}", i + 1), name, Align::Left);
-            let when = match slot {
-                Some(s) => s.when.as_str(),
-                None if filled => "…",
-                None => "Empty",
+            let r = Rect {
+                x: first.x + i as f32 * (w + SLOT_GAP),
+                w,
+                ..first
             };
-            let style = TextStyle::new(18, Weight::Medium, MUTED.alpha(fade));
-            gfx.text(x, y + 100.0, when, style, Align::Left);
+            let when = match slot {
+                Some(slot) => slot.when.as_str(),
+                None if filled => "…",
+                None => "Nothing saved",
+            };
+            let image = slot.filter(|slot| slot.has_thumb).map(|_| THUMB_KEYS[i]);
+            let empty = if filled { "" } else { "Empty" };
+            let chosen = i == self.pick && filled;
+            desk::faded(gfx, filled, |gfx| {
+                desk::slot(gfx, r, look, chosen, i + 1, (image, empty, when));
+            });
             self.pick_hits.push((r, i));
         }
     }
 
     /// The delete view: what the Game has of each kind of save data, the kinds it has none of
     /// dimmed and never focused.
-    fn draw_delete(&mut self, gfx: &mut Gfx<'_>) {
-        self.pick_hits.clear();
-        let heading = TextStyle::new(24, Weight::ExtraBold, TEXT);
-        gfx.text(PANEL_X + 48.0, 238.0, "Delete save data", heading, Align::Left);
-        let sub = TextStyle::new(18, Weight::Medium, MUTED);
-        gfx.text(PANEL_X + 48.0, 268.0, "Choose what to delete", sub, Align::Left);
+    fn draw_delete(&mut self, gfx: &mut Gfx<'_>, ctx: &Ctx) {
+        let rows = (DELETE_ROWS.len(), PICK_H);
+        let (mut r, look) = self.draw_side(gfx, ctx, rows, "Delete which save data?");
         for (i, &what) in DELETE_ROWS.iter().enumerate() {
-            let y = PICK_Y + i as f32 * PICK_PITCH;
-            let r = Rect::new(PANEL_X + 24.0, y, PANEL_W - 48.0, 100.0);
             let has = self.has(what);
-            if i == self.pick && has {
-                gfx.fill_round_rect(r, 14.0, SURFACE2);
-                gfx.fill_round_rect(Rect::new(r.x, y + 30.0, 5.0, 40.0), 2.0, ACCENT);
-            }
-            let (ink, sub_ink) = if has { (TEXT, MUTED) } else { (DIM, DIM) };
-            let name = TextStyle::new(22, Weight::Bold, ink);
-            let label = delete_label(what);
-            match self.delete_sub(what) {
-                Some(line) => {
-                    gfx.text(PANEL_X + 48.0, y + 46.0, label, name, Align::Left);
-                    let style = TextStyle::new(18, Weight::Medium, sub_ink);
-                    gfx.text(PANEL_X + 48.0, y + 76.0, &line, style, Align::Left);
-                }
-                None => {
-                    gfx.text(PANEL_X + 48.0, y + 58.0, label, name, Align::Left);
-                }
-            }
+            let sub = self.delete_sub(what).unwrap_or_default();
+            let row = Words {
+                name: delete_label(what),
+                sub: &sub,
+                ..Words::default()
+            };
+            desk::faded(gfx, has, |gfx| row_at(gfx, r, look, has && i == self.pick, row));
             self.pick_hits.push((r, i));
+            r.y += r.h;
         }
     }
 
     fn draw_replace(&mut self, gfx: &mut Gfx<'_>, ctx: &Ctx) {
-        self.pick_hits.clear();
-        let heading = TextStyle::new(24, Weight::ExtraBold, TEXT);
-        gfx.text(PANEL_X + 48.0, 238.0, "Favorites are full", heading, Align::Left);
-        let sub = TextStyle::new(18, Weight::Medium, MUTED);
-        gfx.text(PANEL_X + 48.0, 268.0, "Choose one to replace", sub, Align::Left);
+        const ROW_H: f32 = 108.0;
+        let rows = (self.favorites.len(), ROW_H);
+        let line = format!("You have {MAX_FAVORITES} Favorites. Replace which?");
+        let (mut r, look) = self.draw_side(gfx, ctx, rows, &line);
         for (i, (game, present)) in self.favorites.iter().enumerate() {
-            let y = PICK_Y + i as f32 * PICK_PITCH;
-            let r = Rect::new(PANEL_X + 24.0, y, PANEL_W - 48.0, 100.0);
+            let on = desk::look_of(look, i == self.pick);
             if i == self.pick {
-                gfx.fill_round_rect(r, 14.0, SURFACE2);
-                gfx.fill_round_rect(Rect::new(r.x, y + 30.0, 5.0, 40.0), 2.0, ACCENT);
+                desk::plate(gfx, r, look, true);
             }
-            cover::draw(
-                gfx,
-                Rect::new(PANEL_X + 48.0, y + 8.0, 56.0, 84.0),
-                game,
-                &ctx.artwork.cover(&ctx.library, game),
-                false,
-                false,
-            );
-            let title = TextStyle::new(22, Weight::Bold, TEXT);
-            let label = ellipsize(&game.title, PANEL_W - 180.0, |s| gfx.measure(s, title));
-            gfx.text(PANEL_X + 128.0, y + 46.0, &label, title, Align::Left);
+            let art = Rect::new(r.x + 24.0, r.y + 12.0, (r.h - 24.0) / 1.5, r.h - 24.0);
+            gfx.fill_rect(art.inset(-3.0), WHITE);
+            cover::draw_bay(gfx, art, game, &ctx.artwork.cover(&ctx.library, game));
             let short = systems::by_id(&game.system).map_or("?", |s| s.short);
-            let line = if *present {
+            let sub = if *present {
                 short.to_owned()
             } else {
-                format!("{short}  ·  File not found")
+                format!("{short}, file not found")
             };
-            gfx.text(PANEL_X + 128.0, y + 76.0, &line, sub, Align::Left);
+            let row = Words {
+                name: &game.title,
+                sub: &sub,
+                ..Words::default()
+            };
+            let rest = Rect::new(r.x + 72.0, r.y, r.w - 72.0, r.h);
+            desk::row_words(gfx, rest, on, row);
             self.pick_hits.push((r, i));
+            r.y += r.h;
         }
     }
+}
+
+/// A row in the panel: it lies on a plate of its own only while it is chosen.
+fn row_at(gfx: &mut Gfx<'_>, r: Rect, look: Palette, chosen: bool, row: Words<'_>) {
+    if chosen {
+        desk::plate(gfx, r, look, true);
+    }
+    desk::row_words(gfx, r, desk::look_of(look, chosen), row);
 }
 
 /// Why a Game's In-game Save can't be deleted here.
@@ -1068,59 +998,6 @@ fn finish(done: Result<(), crate::library::db::DbError>, ctx: &mut Ctx) -> Trans
     Transition::Pop
 }
 
-/// A 24 px icon centred on (cx, cy), drawn rather than a text glyph (not every font covers them).
-fn icon(gfx: &mut Gfx<'_>, item: Item, cx: f32, cy: f32, c: Colour) {
-    match item {
-        Item::Favorite => super::details::star(gfx, cx, cy, 12.0, c),
-        Item::LoadSaveState => {
-            gfx.stroke_circle(cx, cy, 9.0, 2.5, c);
-            gfx.fill_polygon(
-                &[(cx - 13.0, cy - 6.0), (cx - 5.0, cy - 6.0), (cx - 9.0, cy + 1.0)],
-                c,
-            );
-        }
-        // To the start: a bar and a triangle pointing at it.
-        Item::StartFromPowerOn => {
-            gfx.fill_rect(Rect::new(cx - 10.0, cy - 9.0, 3.0, 18.0), c);
-            gfx.fill_polygon(&[(cx + 10.0, cy - 9.0), (cx + 10.0, cy + 9.0), (cx - 5.0, cy)], c);
-        }
-        // A bin: lid, handle and body.
-        Item::DeleteSaveData => {
-            gfx.line(cx - 11.0, cy - 6.0, cx + 11.0, cy - 6.0, 2.5, c);
-            gfx.fill_rect(Rect::new(cx - 4.0, cy - 11.0, 8.0, 3.0), c);
-            gfx.stroke_round_rect(Rect::new(cx - 8.0, cy - 3.0, 16.0, 14.0), 2.0, 2.5, c);
-        }
-        // A pad: its outline, a d-pad and a button.
-        Item::Controller => {
-            gfx.stroke_round_rect(Rect::new(cx - 13.0, cy - 8.0, 26.0, 16.0), 6.0, 2.5, c);
-            gfx.fill_rect(Rect::new(cx - 8.0, cy - 1.0, 7.0, 2.0), c);
-            gfx.fill_rect(Rect::new(cx - 5.5, cy - 3.5, 2.0, 7.0), c);
-            gfx.fill_circle(cx + 6.0, cy, 2.0, c);
-        }
-        Item::ChooseArtwork => {
-            gfx.stroke_round_rect(Rect::new(cx - 10.0, cy - 10.0, 20.0, 20.0), 3.0, 2.5, c);
-            gfx.fill_rect(Rect::new(cx - 5.0, cy - 5.0, 10.0, 10.0), c);
-        }
-        Item::Rename => {
-            gfx.line(cx - 7.0, cy + 7.0, cx + 8.0, cy - 8.0, 4.0, c);
-            gfx.fill_polygon(
-                &[(cx - 11.0, cy + 11.0), (cx - 9.0, cy + 4.0), (cx - 4.0, cy + 9.0)],
-                c,
-            );
-        }
-        Item::Hide => {
-            gfx.stroke_circle(cx, cy, 10.0, 2.5, c);
-            gfx.line(cx - 7.0, cy + 7.0, cx + 7.0, cy - 7.0, 2.5, c);
-        }
-        Item::ShowFile => {
-            gfx.stroke_round_rect(Rect::new(cx - 10.0, cy - 10.0, 20.0, 20.0), 3.0, 2.5, c);
-            for dy in [-3.0, 3.0] {
-                gfx.fill_rect(Rect::new(cx - 6.0, cy + dy - 1.0, 12.0, 2.0), c);
-            }
-        }
-    }
-}
-
 impl Screen for OptionsMenu {
     fn title(&self) -> &str {
         &self.game.title
@@ -1128,6 +1005,13 @@ impl Screen for OptionsMenu {
 
     fn is_modal(&self) -> bool {
         true
+    }
+
+    fn covers(&self) -> Covers {
+        match self.view {
+            View::Rename => Covers::All,
+            _ => Covers::Side,
+        }
     }
 
     fn handle(&mut self, input: Input, ctx: &mut Ctx) -> Transition {
@@ -1148,8 +1032,9 @@ impl Screen for OptionsMenu {
                 self.change_controller(ctx)
             }
             Input::Action(Action::Back) | Input::Pointer(Pointer::Back) if list => return Transition::Pop,
-            Input::Action(Action::Up) => self.move_pick(-1),
-            Input::Action(Action::Down) => self.move_pick(1),
+            // The slots are next to each other, everything else is a list.
+            Input::Action(Action::Up | Action::Left) => self.move_pick(-1),
+            Input::Action(Action::Down | Action::Right) => self.move_pick(1),
             Input::Action(Action::Confirm) => return self.pick_at(self.pick, ctx),
             Input::Action(Action::Back) | Input::Pointer(Pointer::Back) => self.back_to_list(),
             Input::Pointer(Pointer::Move { x, y }) => {
@@ -1159,7 +1044,7 @@ impl Screen for OptionsMenu {
                     self.pick = i;
                 }
             }
-            Input::Pointer(Pointer::Click { x, .. }) if x < PANEL_X => {
+            Input::Pointer(Pointer::Click { x, y }) if !self.panel.contains(x, y) => {
                 return if list { Transition::Pop } else { Transition::None };
             }
             Input::Pointer(Pointer::Click { x, y }) => {
@@ -1191,13 +1076,22 @@ impl Screen for OptionsMenu {
         }
         self.appear.set(1.0);
         let t = self.appear.step(ctx.animate, FADE_TAU);
-        gfx.fill_rect(dim_rect(), Colour::hex(0x000000).alpha(0.62 * t));
+        self.item_hits.clear();
+        self.pick_hits.clear();
+        if self.view == View::Rename {
+            return self.draw_rename(gfx, ctx);
+        }
         let layer = Layer {
             dx: (1.0 - t) * SLIDE_IN,
             dy: 0.0,
             opacity: t,
         };
-        gfx.with_layer(layer, |gfx| self.draw_panel(gfx, ctx));
+        gfx.with_layer(layer, |gfx| match self.view {
+            View::Load => self.draw_load(gfx, ctx),
+            View::Delete => self.draw_delete(gfx, ctx),
+            View::Replace => self.draw_replace(gfx, ctx),
+            View::List | View::Rename => self.draw_list(gfx, ctx),
+        });
     }
 
     fn hints(&self) -> Vec<Hint> {
@@ -1213,49 +1107,6 @@ impl Screen for OptionsMenu {
 const SLIDE_IN: f32 = 72.0;
 
 impl OptionsMenu {
-    /// Everything but the dimmed screen behind: the panel and what the current view shows in it.
-    fn draw_panel(&mut self, gfx: &mut Gfx<'_>, ctx: &Ctx) {
-        if self.view == View::Rename {
-            self.item_hits.clear();
-            return self.draw_rename(gfx);
-        }
-        let panel = panel_rect();
-        gfx.fill_rect(panel, SURFACE);
-        gfx.fill_rect(Rect { w: 1.0, ..panel }, LINE);
-        cover::draw(
-            gfx,
-            Rect::new(PANEL_X + 48.0, 64.0, 96.0, 144.0),
-            &self.game,
-            &ctx.artwork.cover(&ctx.library, &self.game),
-            false,
-            false,
-        );
-        let title = TextStyle::new(28, Weight::ExtraBold, TEXT);
-        let label = ellipsize(&self.game.title, PANEL_W - 216.0, |s| gfx.measure(s, title));
-        gfx.text(PANEL_X + 168.0, 118.0, &label, title, Align::Left);
-        let meta = TextStyle::new(18, Weight::Medium, MUTED);
-        gfx.text(PANEL_X + 168.0, 152.0, &self.meta, meta, Align::Left);
-        match self.view {
-            View::List => {
-                self.pick_hits.clear();
-                self.draw_list(gfx, ctx.animate);
-            }
-            View::Replace => {
-                self.item_hits.clear();
-                self.draw_replace(gfx, ctx);
-            }
-            View::Rename => {}
-            View::Load => {
-                self.item_hits.clear();
-                self.draw_load(gfx);
-            }
-            View::Delete => {
-                self.item_hits.clear();
-                self.draw_delete(gfx);
-            }
-        }
-    }
-
     fn hints_for_view(&self) -> Vec<Hint> {
         match self.view {
             View::List if self.focused() == Item::Controller => vec![
@@ -1287,6 +1138,9 @@ impl OptionsMenu {
 mod tests {
     use std::fs;
     use std::path::PathBuf;
+
+    /// Where the panel is in the tests that click on it.
+    const PANEL: Rect = Rect::new(1170.0, 126.0, 690.0, 860.0);
 
     use super::*;
     use crate::library::FoundGame;
@@ -1462,9 +1316,10 @@ mod tests {
     fn a_click_on_a_favorite_in_the_picker_replaces_it() {
         let (_dir, mut ctx, games, mut menu) = five_favorites();
         act(&mut menu, &mut ctx, Action::Confirm);
-        menu.pick_hits = vec![(Rect::new(PANEL_X, 400.0, 100.0, 100.0), 4)];
+        menu.panel = PANEL;
+        menu.pick_hits = vec![(Rect::new(PANEL.x, 400.0, 100.0, 100.0), 4)];
         let at = Input::Pointer(Pointer::Click {
-            x: PANEL_X + 10.0,
+            x: PANEL.x + 10.0,
             y: 410.0,
         });
         assert!(matches!(menu.handle(at, &mut ctx), Transition::Pop));
@@ -1537,17 +1392,18 @@ mod tests {
         act(&mut menu, &mut ctx, Action::Up);
         assert_eq!(menu.focused(), Favorite, "and stops at the ends");
 
-        menu.item_hits = vec![(Rect::new(PANEL_X, 300.0, 100.0, 50.0), 1)];
+        menu.panel = PANEL;
+        menu.item_hits = vec![(Rect::new(PANEL.x, 300.0, 100.0, 50.0), 1)];
         menu.handle(
             Input::Pointer(Pointer::Move {
-                x: PANEL_X + 1.0,
+                x: PANEL.x + 1.0,
                 y: 301.0,
             }),
             &mut ctx,
         );
         assert_eq!(menu.focused(), Favorite, "nor does the pointer focus them");
         let click = Input::Pointer(Pointer::Click {
-            x: PANEL_X + 1.0,
+            x: PANEL.x + 1.0,
             y: 301.0,
         });
         assert!(matches!(menu.handle(click, &mut ctx), Transition::None));
@@ -1664,9 +1520,10 @@ mod tests {
         let (_dir, mut ctx, games) = world(1);
         let mut menu = OptionsMenu::new(games[0].clone(), &ctx);
         assert!(!menu.enabled(Item::LoadSaveState));
-        menu.item_hits = vec![(Rect::new(PANEL_X, 338.0, 100.0, 72.0), 1)];
+        menu.panel = PANEL;
+        menu.item_hits = vec![(Rect::new(PANEL.x, 338.0, 100.0, 72.0), 1)];
         assert!(matches!(
-            click(&mut menu, &mut ctx, (PANEL_X + 1.0, 340.0)),
+            click(&mut menu, &mut ctx, (PANEL.x + 1.0, 340.0)),
             Transition::None
         ));
         assert_eq!(menu.view(), View::List, "no slot picker opens");
@@ -1712,8 +1569,9 @@ mod tests {
         assert_eq!(menu.picked(), 0);
 
         // The empty slot takes neither the pointer's focus nor a click.
-        menu.pick_hits = vec![(Rect::new(PANEL_X, 466.0, 100.0, 160.0), 1)];
-        let at = (PANEL_X + 1.0, 470.0);
+        menu.panel = PANEL;
+        menu.pick_hits = vec![(Rect::new(PANEL.x, 466.0, 100.0, 160.0), 1)];
+        let at = (PANEL.x + 1.0, 470.0);
         menu.handle(Input::Pointer(Pointer::Move { x: at.0, y: at.1 }), &mut ctx);
         assert_eq!(menu.picked(), 0);
         assert!(matches!(click(&mut menu, &mut ctx, at), Transition::None));
@@ -1753,9 +1611,10 @@ mod tests {
         let mut menu = OptionsMenu::new(games[0].clone(), &ctx);
         act(&mut menu, &mut ctx, Action::Down);
         act(&mut menu, &mut ctx, Action::Confirm);
-        menu.pick_hits = vec![(Rect::new(PANEL_X, 466.0, 100.0, 160.0), 1)];
+        menu.panel = PANEL;
+        menu.pick_hits = vec![(Rect::new(PANEL.x, 466.0, 100.0, 160.0), 1)];
         assert!(matches!(
-            click(&mut menu, &mut ctx, (PANEL_X + 1.0, 470.0)),
+            click(&mut menu, &mut ctx, (PANEL.x + 1.0, 470.0)),
             Transition::Pop
         ));
         assert_eq!(ctx.play.take(), Some(want));
@@ -1924,8 +1783,9 @@ mod tests {
         assert_eq!(menu.picked(), 3, "the In-game Save is skipped");
 
         // Neither the pointer nor a click takes the dimmed row.
-        menu.pick_hits = vec![(Rect::new(PANEL_X, 514.0, 100.0, 100.0), 2)];
-        let at = (PANEL_X + 1.0, 520.0);
+        menu.panel = PANEL;
+        menu.pick_hits = vec![(Rect::new(PANEL.x, 514.0, 100.0, 100.0), 2)];
+        let at = (PANEL.x + 1.0, 520.0);
         menu.handle(Input::Pointer(Pointer::Move { x: at.0, y: at.1 }), &mut ctx);
         assert_eq!(menu.picked(), 3);
         assert!(matches!(click(&mut menu, &mut ctx, at), Transition::None));
@@ -2286,8 +2146,9 @@ mod tests {
         ctx.scan_all(0).unwrap();
         let game = ctx.library.system_games("ps3", SortOrder::AZ).unwrap().remove(0);
         let mut menu = OptionsMenu::new(game, &ctx);
-        let at = (PANEL_X + 10.0, 600.0);
-        menu.item_hits = vec![(Rect::new(PANEL_X, 590.0, 100.0, 50.0), menu.items().len() - 1)];
+        let at = (PANEL.x + 10.0, 600.0);
+        menu.panel = PANEL;
+        menu.item_hits = vec![(Rect::new(PANEL.x, 590.0, 100.0, 50.0), menu.items().len() - 1)];
         menu.handle(Input::Pointer(Pointer::Click { x: at.0, y: at.1 }), &mut ctx);
         assert_eq!(ctx.show_file_request, Some(folder));
     }
@@ -2299,7 +2160,7 @@ mod tests {
         let revision = ctx.revision;
         assert!(matches!(act(&mut menu, &mut ctx, Action::Back), Transition::Pop));
         let outside = Input::Pointer(Pointer::Click {
-            x: PANEL_X - 1.0,
+            x: PANEL.x - 1.0,
             y: 10.0,
         });
         assert!(matches!(menu.handle(outside, &mut ctx), Transition::Pop));
@@ -2558,14 +2419,14 @@ mod tests {
     }
 
     #[test]
-    fn on_a_taller_canvas_the_panel_runs_the_full_height_and_rename_stays_centred() {
-        assert_eq!(rename_y(), 120.0);
-        assert_eq!(panel_rect(), Rect::new(PANEL_X, 0.0, PANEL_W, 1080.0));
-        ui::with_h(1200.0, || {
-            assert_eq!(rename_y(), 180.0);
-            assert_eq!(dim_rect(), Rect::new(0.0, 0.0, W, 1200.0));
-            assert_eq!(panel_rect(), Rect::new(PANEL_X, 0.0, PANEL_W, 1200.0));
-        });
+    fn the_panel_ends_above_the_hint_bar_with_any_number_of_rows() {
+        for at_desk in [false, true] {
+            for (rows, row_h) in [(4, PICK_H), (8, ITEM_H), (9, ITEM_H), (5, 108.0)] {
+                let (panel, got) = panel_for(rows, row_h, at_desk);
+                assert!(panel.y + panel.h < desk::hints_top(), "{rows} rows");
+                assert!(got > 60.0 && got <= row_h, "{rows} rows of {got}");
+            }
+        }
     }
 
     /// A Games Root whose `switch/` holds `files`, in title order, with made-up keys when `keys`.

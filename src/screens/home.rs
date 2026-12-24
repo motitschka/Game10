@@ -10,14 +10,17 @@ use super::behind::{
 use super::details::DetailsPage;
 use super::game_grid::GameGrid;
 use super::options::OptionsMenu;
+use super::settings::library::rescan;
 use crate::ctx::Ctx;
 use crate::library::db::{GameRow, SHELF_SIZE, Shelf};
 use crate::scene::{Scene, Seat};
 use crate::ui::anim::Eased;
 use crate::ui::bay::{self, NAVY, Palette, STEP, YELLOW, words};
 use crate::ui::cover::fit_lines;
+use crate::ui::desk;
 use crate::ui::gfx::{Align, Gfx};
 use crate::ui::input::{Action, Input, Pointer, glyph_label};
+use crate::ui::lcd::{Icon, Lcd};
 use crate::ui::nav::{Hint, Screen, Transition};
 use crate::ui::scroll::Notches;
 use crate::ui::text::Weight;
@@ -162,7 +165,14 @@ enum Target {
     Item(usize),
     /// A Shelf's name.
     Shelf(usize),
+    /// A button of the empty library.
+    Button(usize),
 }
+
+/// The buttons of the empty library.
+const LOOK_AGAIN: usize = 0;
+const SHOW_FOLDERS: usize = 1;
+const BUTTONS: [&str; 2] = ["Look again", "Show the folders"];
 
 pub struct Home {
     /// The Shelves shown, in `Ctx::home_shelves`' order as last seen.
@@ -184,9 +194,12 @@ pub struct Home {
     /// How chosen each Shelf's name looks, from 0 to 1.
     chosen: [Eased; SHELVES],
     jolt: Jolt,
-    /// The colours it was last drawn in.
-    look: Palette,
     hits: Vec<(Rect, Target)>,
+    /// The library has no Games, hidden ones included: Home says where to put them (FR-HOME-5).
+    is_empty: bool,
+    /// The chosen button of the empty library, and what looking again came to.
+    button: usize,
+    looked: Option<&'static str>,
 }
 
 impl Default for Home {
@@ -217,8 +230,10 @@ impl Home {
             at_the_end: false,
             chosen: std::array::from_fn(|_| Eased::new(0.0)),
             jolt: Jolt::REST,
-            look: Palette::at(0.0),
             hits: Vec::new(),
+            is_empty: false,
+            button: LOOK_AGAIN,
+            looked: None,
         }
     }
 
@@ -291,6 +306,12 @@ impl Home {
             row.total = total;
         }
         self.revision = Some(ctx.revision);
+        // A library that can't be read isn't an empty one.
+        self.is_empty = ctx.library.game_count().is_ok_and(|n| n == 0)
+            && ctx.library.hidden_games().is_ok_and(|games| games.is_empty());
+        if !self.is_empty {
+            (self.button, self.looked) = (LOOK_AGAIN, None);
+        }
         if !self.opened && self.shelves.iter().any(|row| !row.games.is_empty()) {
             self.opened = true;
             self.open_on_games();
@@ -365,6 +386,7 @@ impl Home {
                 self.focus.cols[self.focus.shelf] = c.min(last);
             }
             Target::Shelf(s) => self.focus.shelf = s.min(self.shelves.len() - 1),
+            Target::Button(_) => {}
         }
         if self.focus == before {
             return true;
@@ -372,7 +394,7 @@ impl Home {
         let way = |new: usize, old: usize| (new as i32 - old as i32).signum();
         let (x, y) = match target {
             Target::Item(_) => (way(self.focus.col(), before.col()), 0),
-            Target::Shelf(_) => (0, way(self.focus.shelf, before.shelf)),
+            _ => (0, way(self.focus.shelf, before.shelf)),
         };
         self.moved(x, y);
         false
@@ -403,6 +425,59 @@ impl Home {
         }
     }
 
+    /// What the buttons of the empty library do.
+    fn press(&mut self, button: usize, ctx: &mut Ctx) {
+        self.button = button;
+        if button == SHOW_FOLDERS {
+            ctx.show_file_request = Some(ctx.games_root.clone());
+            return;
+        }
+        rescan(ctx);
+        self.reload_if_changed(ctx);
+        self.looked = self.is_empty.then_some("Still no Games there.");
+    }
+
+    fn handle_empty(&mut self, input: Input, ctx: &mut Ctx) -> Transition {
+        match input {
+            Input::Action(Action::Confirm) => self.press(self.button, ctx),
+            Input::Action(Action::Left) => self.button = LOOK_AGAIN,
+            Input::Action(Action::Right) => self.button = SHOW_FOLDERS,
+            Input::Pointer(Pointer::Click { x, y }) => {
+                if let Some(Target::Button(i)) = hit(&self.hits, x, y) {
+                    self.press(i, ctx);
+                }
+            }
+            _ => {}
+        }
+        Transition::None
+    }
+
+    /// Says where Games go, with the folder on the handheld.
+    fn draw_empty(&mut self, gfx: &mut Gfx<'_>, ctx: &Ctx) {
+        let root = tilde(&ctx.games_root, dirs::home_dir().as_deref());
+        let shown = behind::Shown::Lcd(Lcd::icon(Icon::Folder, &root, ""));
+        let at = self.hits.iter().find(|(_, t)| *t == Target::Button(self.button));
+        let at = at.map_or((bay::MARGIN, desk::TOP), |(r, _)| (r.x + r.w / 2.0, r.y));
+        let moment = ctx.behind.desk(ctx, &shown, at);
+        behind::draw_desk(gfx, ctx, &moment.frame, &shown);
+        self.hits.clear();
+        gfx.with_layer(moment.words, |gfx| {
+            let look = moment.look;
+            let y = desk::heading(gfx, look, "No Games yet", desk::WIDTH);
+            let text = format!(
+                "Every System has its own folder in {root}. Put your Games in there, then let Panthalassa look again."
+            );
+            let left = (bay::MARGIN, y);
+            let y = desk::lines(gfx, left, desk::WIDTH, 3, desk::lead(look), &text) + 34.0;
+            let places = desk::buttons(gfx, (bay::MARGIN, y), look, &BUTTONS, self.button, 0.0);
+            self.hits = places.into_iter().zip((0..).map(Target::Button)).collect();
+            if let Some(looked) = self.looked {
+                let below = (bay::MARGIN, y + desk::BUTTON_H + 26.0);
+                desk::lines(gfx, below, desk::WIDTH, 1, desk::lead(look), looked);
+            }
+        });
+    }
+
     /// Moves the scene on to now and to what has focus.
     fn step_scene(&mut self, ctx: &Ctx) -> Moment {
         let covers: Vec<Vec<u64>> = self.shelves.iter().map(ShelfRow::covers).collect();
@@ -420,7 +495,6 @@ impl Home {
             .behind
             .step(ctx, Page::Home, make, |scene| scene.show(&covers, shelf, cols));
         self.jolt.step(ctx, moment.dt);
-        self.look = moment.look;
         moment
     }
 
@@ -536,6 +610,9 @@ impl Screen for Home {
 
     fn handle(&mut self, input: Input, ctx: &mut Ctx) -> Transition {
         self.sync(ctx);
+        if self.is_empty {
+            return self.handle_empty(input, ctx);
+        }
         match input {
             Input::Action(Action::Confirm) => self.confirm(ctx),
             Input::Action(Action::Options) => self.options(ctx),
@@ -572,14 +649,23 @@ impl Screen for Home {
 
     fn draw(&mut self, gfx: &mut Gfx<'_>, ctx: &Ctx) {
         self.sync(ctx);
+        if self.is_empty {
+            return self.draw_empty(gfx, ctx);
+        }
         let Moment {
-            frame, look, words, ..
+            frame,
+            look,
+            words,
+            covered,
+            ..
         } = self.step_scene(ctx);
         behind::draw_scene(gfx, ctx, &frame, |cover| self.face(cover));
         self.hits.clear();
         gfx.with_layer(words, |gfx| {
             self.draw_names(gfx, ctx, look);
-            self.draw_box(gfx, ctx, look);
+            if !covered {
+                self.draw_box(gfx, ctx, look);
+            }
         });
         let covers = self.row().covers();
         for (r, c) in behind::covers_at(&frame, &covers) {
@@ -590,6 +676,9 @@ impl Screen for Home {
     /// Goes along the Shelf, a Game a notch, and stops at its ends (FR-HOME-8).
     fn side_wheel(&mut self, dx: f32, _x: f32, _y: f32, ctx: &mut Ctx) {
         self.sync(ctx);
+        if self.is_empty {
+            return;
+        }
         let notches = self.side_notches.turn(dx);
         let dir = if notches > 0 { Action::Right } else { Action::Left };
         for _ in 0..notches.abs() {
@@ -597,12 +686,11 @@ impl Screen for Home {
         }
     }
 
-    fn bay(&self) -> Option<Palette> {
-        Some(self.look)
-    }
-
     fn hints(&self) -> Vec<Hint> {
         const SEE_ALL: Hint = Hint::new(&[Action::Sort], "See all");
+        if self.is_empty {
+            return vec![Hint::new(&[Action::Confirm], "Choose")];
+        }
         match self.item() {
             Item::Game(_) => vec![
                 Hint::new(&[Action::Confirm], "Details"),
@@ -1152,6 +1240,7 @@ mod tests {
         for row in &mut home.shelves {
             row.games = rows(1..=20);
         }
+        home.is_empty = false;
         assert_eq!(home.shelves.len(), 4);
         home
     }
@@ -1241,6 +1330,7 @@ mod tests {
             for row in &mut home.shelves {
                 row.games = rows(1..=20);
             }
+            home.is_empty = false;
             let n = order.len();
             let mut visited = vec![home.focus.shelf];
             for _ in 0..4 {
@@ -1381,7 +1471,11 @@ mod tests {
         assert_eq!(home.focus.shelf, recently_added);
         assert!(home.behind.with(|_| ()).is_none(), "at once, without a jump");
 
+        // Only a hidden Game at first: the Shelves show, all of them empty.
         let mut ctx = Ctx::empty();
+        ctx.library.sync_system("snes", &[found(9)], 0).unwrap();
+        let hidden = ids(&ctx, SortOrder::AZ)[0];
+        ctx.library.set_hidden(hidden, true).unwrap();
         let mut home = opened(&mut ctx);
         home.handle(Input::Action(Action::Down), &mut ctx);
         assert_eq!(home.focus.shelf, 1, "the player moved before the Games came");
@@ -1390,5 +1484,31 @@ mod tests {
         home.handle(nothing, &mut ctx);
         assert_eq!(home.shelves[recently_added].games.len(), 3, "reloaded");
         assert_eq!(home.focus.shelf, 1, "no jump");
+    }
+
+    /// FR-HOME-5: with no Games at all, Home says where they go. Looking again finds new ones, and
+    /// the other button shows the Games Root in the file manager.
+    #[test]
+    fn an_empty_library_says_where_games_go_and_looks_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut ctx = Ctx::empty();
+        ctx.games_root = dir.path().to_owned();
+        let mut home = opened(&mut ctx);
+        assert_eq!(home.hints(), [Hint::new(&[Action::Confirm], "Choose")]);
+
+        home.handle(Input::Action(Action::Confirm), &mut ctx);
+        assert_eq!(home.looked, Some("Still no Games there."));
+
+        home.handle(Input::Action(Action::Right), &mut ctx);
+        home.handle(Input::Action(Action::Confirm), &mut ctx);
+        assert_eq!(ctx.show_file_request.take().as_deref(), Some(dir.path()));
+
+        std::fs::create_dir(dir.path().join("snes")).unwrap();
+        std::fs::write(dir.path().join("snes/Tide Runner.sfc"), "").unwrap();
+        home.hits = vec![(Rect::new(0.0, 0.0, 50.0, 50.0), Target::Button(LOOK_AGAIN))];
+        home.handle(Input::Pointer(Pointer::Click { x: 9.0, y: 9.0 }), &mut ctx);
+        assert!(!home.is_empty);
+        assert_eq!(home.row().games[0].title, "Tide Runner");
+        assert_eq!(home.focus.shelf, 2, "on Recently added");
     }
 }

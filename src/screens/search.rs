@@ -1,50 +1,36 @@
-//! The Search screen (US-21, FR-SRCH-1–3): the top bar's pill grown into a field, and the visible
-//! Games whose Display Title matches it as a grid of covers with System badges, after
-//! `search_topbar`, `search_results` and `screen_search*` in `design/generate_mockups.py`.
+//! The Search screen (US-21, FR-SRCH-1–3): a field, and the visible Games whose Display Title matches
+//! it as a grid of covers with their Systems' tags, beside the shark with the chosen one on its
+//! handheld, after `design/panthalassa/32-checker-bay-screens.js`.
 
+use super::behind::{self, Shown};
 use super::details::DetailsPage;
-use super::game_grid::{is_page_key, page, refocus, rows_shown, step};
+use super::game_grid::{draw_cover, is_page_key, page, refocus, rows_shown, step};
 use super::options::OptionsMenu;
 use crate::ctx::Ctx;
 use crate::library::db::GameRow;
-use crate::systems;
-use crate::ui::cover::{self, RING_REACH};
-use crate::ui::gfx::{Align, Gfx, TextStyle};
+use crate::ui::bay::Palette;
+use crate::ui::cover;
+use crate::ui::desk::{self, LEFT, TOP, WIDTH};
+use crate::ui::gfx::Gfx;
 use crate::ui::grid::Grid;
 use crate::ui::input::{Action, Input, InputKind, Pointer};
+use crate::ui::lcd::{Icon, Lcd};
 use crate::ui::nav::{Entry, Hint, Screen, Transition};
-use crate::ui::text::Weight;
-use crate::ui::text_entry::{KEYBOARD_H, KEYBOARD_W, Outcome, TextEntry};
-use crate::ui::theme::{ACCENT, BG, LINE, MUTED, SURFACE, TEXT};
-use crate::ui::{self, H, M, Rect, W, chrome, hit, scroll};
+use crate::ui::text_entry::{FIELD_H, Outcome, TextEntry, draw_field, keyboard_top};
+use crate::ui::{self, Rect, W, hit, scroll};
 
-/// The field, where the top bar's pill is on other screens.
-const FIELD: Rect = Rect::new(M + 300.0, 40.0, W - M - 174.0 - (M + 300.0), 56.0);
-/// Where the query starts, right of the magnifier.
-const QUERY_X: f32 = FIELD.x + 62.0;
+const FIELD: Rect = Rect::new(LEFT, TOP + 86.0, WIDTH, FIELD_H);
 /// The most characters a query can have.
 const MAX_QUERY_CHARS: usize = 100;
 
-/// The count line and the grid below it, sized like a Console Page's.
-const COUNT_Y: f32 = 160.0;
-const TOP: f32 = 196.0;
-/// Where the grid ends without the on-screen keyboard: the hint bar, which follows the bottom of
-/// the canvas (`ui::h`).
+/// The count line and the grid below it.
+const COUNT_Y: f32 = FIELD.y + FIELD.h + 14.0;
+const GRID_TOP: f32 = COUNT_Y + 62.0;
+/// How far a chosen cover reaches out of its place.
+const REACH: f32 = 20.0;
+/// Where the grid ends without the on-screen keyboard: at the bottom of the canvas (`ui::h`).
 fn view_bottom() -> f32 {
-    chrome::hintbar_top()
-}
-/// How far below a cover the focused Game's Display Title and System name reach.
-const CAPTION_H: f32 = 76.0;
-/// Where the empty-query hint and the no-match message go: 520 on a 1080 canvas, and as much
-/// lower as keeps it centred on a taller one.
-fn message_y() -> f32 {
-    520.0 + (ui::h() - H) / 2.0
-}
-/// The tray the on-screen keyboard is docked in (FR-SRCH-2), just above the hint bar, with the
-/// keyboard centred in it.
-const TRAY_PAD: f32 = 24.0;
-fn tray_y() -> f32 {
-    view_bottom() - TRAY_PAD - KEYBOARD_H - TRAY_PAD
+    ui::h() - 24.0
 }
 
 /// What has focus: the field, being typed into, or the results.
@@ -119,7 +105,7 @@ impl Search {
         if self.games.is_empty() {
             self.focus = Focus::Field;
         }
-        self.scroll = scroll::clamp(self.scroll, self.content_h(), self.bottom() - TOP);
+        self.scroll = scroll::clamp(self.scroll, self.content_h(), self.bottom() - GRID_TOP);
         self.reveal_focus();
     }
 
@@ -166,7 +152,7 @@ impl Search {
     /// Where the grid ends: above the on-screen keyboard while it shows.
     fn bottom(&self) -> f32 {
         if self.keyboard_shown() {
-            tray_y()
+            keyboard_top() - 4.0
         } else {
             view_bottom()
         }
@@ -178,11 +164,11 @@ impl Search {
 
     fn reveal_focus(&mut self) {
         let row = (self.grid_focus / self.grid.cols) as f32;
-        let view = self.bottom() - TOP;
+        let view = self.bottom() - GRID_TOP;
         let s = scroll::keep_visible(
             self.scroll,
-            row * self.grid.pitch_y - RING_REACH,
-            RING_REACH + self.grid.cover_h + CAPTION_H,
+            row * self.grid.pitch_y - REACH,
+            2.0 * REACH + self.grid.cover_h,
             view,
         );
         self.scroll = scroll::clamp(s, self.content_h(), view);
@@ -271,7 +257,7 @@ impl Search {
                 self.reveal_focus();
             }
             Input::Action(key) if is_page_key(key) => {
-                let rows = rows_shown(self.bottom() - TOP, &self.grid);
+                let rows = rows_shown(self.bottom() - GRID_TOP, &self.grid);
                 self.grid_focus = page(self.grid_focus, self.games.len(), self.grid.cols, rows, key);
                 self.reveal_focus();
             }
@@ -299,7 +285,7 @@ impl Search {
             }
             Input::Pointer(Pointer::Click { x, y }) if FIELD.contains(x, y) => self.focus = Focus::Field,
             Input::Pointer(Pointer::Wheel { dy }) => {
-                let view = self.bottom() - TOP;
+                let view = self.bottom() - GRID_TOP;
                 // Half a row per wheel notch.
                 let wheel_step = self.grid.pitch_y / 2.0;
                 self.scroll = scroll::clamp(self.scroll - dy * wheel_step, self.content_h(), view);
@@ -310,102 +296,73 @@ impl Search {
         Transition::None
     }
 
-    /// The field: a magnifier, the query (its end, when too long) and a caret while focused, or a
-    /// placeholder while empty.
-    fn draw_field(&self, gfx: &mut Gfx<'_>) {
-        let focused = self.focus == Focus::Field;
-        let radius = FIELD.h / 2.0;
-        gfx.fill_round_rect(FIELD, radius, SURFACE);
-        if focused {
-            gfx.stroke_round_rect(FIELD, radius, 2.0, ACCENT);
-        } else {
-            gfx.stroke_round_rect(FIELD, radius, 1.0, LINE);
-        }
-        let (mx, my) = (FIELD.x + 32.0, 66.0);
-        gfx.stroke_circle(mx, my, 9.0, 2.5, MUTED);
-        gfx.line(mx + 7.0, my + 7.0, mx + 13.0, my + 13.0, 2.5, MUTED);
-        // Round caps, as in the mockup.
-        gfx.fill_circle(mx + 7.0, my + 7.0, 1.25, MUTED);
-        gfx.fill_circle(mx + 13.0, my + 13.0, 1.25, MUTED);
-
-        let base = 76.0;
-        let style = TextStyle::new(22, Weight::Medium, TEXT);
-        let room = FIELD.x + FIELD.w - radius - QUERY_X;
-        let mut shown = self.query();
-        let mut prefix = "";
-        while gfx.measure(shown, style) > room {
-            let mut chars = shown.chars();
-            chars.next();
-            shown = chars.as_str();
-            prefix = "…";
-        }
-        let w = gfx.text(QUERY_X, base, &format!("{prefix}{shown}"), style, Align::Left);
-        if focused {
-            gfx.fill_rect(
-                Rect::new(QUERY_X + w + 5.0, FIELD.y + 15.0, 3.0, FIELD.h - 30.0),
-                ACCENT,
-            );
-        }
-        if self.query().is_empty() {
-            let placeholder = TextStyle::new(22, Weight::Regular, MUTED);
-            gfx.text(QUERY_X + 14.0, base, "Search games", placeholder, Align::Left);
-        }
-    }
-
-    /// A muted line centred in the space for the results.
-    fn draw_message(&self, gfx: &mut Gfx<'_>, message: &str) {
-        let style = TextStyle::new(26, Weight::Medium, MUTED);
-        // Above the on-screen keyboard, centred between it and the field.
-        let y = if self.keyboard_shown() {
-            (FIELD.y + FIELD.h + tray_y()) / 2.0 + 9.0
-        } else {
-            message_y()
+    /// What the handheld shows, and where on the canvas the shark looks.
+    fn shown(&self) -> (Shown<'_>, (f32, f32)) {
+        let field = (LEFT + 200.0, FIELD.y + FIELD.h / 2.0);
+        let Some(game) = self.games.get(self.grid_focus) else {
+            let line = if self.query().trim().is_empty() {
+                "Search"
+            } else {
+                "Nothing found"
+            };
+            return (Shown::Lcd(Lcd::icon(Icon::Lens, line, "")), field);
         };
-        gfx.text(W / 2.0, y, message, style, Align::Centre);
+        let r = self.grid.cover(self.grid_focus, GRID_TOP - self.scroll);
+        let at = match self.focus {
+            Focus::Field => field,
+            Focus::Results => (r.x + r.w / 2.0, r.y + r.h / 2.0),
+        };
+        (Shown::Game(game), at)
     }
 
-    /// The count line and the covers, the focused one with its Display Title and System name under
-    /// it.
+    /// Draws the covers, the focused one larger.
     fn draw_results(&mut self, gfx: &mut Gfx<'_>, ctx: &Ctx) {
-        gfx.text(
-            M,
-            COUNT_Y,
-            &count(self.games.len()),
-            TextStyle::new(20, Weight::Medium, MUTED),
-            Align::Left,
-        );
-        let bottom = self.bottom();
-        let clip_top = TOP - RING_REACH - 4.0;
+        let bottom = if self.keyboard_shown() {
+            self.bottom()
+        } else {
+            ui::h()
+        };
+        let clip_top = GRID_TOP - REACH;
         gfx.clip(Some(Rect::new(0.0, clip_top, W, bottom - clip_top)));
         let grid = self.grid;
-        let first_row = ((self.scroll - RING_REACH - CAPTION_H) / grid.pitch_y)
-            .floor()
-            .max(0.0) as usize;
-        let last_row = ((self.scroll + bottom - TOP) / grid.pitch_y).ceil() as usize;
-        let focused = (self.focus == Focus::Results).then_some(self.grid_focus);
-        for i in first_row * grid.cols..((last_row + 1) * grid.cols).min(self.games.len()) {
-            let r = grid.cover(i, TOP - self.scroll);
+        let first_row = ((self.scroll - REACH) / grid.pitch_y).floor().max(0.0) as usize;
+        let last_row = ((self.scroll + bottom - GRID_TOP) / grid.pitch_y).ceil() as usize;
+        let shown = first_row * grid.cols..((last_row + 1) * grid.cols).min(self.games.len());
+        let chosen = self.focus == Focus::Results && shown.contains(&self.grid_focus);
+        let chosen = chosen.then_some(self.grid_focus);
+        // The chosen cover, which reaches over its neighbours, comes last.
+        let others = shown.filter(|&i| Some(i) != chosen);
+        for i in others.chain(chosen) {
+            let r = grid.cover(i, GRID_TOP - self.scroll);
             let game = &self.games[i];
             let art = ctx.artwork.cover(&ctx.library, game);
-            cover::draw(gfx, r, game, &art, true, focused == Some(i));
-            if focused == Some(i) {
-                caption(gfx, r, game);
-            }
-            self.hits.push((
-                Rect::new(
-                    r.x,
-                    r.y.max(clip_top),
-                    r.w,
-                    (r.y + r.h).min(bottom) - r.y.max(clip_top),
-                ),
-                i,
-            ));
-        }
-        if self.content_h() - self.scroll > bottom - TOP {
-            let fade = Rect::new(0.0, bottom - 110.0, W, 110.0);
-            gfx.fill_round_rect_vgradient(fade, 0.0, BG.alpha(0.0), BG);
+            let grown = if Some(i) == chosen { 1.0 } else { 0.0 };
+            draw_cover(gfx, r, game, &art, grown, Some(&game.system));
+            let (y, end) = (r.y.max(clip_top), (r.y + r.h).min(bottom));
+            self.hits.push((Rect::new(r.x, y, r.w, end - y), i));
         }
         gfx.clip(None);
+    }
+
+    fn draw_desk(&mut self, gfx: &mut Gfx<'_>, ctx: &Ctx, look: Palette) {
+        desk::heading(gfx, look, "Search", WIDTH);
+        let active = self.focus == Focus::Field;
+        draw_field(gfx, FIELD, look, "Search Games", self.query(), active);
+        let line = if self.games.is_empty() {
+            message(self.query(), self.total)
+        } else {
+            count(self.games.len())
+        };
+        desk::lines(gfx, (LEFT, COUNT_Y), WIDTH, 2, desk::lead(look), &line);
+        self.draw_results(gfx, ctx);
+        if self.keyboard_shown() {
+            self.entry.draw_keyboard(gfx, look);
+        }
+        if let Some(game) = self.games.get(self.grid_focus) {
+            let secs = game.playtime_secs;
+            let playtime = cover::shows_playtime(ctx.show_playtime, secs);
+            behind::caption(gfx, look, game, playtime);
+        }
     }
 }
 
@@ -425,18 +382,6 @@ fn message(query: &str, total: usize) -> String {
     } else {
         format!("No Games match “{query}”")
     }
-}
-
-/// The focused Game's Display Title and System name under its cover `r`, each cut to the cover's
-/// width.
-fn caption(gfx: &mut Gfx<'_>, r: Rect, game: &GameRow) {
-    let title = TextStyle::new(22, Weight::Bold, TEXT);
-    let shown = cover::ellipsize(&game.title, r.w, |s| gfx.measure(s, title));
-    gfx.text(r.x, r.y + r.h + 40.0, &shown, title, Align::Left);
-    let system = systems::by_id(&game.system).map_or("?", |s| s.name);
-    let name = TextStyle::new(17, Weight::Regular, MUTED);
-    let shown = cover::ellipsize(system, r.w, |s| gfx.measure(s, name));
-    gfx.text(r.x, r.y + r.h + 68.0, &shown, name, Align::Left);
 }
 
 impl Screen for Search {
@@ -460,18 +405,11 @@ impl Screen for Search {
         self.reload_if_changed(ctx);
         self.refit();
         self.hits.clear();
-        self.draw_field(gfx);
-        if self.games.is_empty() {
-            self.draw_message(gfx, &message(self.query(), self.total));
-        } else {
-            self.draw_results(gfx, ctx);
-        }
-        if self.keyboard_shown() {
-            let tray_y = tray_y();
-            gfx.fill_rect(Rect::new(0.0, tray_y, W, view_bottom() - tray_y), SURFACE);
-            gfx.fill_rect(Rect::new(0.0, tray_y, W, 1.0), LINE);
-            self.entry
-                .draw_keyboard(gfx, (W - KEYBOARD_W) / 2.0, tray_y + TRAY_PAD);
+        let (shown, at) = self.shown();
+        let moment = ctx.behind.desk(ctx, &shown, at);
+        behind::draw_desk(gfx, ctx, &moment.frame, &shown);
+        if !moment.covered {
+            gfx.with_layer(moment.words, |gfx| self.draw_desk(gfx, ctx, moment.look));
         }
     }
 
@@ -508,10 +446,6 @@ impl Screen for Search {
 
     fn entry(&self) -> Option<Entry> {
         Some(Entry::Search)
-    }
-
-    fn search_pill(&self) -> bool {
-        false
     }
 }
 
@@ -580,7 +514,7 @@ mod tests {
             assert!(!search.text_input(), "{into:?} leaves the field");
             assert_eq!(search.hints()[0], Hint::new(&[Action::Confirm], "Details"));
             act(&mut search, Action::Down, &mut ctx);
-            assert_eq!(search.grid_focus, 8, "Down moves a row in the results");
+            assert_eq!(search.grid_focus, 6, "Down moves a row in the results");
             act(&mut search, Action::Up, &mut ctx);
             assert!(
                 !search.text_input(),
@@ -593,16 +527,16 @@ mod tests {
     }
 
     #[test]
-    fn with_6_games_per_row_down_moves_by_6_and_up_from_the_top_row_goes_to_the_field() {
+    fn with_5_games_per_row_down_moves_by_5_and_up_from_the_top_row_goes_to_the_field() {
         let titles: Vec<String> = (0..10).map(|i| format!("Game {i:02}")).collect();
         let titles: Vec<&str> = titles.iter().map(String::as_str).collect();
         let (_dir, mut ctx) = ctx_with(&titles);
-        ctx.games_per_row = 6;
+        ctx.games_per_row = 5;
         let mut search = Search::new(&ctx);
         type_text(&mut search, "game", &mut ctx);
         act(&mut search, Action::Down, &mut ctx);
         act(&mut search, Action::Down, &mut ctx);
-        assert_eq!(search.grid_focus, 6);
+        assert_eq!(search.grid_focus, 5);
         act(&mut search, Action::Up, &mut ctx);
         assert!(!search.text_input(), "Up from Game 6 stays in the results");
         assert_eq!(search.grid_focus, 0);
@@ -616,12 +550,12 @@ mod tests {
     fn a_change_to_the_games_per_row_keeps_the_focused_result_and_scrolls_to_it() {
         let (_dir, mut ctx, mut search) = search_scrolled_to_the_end();
         let end_at_8 = search.scroll;
-        ctx.set_games_per_row(6);
+        ctx.set_games_per_row(5);
         search.handle(Input::Pointer(Pointer::Move { x: 0.0, y: 0.0 }), &mut ctx);
-        assert_eq!((search.grid.cols, search.grid_focus), (6, 49));
+        assert_eq!((search.grid.cols, search.grid_focus), (5, 49));
         assert_eq!(
             search.scroll,
-            search.content_h() - (1010.0 - TOP),
+            last_end(&search) - (1056.0 - GRID_TOP),
             "the last row shows"
         );
         assert!(search.scroll > end_at_8);
@@ -748,7 +682,11 @@ mod tests {
         let (_dir, mut ctx) = pad_ctx_with(&["Quest", "Q Bert"]);
         let mut search = Search::new(&ctx);
         assert!(search.keyboard_shown() && search.text_input());
-        assert_eq!(search.bottom(), tray_y(), "the results end above the keyboard");
+        assert_eq!(
+            search.bottom(),
+            keyboard_top() - 4.0,
+            "the results end above the keyboard"
+        );
         act(&mut search, Action::Confirm, &mut ctx);
         assert_eq!(search.query(), "q", "A types the focused key");
         assert_eq!(titles(&search), ["Q Bert", "Quest"]);
@@ -836,10 +774,10 @@ mod tests {
         let (_dir, mut ctx) = pad_ctx_with(&["Quest"]);
         let mut search = Search::new(&ctx);
         let texts = |search: &Search| search.hints().iter().map(|h| h.text).collect::<Vec<_>>();
-        assert_eq!(texts(&search), ["Type", "Backspace", "Space", "Close"]);
+        assert_eq!(texts(&search), ["Type", "Delete", "Close"]);
         act(&mut search, Action::Confirm, &mut ctx);
-        assert_eq!(texts(&search), ["Type", "Backspace", "Space", "Results", "Close"]);
-        assert_eq!(search.hints()[3], Hint::new(&[Action::Start], "Results"));
+        assert_eq!(texts(&search), ["Type", "Delete", "Results", "Close"]);
+        assert_eq!(search.hints()[2], Hint::new(&[Action::Start], "Results"));
     }
 
     #[test]
@@ -878,7 +816,7 @@ mod tests {
         assert!(!search.text_input());
         let click = Input::Pointer(Pointer::Click {
             x: FIELD.x + 100.0,
-            y: 60.0,
+            y: FIELD.y + 40.0,
         });
         search.handle(click, &mut ctx);
         assert!(search.text_input());
@@ -897,29 +835,26 @@ mod tests {
     }
 
     #[test]
-    fn on_a_taller_canvas_the_results_keyboard_and_message_follow_the_bottom() {
-        assert_eq!(
-            (view_bottom(), tray_y(), message_y()),
-            (1010.0, 1010.0 - 48.0 - KEYBOARD_H, 520.0)
-        );
+    fn on_a_taller_canvas_the_results_and_the_keyboard_follow_the_bottom() {
+        assert_eq!((view_bottom(), keyboard_top()), (1056.0, 673.0));
         ui::with_h(1200.0, || {
-            assert_eq!(view_bottom(), 1130.0);
-            assert_eq!(
-                tray_y(),
-                1130.0 - 48.0 - KEYBOARD_H,
-                "the keyboard stays docked on the hint bar"
-            );
-            assert_eq!(message_y(), 580.0);
+            assert_eq!((view_bottom(), keyboard_top()), (1176.0, 793.0));
             let (_dir, mut ctx) = pad_ctx_with(&["Quest"]);
             let mut search = Search::new(&ctx);
-            assert_eq!(search.bottom(), tray_y());
+            assert_eq!(search.bottom(), keyboard_top() - 4.0);
             act(&mut search, Action::Confirm, &mut ctx);
             act(&mut search, Action::Start, &mut ctx);
-            assert_eq!(search.bottom(), 1130.0);
+            assert_eq!(search.bottom(), 1176.0);
         });
     }
 
-    /// 50 results (7 rows) with the last one focused and in view.
+    /// How far down the chosen cover of the last row reaches, in content coordinates.
+    fn last_end(search: &Search) -> f32 {
+        let rows = search.games.len().div_ceil(search.grid.cols) - 1;
+        rows as f32 * search.grid.pitch_y + search.grid.cover_h + REACH
+    }
+
+    /// 50 results (9 rows) with the last one focused and in view.
     fn search_scrolled_to_the_end() -> (tempfile::TempDir, Ctx, Search) {
         let titles: Vec<String> = (0..50).map(|n| format!("Game {n:02}")).collect();
         let titles: Vec<&str> = titles.iter().map(String::as_str).collect();
@@ -937,15 +872,15 @@ mod tests {
     fn a_taller_canvas_scrolls_the_results_less_and_a_resize_refits_them() {
         let (_dir, _ctx, mut search) = search_scrolled_to_the_end();
         assert_eq!(search.focus, Focus::Results);
-        assert_eq!(search.scroll, search.content_h() - (1010.0 - TOP));
+        assert_eq!(search.scroll, last_end(&search) - (1056.0 - GRID_TOP));
         ui::with_h(1200.0, || {
             search.refit();
-            assert_eq!(search.scroll, search.content_h() - (1130.0 - TOP));
+            assert_eq!(search.scroll, search.content_h() - (1176.0 - GRID_TOP));
         });
         search.refit();
         assert_eq!(
             search.scroll,
-            search.content_h() - (1010.0 - TOP),
+            last_end(&search) - (1056.0 - GRID_TOP),
             "no more than the last row"
         );
         // Wheeled away from the focused Game: an unchanged height leaves the scroll alone.

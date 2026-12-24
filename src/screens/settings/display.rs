@@ -8,6 +8,7 @@ use crate::ctx::Ctx;
 use crate::systems::{SYSTEMS, System};
 use crate::ui::grid::{MAX_PER_ROW, MIN_PER_ROW};
 use crate::ui::input::{Action, Input};
+use crate::ui::lcd::{Icon, Lcd};
 use crate::ui::nav::Transition;
 
 const MODE: usize = 0;
@@ -32,25 +33,45 @@ impl Section for Display {
         "Display"
     }
 
+    fn lcd(&self, ctx: &Ctx) -> Lcd {
+        Lcd::Light(ctx.evening)
+    }
+
     fn rows(&mut self, ctx: &Ctx) -> Vec<Row> {
         let mode = Row::new("Startup window mode")
             .choice(ctx.window_mode.label())
-            .sub("Applies the next time Panthalassa starts");
+            .sub("Applies the next time Panthalassa starts")
+            .lcd(Lcd::icon(Icon::Fin, ctx.window_mode.label(), ""));
+        let how = if ctx.animate { "Full" } else { "Reduced" };
         let motion = Row::new("Motion")
-            .choice(if ctx.animate { "Full" } else { "Reduced" })
+            .choice(how)
+            .lcd(Lcd::icon(Icon::Fin, format!("{how} motion"), ""))
             .sub("Reduced turns off fades, slides and gliding");
         let per_row = Row::new("Games per row")
             .choice(ctx.games_per_row.to_string())
-            .sub("Covers in each row of Console Pages, See all and Search");
+            .sub("In See all, a System's grid and Search")
+            .lcd(Lcd::PerRow(ctx.games_per_row));
         let playtime = Row::new("Show Playtime")
             .choice(ctx.show_playtime.label())
-            .sub("Under the selected cover");
+            .sub("Beside the chosen Game in a grid")
+            .lcd(Lcd::icon(
+                Icon::Clock,
+                format!("Playtime {}", ctx.show_playtime.label()),
+                "",
+            ));
         let daylight = Row::new("Day and evening")
             .choice(ctx.daylight.label())
             .sub("The evening starts at 19:00");
         let layouts = two_screen_systems().enumerate().map(|(i, (system, layouts))| {
             let layout = ctx.screen_layout(system);
-            let row = Row::new(layouts.label).choice(layout.label()).sub(layout.sub());
+            let row = Row::new(layouts.label)
+                .choice(layout.label())
+                .sub(layout.sub())
+                .sub_lines(2)
+                .lcd(Lcd::Screens {
+                    layout,
+                    tall: system.id == "3ds",
+                });
             if i == 0 { row.group("Screens") } else { row }
         });
         [mode, motion, per_row, playtime, daylight]
@@ -96,7 +117,7 @@ fn cycle(i: usize, forward: bool, ctx: &mut Ctx) -> bool {
         return true;
     }
     if i == PER_ROW {
-        // From 6 to 10, wrapping round like the other choices.
+        // Between the least and the most, wrapping round like the other choices.
         let n = ctx.games_per_row;
         let next = match forward {
             true if n >= MAX_PER_ROW => MIN_PER_ROW,
@@ -108,8 +129,7 @@ fn cycle(i: usize, forward: bool, ctx: &mut Ctx) -> bool {
         return true;
     }
     if i == PLAYTIME {
-        let show = ctx.show_playtime;
-        ctx.set_show_playtime(if forward { show.next() } else { show.prev() });
+        ctx.set_show_playtime(ctx.show_playtime.other());
         return true;
     }
     if i == DAYLIGHT {
@@ -199,16 +219,16 @@ mod tests {
             [
                 ("Startup window mode", Some("Remember last"), None),
                 ("Motion", Some("Reduced"), None),
-                ("Games per row", Some("8"), None),
-                ("Show Playtime", Some("Grids"), None),
+                ("Games per row", Some("6"), None),
+                ("Show Playtime", Some("On"), None),
                 ("Day and evening", Some("Follow the clock"), None),
                 ("DS layout", Some("Large and small"), Some("Screens")),
                 ("3DS layout", Some("Large and small"), None),
             ]
         );
         assert!(rows.iter().all(|r| r.choice));
-        assert_eq!(rows[3].sub, Some("Under the selected cover"));
-        assert_eq!(rows[5].sub, Some(ScreenLayout::LargeAndSmall.sub()));
+        assert_eq!(rows[3].sub.as_deref(), Some("Beside the chosen Game in a grid"));
+        assert_eq!(rows[5].sub.as_deref(), Some(ScreenLayout::LargeAndSmall.sub()));
     }
 
     /// Down to the DS layout row and Right, Left or Confirm cycle and save DS's layout, which the
@@ -233,7 +253,10 @@ mod tests {
         assert_eq!(saved(ctx, "nds"), ScreenLayout::SideBySide);
         assert_eq!(saved(ctx, "3ds"), ScreenLayout::LargeAndSmall);
         assert_eq!(Display.rows(ctx)[5].value.as_deref(), Some("Side by side"));
-        assert_eq!(Display.rows(ctx)[5].sub, Some(ScreenLayout::SideBySide.sub()));
+        assert_eq!(
+            Display.rows(ctx)[5].sub.as_deref(),
+            Some(ScreenLayout::SideBySide.sub())
+        );
         act(&mut nav, ctx, &[Action::Confirm]);
         assert_eq!(saved(ctx, "nds"), ScreenLayout::OneScreen);
         act(&mut nav, ctx, &[Action::Right]);
@@ -286,53 +309,45 @@ mod tests {
         );
     }
 
-    /// The Games per row row steps from 6 to 10 with Right and Confirm, back with Left, wraps round
+    /// The Games per row row steps from 5 to 8 with Right and Confirm, back with Left, wraps round
     /// at either end, and is saved.
     #[test]
-    fn the_games_per_row_row_steps_from_6_to_10_and_is_saved() {
+    fn the_games_per_row_row_steps_from_5_to_8_and_is_saved() {
         let mut nav = nav();
         let ctx = &mut Ctx::empty();
         act(&mut nav, ctx, &[Action::Down, Action::Down]);
-        for n in [9, 10, 6] {
+        for n in [7, 8, 5] {
             act(&mut nav, ctx, &[Action::Right]);
             assert_eq!(ctx.games_per_row, n);
             assert_eq!(ctx.library.games_per_row().unwrap(), n);
         }
-        assert_eq!(Display.rows(ctx)[2].value.as_deref(), Some("6"));
+        assert_eq!(Display.rows(ctx)[2].value.as_deref(), Some("5"));
         act(&mut nav, ctx, &[Action::Left]);
-        assert_eq!(ctx.games_per_row, 10, "wraps round backwards too");
+        assert_eq!(ctx.games_per_row, 8, "wraps round backwards too");
         act(&mut nav, ctx, &[Action::Left, Action::Left, Action::Confirm]);
-        assert_eq!(ctx.library.games_per_row().unwrap(), 9);
+        assert_eq!(ctx.library.games_per_row().unwrap(), 7);
         assert!(
             !ctx.animate && ctx.window_mode == WindowMode::RememberLast,
             "untouched"
         );
     }
 
-    /// The Show Playtime row steps Off, Grids, Grids and Home with Right and Confirm, back with
-    /// Left, wraps round at either end, and is saved.
     #[test]
-    fn the_show_playtime_row_steps_off_grids_grids_and_home_and_is_saved() {
+    fn the_show_playtime_row_turns_it_off_and_on_and_is_saved() {
         use crate::ui::cover::ShowPlaytime;
         let mut nav = nav();
         let ctx = &mut Ctx::empty();
-        ctx.set_show_playtime(ShowPlaytime::Off);
         act(&mut nav, ctx, &[Action::Down, Action::Down, Action::Down]);
-        for show in [ShowPlaytime::Grids, ShowPlaytime::GridsAndHome, ShowPlaytime::Off] {
-            act(&mut nav, ctx, &[Action::Right]);
+        for (action, show, label) in [
+            (Action::Right, ShowPlaytime::Off, "Off"),
+            (Action::Left, ShowPlaytime::Grids, "On"),
+            (Action::Confirm, ShowPlaytime::Off, "Off"),
+        ] {
+            act(&mut nav, ctx, &[action]);
             assert_eq!(ctx.show_playtime, show);
             assert_eq!(ctx.library.show_playtime().unwrap(), show);
+            assert_eq!(Display.rows(ctx)[3].value.as_deref(), Some(label));
         }
-        assert_eq!(Display.rows(ctx)[3].value.as_deref(), Some("Off"));
-        act(&mut nav, ctx, &[Action::Left]);
-        assert_eq!(
-            ctx.show_playtime,
-            ShowPlaytime::GridsAndHome,
-            "wraps round backwards too"
-        );
-        assert_eq!(Display.rows(ctx)[3].value.as_deref(), Some("Grids and Home"));
-        act(&mut nav, ctx, &[Action::Confirm]);
-        assert_eq!(ctx.library.show_playtime().unwrap(), ShowPlaytime::Off);
-        assert_eq!(ctx.games_per_row, 8, "untouched");
+        assert_eq!(ctx.games_per_row, 6, "untouched");
     }
 }

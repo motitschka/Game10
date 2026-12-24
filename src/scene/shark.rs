@@ -174,6 +174,36 @@ const SIT: [(J, f32); 17] = [
     (J::TailY, 0.7),
 ];
 
+/// The pose beside a list or a grid, with the handheld up next to its head.
+const DESK: [(J, f32); 6] = [
+    (J::HandX, -0.7),
+    (J::HandY, 0.86),
+    (J::HandZ, 0.42),
+    (J::Lean, 0.04),
+    (J::Twist, -0.2),
+    (J::HeadZ, -0.05),
+];
+
+/// Asleep, sitting down.
+const NAP: [(J, f32); 16] = [
+    (J::Up, 0.5),
+    (J::Lean, 0.16),
+    (J::Roll, -0.1),
+    (J::HeadX, 0.24),
+    (J::HeadY, 0.12),
+    (J::HeadZ, -0.24),
+    (J::Jaw, 0.1),
+    (J::LeftX, -0.3),
+    (J::LeftZ, 0.7),
+    (J::LeftTilt, 0.1),
+    (J::RightX, 0.3),
+    (J::RightZ, 0.66),
+    (J::RightTilt, 0.1),
+    (J::HandX, -0.5),
+    (J::HandY, 0.28),
+    (J::HandZ, 0.5),
+];
+
 /// How the shark has the handheld.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Stance {
@@ -183,6 +213,8 @@ pub enum Stance {
     Stroll,
     /// Not at all: it sits, and the handheld stands next to it.
     Sit,
+    /// Large, at the right of the picture, beside a list or a grid.
+    Desk,
 }
 
 /// A moment of the leap: the joints it takes over from the pose, and where the free right hand is.
@@ -427,6 +459,7 @@ pub struct Shark {
     handheld: Handheld,
     /// Where it looks: -1 left, 1 right.
     look: f32,
+    asleep: bool,
     /// Seconds to the next blink and wave, and since the last wave began.
     blink: f32,
     next_wave: f32,
@@ -472,6 +505,7 @@ impl Shark {
                 hand_size: 1.0,
             },
             look: 0.0,
+            asleep: false,
             blink: 1.5,
             next_wave: 6.0,
             waving: 9.0,
@@ -507,12 +541,40 @@ impl Shark {
             Stance::Show => (POSES[self.pose], OPEN),
             Stance::Stroll => (STROLL.as_slice(), OPEN_SMALL),
             Stance::Sit => (SIT.as_slice(), OPEN_WIDE),
+            Stance::Desk => (DESK.as_slice(), OPEN),
         };
-        for &(j, x) in REST.iter().chain(pose) {
+        let nap: &[(J, f32)] = if self.asleep { &NAP } else { &[] };
+        for &(j, x) in REST.iter().chain(pose).chain(nap) {
             self.joint(j).to = x;
         }
         self.handheld.open.to = open;
         self.handheld.hold.to = if self.stance == Stance::Sit { 0.0 } else { 1.0 };
+    }
+
+    /// Falls asleep or wakes up.
+    pub fn sleep(&mut self, asleep: bool) {
+        if self.asleep == asleep {
+            return;
+        }
+        self.asleep = asleep;
+        self.strike_pose();
+        if !asleep {
+            self.joint(J::Jaw).v += 6.0;
+            self.joint(J::Up).v -= 4.0;
+        }
+    }
+
+    /// Looks at what is chosen beside it: `x` and `y` from 0 to 1, from the left and the top.
+    pub fn watch(&mut self, x: f32, y: f32) {
+        self.joint(J::HeadY).to = -0.95 + 0.75 * (x / 0.6).clamp(0.0, 1.0);
+        self.joint(J::HeadX).to = -0.12 + 0.5 * y.clamp(0.0, 1.0);
+        self.look = -1.0;
+    }
+
+    /// Reacts to something else being chosen, further on (1) or back (-1).
+    pub fn nudge(&mut self, dir: f32) {
+        self.handheld.kick.v += dir * 2.2;
+        self.joint(J::Up).v -= 0.9;
     }
 
     pub fn at(&self) -> Place {
@@ -680,7 +742,7 @@ impl Shark {
             self.next_wave -= dt;
             if self.next_wave < 0.0 {
                 self.next_wave = 9.0 + self.rng.roll() * 7.0;
-                if self.stance != Stance::Sit {
+                if matches!(self.stance, Stance::Show | Stance::Stroll) && !self.asleep {
                     self.waving = 0.0;
                 }
             }
@@ -893,7 +955,7 @@ impl Shark {
                 turn_z(s * -0.12),
                 scale(1.12),
             ]);
-            if self.blink < 0.11 {
+            if self.blink < 0.11 || self.asleep {
                 list.draw(Part::Lid, eye, EDGE);
                 continue;
             }
@@ -989,7 +1051,7 @@ impl Shark {
         // On a jump with the camera both hands are free.
         let free = self.hop.as_ref().is_some_and(|h| h.ride.is_some());
         let reach = match self.stance {
-            Stance::Show => REACH,
+            Stance::Show | Stance::Desk => REACH,
             Stance::Stroll | Stance::Sit => SMALL_REACH,
         };
         let hold = self.handheld.hold.x;

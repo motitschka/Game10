@@ -1,24 +1,21 @@
-//! Settings → Library → Games Root location (FR-SET-1): typing a new Games Root in a card placed
-//! like the Key entry's. Saving makes the folders, rewrites the Config and moves the running app to
+//! Settings → Library → Games Root location (FR-SET-1): typing a new Games Root beside the
+//! shark. Saving makes the folders, rewrites the Config and moves the running app to
 //! the new root, so its Games show without a restart.
 
 use std::fs;
 use std::io;
 use std::path::Path;
 
-use super::artwork::{CARD_H, CARD_W, CARD_X, card_y};
 use crate::config::{self, Config};
 use crate::ctx::{self, Ctx};
+use crate::screens::behind::{self, Shown, Typing};
 use crate::screens::home::tilde;
-use crate::screens::message::dim;
 use crate::systems::SYSTEMS;
-use crate::ui::Rect;
-use crate::ui::gfx::{Align, Gfx, TextStyle};
+use crate::ui::gfx::Gfx;
 use crate::ui::input::{Input, InputKind};
-use crate::ui::nav::{Hint, Screen, Transition};
-use crate::ui::text::Weight;
-use crate::ui::text_entry::{KEYBOARD_H, KEYBOARD_W, Outcome, TextEntry};
-use crate::ui::theme::{DANGER, LINE, MUTED, SURFACE, TEXT};
+use crate::ui::lcd::{Icon, Lcd};
+use crate::ui::nav::{Covers, Hint, Screen, Transition};
+use crate::ui::text_entry::{Outcome, TextEntry};
 
 /// As long as a path may be on Linux.
 const MAX_PATH_CHARS: usize = 4096;
@@ -120,6 +117,10 @@ impl Screen for GamesRootEntry {
         true
     }
 
+    fn covers(&self) -> Covers {
+        Covers::All
+    }
+
     fn text_input(&self) -> bool {
         true
     }
@@ -138,29 +139,16 @@ impl Screen for GamesRootEntry {
 
     fn draw(&mut self, gfx: &mut Gfx<'_>, ctx: &Ctx) {
         self.kind = ctx.input_kind;
-        dim(gfx);
-        let card_y = card_y();
-        let card = Rect::new(CARD_X, card_y, CARD_W, CARD_H);
-        gfx.fill_round_rect(card, 20.0, SURFACE);
-        gfx.stroke_round_rect(card, 20.0, 1.0, LINE);
-        let x = CARD_X + (CARD_W - KEYBOARD_W) / 2.0;
-        let heading = TextStyle::new(28, Weight::ExtraBold, TEXT);
-        gfx.text(x, card_y + 72.0, self.title(), heading, Align::Left);
-        let field = Rect::new(x, card_y + 136.0, KEYBOARD_W, 88.0);
-        self.entry.draw_field(gfx, field, "");
-        let (line, ink) = match &self.error {
-            Some(error) => (error.as_str(), DANGER),
-            None => (NOTE, MUTED),
+        let typing = Typing {
+            title: "Games Root",
+            shown: Shown::Lcd(Lcd::icon(Icon::Folder, "Games Root", "")),
+            placeholder: "",
+            masked: false,
+            line: NOTE,
+            count: "",
+            error: self.error.as_deref(),
         };
-        gfx.text(
-            x,
-            card_y + 256.0,
-            line,
-            TextStyle::new(16, Weight::Medium, ink),
-            Align::Left,
-        );
-        let top = card_y + CARD_H - 48.0 - KEYBOARD_H;
-        self.entry.draw_keyboard(gfx, x, top);
+        behind::draw_typing(gfx, ctx, &mut self.entry, &typing);
     }
 
     fn hints(&self) -> Vec<Hint> {

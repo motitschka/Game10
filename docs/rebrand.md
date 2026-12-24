@@ -35,7 +35,7 @@ can still be borrowed. How the look is drawn is in ADR 0025.
 | R2 | The Checker Bay prototype, then designs for the screens it lacks | Done 2026-12-24, with the owner's changes; the owner said to build it |
 | R3 | The drawing toolkit: the scene, palette, font, shapes | Done 2026-12-24 for Home: `src/scene/` (ADR 0025) and `src/ui/bay.rs`; the scene's other parts come with their screens |
 | R4 | Home, the Systems scroll and the Details Page | Built 2026-12-24; waits for the owner's look |
-| R5 | Every other screen | Not started |
+| R5 | Every other screen | Built 2026-12-24; waits for the owner's look |
 | R6 | Opening, Play and page transitions; Reduced motion; speed | Not started |
 | R7 | Icon, README, docs, screenshots, full checks | Not started |
 | R8 | The cut-over: GitHub, the release, the owner's computer | Waits for the owner's go-ahead |
@@ -82,24 +82,29 @@ between Games and Shelves. It has the Systems' ring of islets and the shark's se
 **Home is in the app.** `scripts/sample-library.py target/scratch/sample target/release/panthalassa` makes a library of
 invented Games to try it with, and prints how to start it. What differs from the prototype: the keys for Search and
 Settings show under their buttons, a Shelf ends with its See all card as before, and going past an end with a press goes
-round. A screen has the look once its `Screen::bay` says so; the others keep the dark bars until then, and so does what
-opens over Home. Left for later: "Grids and Home" under Settings → Display → Show Playtime no longer changes anything on
-Home, whose box always shows it, and goes in R5.
+round.
 
 **Systems is in the app,** both the Carousel and a System's Games as a row (`src/screens/carousel.rs`, `console_page.rs`).
-They and Home share one scene (`src/screens/behind.rs`), so the shark goes from one to the other. The grid behind X is the
-old one and still dark; it alone sorts, and has the command that installs a missing emulator, until R5. What differs from
+They and Home share one scene (`src/screens/behind.rs`), so the shark goes from one to the other. The grid behind X alone
+sorts, and has the command that installs a missing emulator. What differs from
 the prototype: a System without Games has a pale thing on its islet, and a missing emulator shows on yellow.
 
 **The Details Page is in the app** (`src/screens/details.rs`). From Home and from a System's row of Games the shark leaps
-to its seat in their scene; from the grid and Search the page has a scene of its own, until those have the look. What
+to its seat in their scene; from the grid and Search it leaps from beside them. What
 differs from the prototype: the shark jumps first and in front of the handheld, instead of through it; an islet that
 would hide its legs goes under water; the fliers make way for the title; the facts
 stand on a panel, or the lava behind them would make them hard to read; the page also has the date added,
 the Favorite star and the Game's file, as before.
 
-**For the owner to confirm:** the wide picture (hero Artwork) no longer shows behind the Details Page, or anywhere. The
-artwork picker still offers it; if that stays so, the picker loses that tab in R5, and Panthalassa stops fetching them.
+**Every other screen is in the app,** and the dark look is gone from the code. Lists, grids and typing lie at the left while
+the shark stands at the right, and its handheld shows what is chosen: a cover, or a picture for a setting (`src/ui/desk.rs`,
+`src/ui/lcd.rs`). The Options Menu and the artwork picker are a panel at the right, dialogs stand in the middle, and over a
+running Game the shark sleeps beside the paused picture. What differs from the prototype: About has no "Run Setup again",
+which would be a new feature, and Setup keeps the clock.
+
+**For the owner to confirm:** the wide picture (hero Artwork) no longer shows behind the Details Page, or anywhere, and the
+artwork picker only offers covers. Panthalassa still fetches the wide pictures; if they stay out, that goes
+(`artwork::Kind::Hero`), and so do the official System logos (`src/ui/logos.rs`, `assets/logos/`), which nothing draws.
 
 What holds for all of them:
 

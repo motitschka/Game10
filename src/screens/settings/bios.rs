@@ -4,29 +4,19 @@
 
 use std::path::Path;
 
-use super::{RW, RX, Row, Section, TOP};
+use super::{Row, Section};
 use crate::cores::{self, BiosRule};
 use crate::ctx::Ctx;
 use crate::emulators;
 use crate::screens::home::tilde;
 use crate::systems::{Kind, SYSTEMS, System};
-use crate::ui::Rect;
-use crate::ui::cover::ellipsize;
-use crate::ui::gfx::{Align, Gfx, TextStyle};
-use crate::ui::text::Weight;
-use crate::ui::theme::{ACCENT, BG, LINE, MUTED, SURFACE2, TEXT, WARN};
-
-/// The first row's top, under the column headers.
-const TABLE_TOP: f32 = TOP + 28.0;
-const PITCH: f32 = 36.0;
-/// Left edge of the BIOS column.
-const STATUS_X: f32 = RX + 320.0;
+use crate::ui::lcd::{Icon, Lcd};
 
 /// The Missing text for `rule`: what to put where, in its System's words. A test keeps it asking
 /// for the same files as launching's message (`launch::missing_bios_message`).
 fn missing_text(rule: &BiosRule, games_root: &Path) -> String {
     let dir = tilde(&rule.dir(games_root), dirs::home_dir().as_deref());
-    format!("Missing: put {} in {dir}/", rule.wording.ask_for)
+    format!("Put {} in {dir}/", rule.wording.ask_for)
 }
 
 /// One System's BIOS status.
@@ -78,7 +68,7 @@ impl Status {
             Some(file) => Status::Found(file),
             None => {
                 let dir = tilde(&rule.dir(games_root), dirs::home_dir().as_deref());
-                Status::Optional(format!("Optional: put {} in {dir}/", rule.wording.ask_for))
+                Status::Optional(format!("For some Games, put {} in {dir}/", rule.wording.ask_for))
             }
         }
     }
@@ -104,17 +94,26 @@ impl Status {
             [] => unreachable!(),
         };
         let dir = tilde(&bios, dirs::home_dir().as_deref());
-        Status::Optional(format!("Optional: put {names} in {dir}/"))
+        Status::Optional(format!("For some Games, put {names} in {dir}/"))
     }
 
-    fn text(&self) -> String {
-        match self {
-            Status::Found(file) => format!("Found {file}"),
-            Status::Missing(text) | Status::Optional(text) => text.clone(),
-            Status::NotNeeded => "No BIOS needed".to_owned(),
-            Status::Handled(emulator) => format!("Handled by {emulator}"),
-            Status::Upcoming => "Not playable yet".to_owned(),
-        }
+    /// The System's row: its status in a word, and what to do about it or what was found.
+    fn row(&self, name: &'static str) -> Row {
+        let row = Row::new(name).inert();
+        let row = match self {
+            Status::Found(file) => row.value("Found").sub(file.clone()),
+            Status::Missing(text) => row.value("Missing").sub(text.clone()).sub_lines(2).warn(),
+            Status::Optional(text) => row.value("Optional").sub(text.clone()).sub_lines(2),
+            Status::NotNeeded => row.value("Not needed"),
+            Status::Handled(emulator) => row.value(format!("In {emulator}")),
+            Status::Upcoming => row.value("Not playable yet"),
+        };
+        let icon = match self {
+            Status::Missing(_) | Status::Optional(_) => Icon::Chip,
+            _ => Icon::Tick,
+        };
+        let word = row.value.clone().unwrap_or_default();
+        row.lcd(Lcd::icon(icon, word, name))
     }
 }
 
@@ -136,61 +135,21 @@ impl Section for Bios {
         "BIOS"
     }
 
+    fn lcd(&self, _: &Ctx) -> Lcd {
+        Lcd::icon(Icon::Chip, "BIOS", "")
+    }
+
     fn rows(&mut self, ctx: &Ctx) -> Vec<Row> {
         let statuses = self.statuses(ctx);
         SYSTEMS
             .iter()
             .zip(statuses)
-            .map(|(system, status)| Row::new(system.name).value(status.text()).inert())
+            .map(|(system, status)| status.row(system.name))
             .collect()
     }
 
     fn shown(&mut self, _ctx: &Ctx) {
         self.statuses = None;
-    }
-
-    fn layout(&self, rows: &[Row]) -> Vec<(Rect, usize)> {
-        (0..rows.len())
-            .map(|i| (Rect::new(RX, TABLE_TOP + i as f32 * PITCH, RW, PITCH), i))
-            .collect()
-    }
-
-    fn draw_rows(&mut self, gfx: &mut Gfx<'_>, ctx: &Ctx, rows: &[Row], focused: Option<usize>) -> bool {
-        let header = TextStyle::new(13, Weight::Bold, MUTED);
-        gfx.text(RX + 32.0, TOP + 13.0, "SYSTEM", header, Align::Left);
-        gfx.text(STATUS_X, TOP + 13.0, "BIOS", header, Align::Left);
-        let statuses = self.statuses(ctx).to_vec();
-        for ((row, (r, i)), status) in rows.iter().zip(self.layout(rows)).zip(&statuses) {
-            let on = focused == Some(i);
-            if on {
-                gfx.fill_round_rect(r, 10.0, SURFACE2);
-                gfx.fill_round_rect(Rect::new(r.x, r.y + r.h / 2.0 - 13.0, 5.0, 26.0), 2.0, ACCENT);
-            } else if i > 0 {
-                gfx.fill_rect(Rect::new(r.x + 16.0, r.y, r.w - 32.0, 1.0), LINE);
-            }
-            let base = r.y + r.h / 2.0 + 7.0;
-            let weight = if on { Weight::Bold } else { Weight::Medium };
-            gfx.text(
-                RX + 32.0,
-                base,
-                row.label,
-                TextStyle::new(19, weight, TEXT),
-                Align::Left,
-            );
-            let (x, ink) = match status {
-                Status::Missing(_) => {
-                    gfx.fill_circle(STATUS_X + 11.0, base - 6.0, 11.0, WARN);
-                    let mark = TextStyle::new(15, Weight::ExtraBold, BG);
-                    gfx.text(STATUS_X + 11.0, base - 1.0, "!", mark, Align::Centre);
-                    (STATUS_X + 32.0, WARN)
-                }
-                _ => (STATUS_X, MUTED),
-            };
-            let style = TextStyle::new(18, Weight::Medium, ink);
-            let text = ellipsize(&status.text(), RX + RW - 32.0 - x, |s| gfx.measure(s, style));
-            gfx.text(x, base, &text, style, Align::Left);
-        }
-        true
     }
 }
 
@@ -198,7 +157,7 @@ impl Section for Bios {
 mod tests {
     use super::*;
     use crate::screens::settings::{Focus, Settings};
-    use crate::ui::input::{Action, Input, Pointer};
+    use crate::ui::input::{Action, Input};
     use crate::ui::nav::{Hint, Screen, Transition};
     use std::fs;
 
@@ -213,7 +172,8 @@ mod tests {
 
     fn value(rows: &[Row], id: &str) -> String {
         let i = SYSTEMS.iter().position(|s| s.id == id).unwrap();
-        rows[i].value.clone().unwrap()
+        let (value, sub) = (rows[i].value.clone().unwrap(), rows[i].sub.as_deref());
+        sub.map_or(value.clone(), |sub| format!("{value}: {sub}"))
     }
 
     /// The `scph….bin` names in `text`, sorted.
@@ -243,24 +203,24 @@ mod tests {
         let rows = Bios::default().rows(&ctx);
         let bios = ctx.games_root.join("bios");
         let dir = tilde(&bios, dirs::home_dir().as_deref());
-        let missing = format!("Missing: put scph5500.bin, scph5501.bin or scph5502.bin in {dir}/");
+        let missing = format!("Missing: Put scph5500.bin, scph5501.bin or scph5502.bin in {dir}/");
         assert_eq!(value(&rows, "ps1"), missing);
         for id in [
             "nes", "gb", "snes", "n64", "gbc", "gba", "gc", "wii", "3ds", "psp",
         ] {
-            assert_eq!(value(&rows, id), "No BIOS needed", "{id}");
+            assert_eq!(value(&rows, id), "Not needed", "{id}");
         }
         assert_eq!(
             value(&rows, "nds"),
-            format!("Optional: put bios7.bin, bios9.bin and firmware.bin in {dir}/")
+            format!("Optional: For some Games, put bios7.bin, bios9.bin and firmware.bin in {dir}/")
         );
-        assert_eq!(value(&rows, "wiiu"), "Handled by Cemu");
+        assert_eq!(value(&rows, "wiiu"), "In Cemu");
         for id in ["switch2", "ps5"] {
             assert_eq!(value(&rows, id), "Not playable yet", "{id}");
         }
         assert_eq!(
             value(&rows, "ps2"),
-            format!("Missing: put your own BIOS dump, any file name, in {dir}/pcsx2/bios/")
+            format!("Missing: Put your own BIOS dump, any file name, in {dir}/pcsx2/bios/")
         );
     }
 
@@ -268,14 +228,14 @@ mod tests {
     fn found_names_the_file_actually_there() {
         let (_dir, ctx) = world();
         fs::write(ctx.games_root.join("bios/SCPH5502.BIN"), b"x").unwrap();
-        assert_eq!(value(&Bios::default().rows(&ctx), "ps1"), "Found SCPH5502.BIN");
+        assert_eq!(value(&Bios::default().rows(&ctx), "ps1"), "Found: SCPH5502.BIN");
         let ps2 = ctx.games_root.join("bios/pcsx2/bios");
         fs::create_dir_all(&ps2).unwrap();
         fs::File::create(ps2.join("My PS2.bin"))
             .unwrap()
             .set_len(4 << 20)
             .unwrap();
-        assert_eq!(value(&Bios::default().rows(&ctx), "ps2"), "Found My PS2.bin");
+        assert_eq!(value(&Bios::default().rows(&ctx), "ps2"), "Found: My PS2.bin");
     }
 
     /// #42: the DS's own BIOS and firmware are optional; the row names the ones still missing, by
@@ -290,20 +250,20 @@ mod tests {
         file("BIOS9.BIN", 4_096);
         assert_eq!(
             value(&Bios::default().rows(&ctx), "nds"),
-            format!("Optional: put bios9.bin and firmware.bin in {dir}/"),
+            format!("Optional: For some Games, put bios9.bin and firmware.bin in {dir}/"),
             "melonDS DS opens them by exact name"
         );
         file("bios9.bin", 4_096);
         file("firmware.bin", 1);
         assert_eq!(
             value(&Bios::default().rows(&ctx), "nds"),
-            format!("Optional: put firmware.bin (the one there is the wrong size) in {dir}/"),
+            format!("Optional: For some Games, put firmware.bin (the one there is the wrong size) in {dir}/"),
             "a file of a size the Core refuses doesn't count, and the row says why"
         );
         file("firmware.bin", 262_144);
         assert_eq!(
             value(&Bios::default().rows(&ctx), "nds"),
-            "Found bios7.bin, bios9.bin, firmware.bin"
+            "Found: bios7.bin, bios9.bin, firmware.bin"
         );
     }
 
@@ -321,7 +281,7 @@ mod tests {
         let root = Path::new("/srv/Games");
         assert_eq!(
             missing_text(&cores::PS2_BIOS, root),
-            "Missing: put your own BIOS dump, any file name, in /srv/Games/bios/pcsx2/bios/"
+            "Put your own BIOS dump, any file name, in /srv/Games/bios/pcsx2/bios/"
         );
     }
 
@@ -342,15 +302,7 @@ mod tests {
         assert_eq!((s.section(), s.focus()), ("BIOS", Focus::Rows));
         assert_eq!(s.hints(), [Hint::new(&[Action::Back], "Back")]);
         let ps1 = SYSTEMS.iter().position(|s| s.id == "ps1").unwrap();
-        let r = Bios::default().layout(&Bios::default().rows(ctx))[ps1].0;
-        s.handle(
-            Input::Pointer(Pointer::Click {
-                x: r.x + 10.0,
-                y: r.y + 10.0,
-            }),
-            ctx,
-        );
-        assert_eq!(s.row(), ps1, "a click goes by the table's layout");
+        act(&mut s, ctx, &vec![Action::Down; ps1]);
         assert!(matches!(act(&mut s, ctx, &[Action::Confirm]), Transition::None));
         assert_eq!((s.focus(), s.row()), (Focus::Rows, ps1), "Confirm does nothing");
 
@@ -368,7 +320,7 @@ mod tests {
         assert_eq!(s.section(), "BIOS");
         assert_eq!(
             value(&s.rows, "ps1"),
-            "Found scph5501.bin",
+            "Found: scph5501.bin",
             "re-checked when shown"
         );
         assert_eq!(s.hints(), [Hint::new(&[Action::Back], "Back")]);

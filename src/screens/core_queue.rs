@@ -9,9 +9,6 @@ use std::path::Path;
 
 use crate::cores::{self, CoreInfo, Download, DownloadState};
 use crate::ctx::Ctx;
-use crate::ui::Rect;
-use crate::ui::gfx::Gfx;
-use crate::ui::theme::Colour;
 
 /// Where a Core is in its download, beyond installed or not.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -175,7 +172,7 @@ pub fn status(job: Job, installed: bool) -> String {
         Job::Waiting => "Waiting".to_owned(),
         Job::Running(Some(f)) => format!("Downloading {}%", percent(f)),
         Job::Running(None) => "Downloading".to_owned(),
-        Job::Failed => "Download failed · Retry".to_owned(),
+        Job::Failed => "Download failed".to_owned(),
         Job::Done => "Downloaded".to_owned(),
     }
 }
@@ -183,14 +180,4 @@ pub fn status(job: Job, installed: bool) -> String {
 /// A fraction from 0 to 1 as a whole percentage, rounded down.
 pub fn percent(f: f32) -> u32 {
     (f * 100.0) as u32
-}
-
-/// A progress bar in `r` on a `track`, filled to `f` (0 to 1) with `fill`.
-pub fn progress_bar(gfx: &mut Gfx<'_>, r: Rect, f: f32, track: Colour, fill: Colour) {
-    let radius = r.h / 2.0;
-    gfx.fill_round_rect(r, radius, track);
-    let w = r.w * f.clamp(0.0, 1.0);
-    if w > 0.0 {
-        gfx.fill_round_rect(Rect::new(r.x, r.y, w, r.h), (w / 2.0).min(radius), fill);
-    }
 }
