@@ -2020,6 +2020,23 @@ mod tests {
     }
 
     #[test]
+    fn the_handheld_keeps_its_shape_while_games_rush_by() {
+        let games: Vec<u64> = (0..60).collect();
+        let mut s = Scene::new(vec![games], false, false);
+        s.rest();
+        run(&mut s, 0.5);
+        for i in 0..50 {
+            s.move_by(1);
+            for _ in 0..2 {
+                let f = s.step(DT);
+                let screen = f.list.draws.iter().find(|d| d.part == Part::HandheldTop).unwrap();
+                let [wide, tall] = [0, 4].map(|k| len([screen.at[k], screen.at[k + 1], screen.at[k + 2]]));
+                assert!((0.6..1.3).contains(&(tall / wide)), "{i}: {tall} to {wide}");
+            }
+        }
+    }
+
+    #[test]
     fn a_system_far_off_is_flown_to_and_the_next_one_is_a_jump() {
         let mut s = scene();
         s.show_systems(0);

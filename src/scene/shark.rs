@@ -457,6 +457,8 @@ struct Handheld {
     /// Seconds since the last signal rings, and the way they go.
     signal: f32,
     signal_dir: f32,
+    /// Seconds since it last showed another Game.
+    shown: f32,
     /// 0 = in the hand, 1 = in the pocket.
     pocketed: f32,
     to_pocket: bool,
@@ -531,6 +533,7 @@ impl Shark {
                 kick: Spring::new(0.0, 2.6, 0.34),
                 squash: Spring::new(1.0, 2.8, 0.4),
                 signal: 9.0,
+                shown: 9.0,
                 signal_dir: 1.0,
                 pocketed: 0.0,
                 to_pocket: false,
@@ -744,8 +747,14 @@ impl Shark {
         self.handheld.to_pocket
     }
 
-    /// Reacts to another Game on the handheld, to the left (-1) or right (1).
+    /// Reacts to another Game on the handheld, to the left (-1) or right (1). While Games rush by, only
+    /// the first one knocks the handheld, or the knocks would add up and bend it out of shape.
     pub fn show_game(&mut self, dir: f32) {
+        const RUSH: f32 = 0.14;
+        self.look = dir;
+        if std::mem::take(&mut self.handheld.shown) < RUSH {
+            return;
+        }
         self.handheld.kick.v += dir * 9.0;
         self.handheld.squash.v -= 5.0;
         self.handheld.signal = 0.0;
@@ -755,7 +764,6 @@ impl Shark {
         self.joint(J::Up).v -= 2.4;
         self.joint(J::HeadY).v += dir * 7.0;
         self.joint(J::Jaw).v += 5.0;
-        self.look = dir;
         self.blink = self.blink.min(0.12);
     }
 
@@ -859,6 +867,7 @@ impl Shark {
         handheld.kick.step(dt);
         handheld.squash.step(dt);
         handheld.signal += dt;
+        handheld.shown += dt;
         if self.hop.is_none() {
             handheld.to_pocket = false;
         }
