@@ -25,7 +25,7 @@ way, and what's still open.
 | M7 Speedrun timer (1.1), and issues #53 to #57 | Built 2026-12-23; goes into `main` after 1.0 | `v1.1` | No |
 | M12 Wii U inside Panthalassa (1.3) | Built, reviewed; goes into `main` after 1.0 | `m12-wiiu` | No |
 | M14 Switch Game updates (1.2) | Built, reviewed; goes into `main` after 1.0 | `m14-switch-updates` | No |
-| The new name and look ([rebrand.md](rebrand.md)) | Built 2026-12-24; the owner looks at it, then the cut-over | `rebrand-panthalassa` | No |
+| The new name and look ([rebrand.md](rebrand.md)) | Done; released as 0.4.0-beta.1 (2026-12-24) | `rebrand-panthalassa` | Yes |
 
 Each milestone branch builds on the previous one. `main` has everything through M6 (merged on
 2026-10-26), plus the M7 spec, the license and the README: v1 is complete. M8 (ADR 0016), built on
@@ -36,8 +36,8 @@ Controller on Wii and PlayStation buttons by letter for Nintendo-lettered pads; 
 in [manual-checks.md](manual-checks.md#8-switch-2-ps5-and-the-wii-classic-controller-020-beta2).
 0.2.0-beta.3 (2026-11-03) lets the menus fill screens taller than 16:9 (FR-UI-6, ADR 0018); its manual
 checks are in [manual-checks.md](manual-checks.md#9-menus-on-a-1610-screen-020-beta3).
-Those beta releases were made under Panthalassa's earlier name and deleted from GitHub when it was renamed on
-2026-11-23; their tags stay. 0.3.0-beta.1 (2026-12-22) is the first release named Panthalassa.
+The betas before 0.4.0-beta.1 were made under Panthalassa's earlier names and are deleted from GitHub; their tags
+stay. 0.4.0-beta.1 (2026-12-24) is the first release named Panthalassa.
 
 ## Code map
 

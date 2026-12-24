@@ -459,6 +459,10 @@ commits in `swigino/` rather than added to a patch file. F3 and F4 don't block M
   45189432281: `swigino_libretro.so.zip`, 16.7 MB, SHA-256 `ce189d45…8a86`, now pinned in
   `src/cores.rs` in place of `swigino-1`, which is withdrawn. `hw_swigino_boots_…` passes on that
   exact Core.
+- **Third release (2026-12-24): `swigino-3`** (tag on `9ef5641`), built and published by Actions run
+  51670753575 under the app's new name and address: `swigino_libretro.so.zip`, 16.7 MB, SHA-256
+  `cc8e0c02…70fb`, now pinned in `src/cores.rs` in place of `swigino-2`. `swigino/` itself only changed
+  its name for the app.
 - **Merged (2026-11-23):** the owner merged `m13-switch-core` into `main` at `a74c5f2`. Still open:
   the Setup and Play download screens with the real network (manual checks, section 10).
 - If this works, M11's shadPS4 Core, now planned as `patches/shadps4/`, could follow the same route.

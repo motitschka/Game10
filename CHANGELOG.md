@@ -1,7 +1,10 @@
 # Changelog
 
-## Unreleased
+## 0.4.0-beta.1 (2026-12-24)
 
+A new name and a completely new look.
+
+### New
 - The app has its final name, Panthalassa. The first start moves your settings and library to the new
   folders and keeps a backup of the old Config and library database.
 - **A new look.** A small red shark on an island holds up a handheld that always shows what you have chosen, by day
@@ -21,7 +24,13 @@
   any other button makes it faster. Pausing shrinks the Game onto the handheld, and going on brings it back.
 - The app has a new icon: the red fin from its logo.
 - Games no longer have a wide background picture, only their cover.
-- Fixed: a PSP Game that was stopped in its first second crashed the app.
+
+### Fixed
+- **A PSP Game that was stopped in its first second** crashed the app.
+
+### Known problem
+- Very rarely, Panthalassa stops responding when you quit a Switch Game, and has to be closed by force. It was seen
+  in 3 of 690 test stops on a busy computer.
 
 ## 0.3.0-beta.2 (2026-12-23)
 
@@ -40,8 +49,7 @@ Fixes for crashes with PS2 and Switch Games in 0.3.0-beta.1. Nothing new otherwi
 
 ## 0.3.0-beta.1 (2026-12-22)
 
-Switch plays inside Panthalassa, on a Core of Panthalassa's own, and Home and the grids are redesigned. This is
-the first release under the name Panthalassa.
+Switch plays inside Panthalassa, on a Core of Panthalassa's own, and Home and the grids are redesigned.
 
 ### New
 - **Switch plays inside Panthalassa,** on swigino, Panthalassa's own fork of suyu's libretro Core, with the

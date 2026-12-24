@@ -138,6 +138,14 @@ state and Restart the new picture comes back, not the old one.
 Reduced motion shows still pictures. Input is
 never blocked by an animation. Screens still draw nothing while the window is hidden or a Game runs.
 
+**The shark flies** when the Systems go by fast (asked for by the owner on 2026-12-24). Each repeat of a held key used to
+start the jump over while the camera cut across the ring. Now a second step before he has landed makes him glide along
+the ring with the camera beside him, and he lands on the System the player stops at (`Flight` in `src/scene/mod.rs`).
+
+**There is a Minimal design** (asked for by the owner on 2026-12-24): Settings → Display → Design (FR-UI-13). It has no
+shark, no islands and no opening, only flat covers and Systems on a plain background (`src/screens/flat.rs`). The menus
+look the same where OpenGL is missing.
+
 ## R7: finishing
 
 **The README and the documents follow the new look** (2026-12-24). `scripts/readme-pictures.sh` takes the README's
