@@ -84,7 +84,7 @@ The table is in **System Order**: Nintendo first, then Sony, each by European re
 
 - **FR-ART-1** Panthalassa fetches tall covers from SteamGridDB, matching the title cleaned from the file or folder name (FR-LIB-6) and taking the top result automatically. Renaming a Game changes only its Display Title, never which Artwork it gets; a new file name searches again.
 - **FR-ART-2** "Choose artwork" lets the player browse other SteamGridDB covers for that Game.
-- **FR-ART-3** Without an API key, or without a match, Panthalassa shows the Display Title and a System icon.
+- **FR-ART-3** Without an API key, or without a match, Panthalassa draws a cover in the System's colour with the Display Title on it.
 - **FR-ART-4** Fetched Artwork is cached locally and not re-downloaded on every start.
 - **FR-ART-5** A Game's release date is the one SteamGridDB gives for the game its title matched (FR-ART-1). When the player sorts a grid by Newest release or Oldest release, Panthalassa asks SteamGridDB once for each Game in that grid whose date it has not asked for yet, in the background and without fetching images; it never asks about the whole library on its own (SteamGridDB's terms forbid bulk use). Without an API key or without a match, a Game has no release date. A grid sorted by a release order says why its Games are not in date order: without an API key, "Release dates need a SteamGridDB API key (Settings → Artwork)"; with a key but SteamGridDB's requests stopped this run (the key refused, or asked to slow down), "Release dates can't be fetched right now (SteamGridDB refused the requests)"; while dates are being asked for, "Getting release dates… n of N".
 
@@ -156,10 +156,21 @@ Built in milestone 8 (ADR 0016, research in [research/m8-newer-cores.md](researc
 - **FR-UI-8** Beside a grid, a box shows the chosen Game's Display Title, its System and, on Console Pages
   and "See all", its Playtime, but not for a Game played for less than a minute. Settings → Display →
   Show Playtime (on by default) can leave the Playtime out there. Home's box always shows it.
+- **FR-UI-9** The menus take place in one scene: a red shark on an island in a prehistoric sea, whose
+  handheld shows what is chosen, a Game's cover or a picture for a setting. It is drawn beside the menus
+  with OpenGL (ADR 0025); without OpenGL the menus stand on a plain background and stay fully usable.
+- **FR-UI-10** Panthalassa starts with an opening of 3.8 seconds that shows its name and who made it. Any key,
+  button or click skips it and does nothing else. It doesn't play after First-run Setup or without OpenGL.
+- **FR-UI-11** Starting an embedded Game throws the handheld at the player, and its screen opens onto the
+  Game; Back stops this, any other press makes it faster. Pausing shrinks the Game's picture onto the
+  handheld, and resuming brings it back before the Game and its sound go on.
+- **FR-UI-12** Settings → Display → Motion can be set to Reduced. Then nothing fades, slides or jumps, the
+  opening doesn't play, and starting and pausing a Game show still pictures. No animation ever makes the
+  player wait before the next press counts.
 
 ### Settings
 
-- **FR-SET-1** Settings contains: SteamGridDB API key, Hidden games, Games Root location, Rescan library, Update/redownload Cores, Controller test, Reset Playtime and stats, BIOS status per System, Startup window mode, DS and 3DS screen layout, Menu button style, Home Shelves (which are shown, and their order), Games per row, Show Playtime, About.
+- **FR-SET-1** Settings contains: SteamGridDB API key, Hidden games, Games Root location, Rescan library, Update/redownload Cores, Controller test, Reset Playtime and stats, BIOS status per System, Startup window mode, DS and 3DS screen layout, Menu button style, Home Shelves (which are shown, and their order), Games per row, Show Playtime, Motion, Day and evening, About.
 
 ### Setup and configuration
 

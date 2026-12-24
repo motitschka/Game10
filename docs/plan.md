@@ -11,7 +11,7 @@ step's Status changes in the commit that finishes it.
 | 2 | B3: automatic checks, release script, app metadata, then **0.3.0-beta.1** | Claude, the owner approves the release | Done; 0.3.0-beta.1 published 2026-12-22, 0.3.0-beta.2 with crash fixes 2026-12-23 |
 | 3 | Bug clean-up before 1.0 | Claude | Done, except that #42 needs the owner's replay |
 | R | The new name and the new look: [rebrand.md](rebrand.md) | Claude, the owner approves the cut-over | Started 2026-12-23; comes before step 4 |
-| 4 | B2: the 65 manual checks | The owner; Claude fixes what fails | Not started |
+| 4 | B2: the 74 manual checks | The owner; Claude fixes what fails | Not started |
 | 5 | **1.0.0-rc.1**, then **1.0.0** | Claude, the owner approves each release | Not started |
 | 6 | **1.1**: M7 Speedrun timer, and the issues deferred past 1.0 | Claude | Built 2026-12-23, joined on `v1.1`; into `main` only after 1.0 |
 | 7 | **1.2**: M10 PS3, and Switch Game updates (M14, proposed) | Claude, needs the owner's PS3 firmware file | M14 built on `m14-switch-updates`, into `main` only after 1.0; M10 not started |

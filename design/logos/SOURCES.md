@@ -1,12 +1,13 @@
 # System logos: sources
 
-The logos in this folder are trademarks of Nintendo and of Sony Interactive Entertainment. Panthalassa shows
-them only to name the Systems whose Games it lists. They are not covered by Panthalassa's GPL-3.0 licence,
+The logos in this folder are trademarks of Nintendo and of Sony Interactive Entertainment. Panthalassa
+showed them until December 2026, only to name the Systems whose Games it lists; its new look writes the names
+instead. They are not covered by Panthalassa's GPL-3.0 licence,
 and Panthalassa is not affiliated with or endorsed by either company.
 
 Each `<system id>.svg` was downloaded unchanged from Wikimedia Commons on 2026-11-16, where it is marked
 as public domain (too simple to be copyrighted). `design/make_logos.sh` renders them to the PNG files in
-`assets/logos/`, turning black and near-black parts white so they read on the dark menus; coloured parts
+`assets/logos/`, turning black and near-black parts white so they read on dark menus; coloured parts
 keep their official colours.
 
 | System | File | Commons page | Bytes | SHA-1 |

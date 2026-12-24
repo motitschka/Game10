@@ -37,7 +37,7 @@ can still be borrowed. How the look is drawn is in ADR 0025.
 | R4 | Home, the Systems scroll and the Details Page | Built 2026-12-24; waits for the owner's look |
 | R5 | Every other screen | Built 2026-12-24; waits for the owner's look |
 | R6 | Opening, Play and page transitions; Reduced motion; speed | In the app; not yet measured on a weak graphics chip |
-| R7 | Icon, README, docs, screenshots, full checks | The icon is done |
+| R7 | Icon, README, docs, screenshots, full checks | The icon, README and documents are done; the old designs wait for the owner's word |
 | R8 | The cut-over: GitHub, the release, the owner's computer | Waits for the owner's go-ahead |
 
 ## Owner's decisions
@@ -141,8 +141,10 @@ never blocked by an animation. Screens still draw nothing while the window is hi
 
 ## R7: finishing
 
-Requirements, `CONTEXT.md`, README and mockups follow the new look; `design/generate_mockups.py` and the old
-mockups go, and so do the designs that weren't picked. **The app icon is done** (2026-12-24):
+**The README and the documents follow the new look** (2026-12-24). `scripts/readme-pictures.sh` takes the README's
+pictures from the app with invented Games. `design/generate_mockups.py`, the old mockups, the unused System logos and the
+designs that weren't picked go once the owner has seen the list. The mockups 11 to 16 are still the only design for the
+speedrun screens. **The app icon is done** (2026-12-24):
 the red fin that is every A in the logo, as the owner wants it. A portrait of the shark came before it (`3593900`). The smoke screenshots are redone, and the
 real-Core tests and the release check run in full.
 
@@ -155,7 +157,8 @@ One sitting, after the owner has tried the app and said yes. It can't be undone 
 2. Back up the repository, rewrite the history on every branch and tag, check it, rename the repository
    on GitHub and force-push. Take the name out of issues, comments and release titles.
 3. Rebuild the Switch Core as `swigino-3` under the new address, pin it, and test it.
-4. Publish the first Panthalassa beta. Only then delete the two old betas and `swigino-2`: installed
+4. Publish the first Panthalassa beta, with the README's pictures in the store entry too (`<screenshots>` in the
+   metainfo file needs their final address). Only then delete the two old betas and `swigino-2`: installed
    copies download the Switch Core from there.
 5. Install it on the owner's computer, check that the library moved, then rename the project folder.
 

@@ -73,8 +73,8 @@ Two people use Panthalassa:
 ## Epic 3: Browse by console
 
 **US-48 As many covers as I like.** As a player, I want to choose how many Games a grid shows per row, so I can trade cover size for overview.
-- Settings → Display sets Games per row from 6 to 10; Console Pages, "See all" and Search follow it.
-- The grid is centred, with the same gap on both sides.
+- Settings → Display sets Games per row from 5 to 8; Console Pages, "See all" and Search follow it.
+- The gaps between covers stay the same; the covers grow or shrink to fit beside the shark.
 - *Covers FR-UI-7*
 
 **US-49 Sort by release.** As a player, I want to sort a grid by release date, so I can walk a System's history in order.
@@ -145,7 +145,7 @@ Two people use Panthalassa:
 
 ## Epic 5: Artwork
 
-**US-17 Real cover art.** As a player with a SteamGridDB key, I want covers and backgrounds fetched automatically, so the library looks like a real console menu.
+**US-17 Real cover art.** As a player with a SteamGridDB key, I want covers fetched automatically, so the library looks like a real console menu.
 - After a scan, matched Games show a tall cover in grids and Shelves and on the Details Page.
 - Art is cached, and a restart doesn't re-download it.
 - *Covers FR-ART-1, FR-ART-4*
@@ -155,7 +155,7 @@ Two people use Panthalassa:
 - *Covers FR-ART-2*
 
 **US-19 Works without a key.** As a new player without a key, I want Panthalassa to still look clean.
-- Games without art show the Display Title and a System icon. Nothing is broken or blank.
+- Games without art show a drawn cover in the System's colour with the Display Title on it. Nothing is broken or blank.
 - *Covers FR-ART-3*
 
 **US-20 Enter my key easily.** As a player, I want to paste my SteamGridDB key in Settings, and know it stays on my device.
@@ -243,9 +243,16 @@ Two people use Panthalassa:
 - *Covers FR-SET-1*
 
 **US-51 Playtime where I want it.** As a player, I want to choose where Playtime shows, so the menus stay as clean as I like.
-- Settings → Display → Show Playtime: Off, Grids, or Grids and Home.
-- It shows under the selected cover only, without the title, once a Game has run for a minute.
+- Settings → Display → Show Playtime: On or Off for the box beside a grid. Home's box always shows it.
+- It shows for the chosen Game only, once it has run for a minute.
 - *Covers FR-UI-8*
+
+**US-52 A place with a character.** As a player, I want the app to feel like a place of its own, so opening it is part of the fun.
+- The shark's handheld always shows what I have chosen, and he jumps along as I move around.
+- It is day or evening by my clock, or always the one I pick.
+- The app starts with an opening, and starting or pausing a Game goes through the handheld. A press skips the opening and speeds up the start.
+- With Motion set to Reduced, nothing moves, and everything still works.
+- *Covers FR-UI-4, FR-UI-9, FR-UI-10, FR-UI-11, FR-UI-12*
 
 ## Epic 10: Setup
 

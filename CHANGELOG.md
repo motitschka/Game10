@@ -4,6 +4,14 @@
 
 - The app has its final name, Panthalassa. The first start moves your settings and library to the new
   folders and keeps a backup of the old Config and library database.
+- **A new look.** A small red shark on an island holds up a handheld that always shows what you have chosen, by day
+  and, from 19:00 to 7:00, in the evening. Settings → Display → Day and evening can fix either one.
+- **Home** shows one Shelf at a time, with the chosen Game large and a box with its Playtime and when you last
+  played it.
+- **The Carousel** is a ring of islets, one per System, and a System opens as a row of covers. X shows the same
+  Games as a grid.
+- **Games per row** goes from 5 to 8 now (6 unless you change it), and **Show Playtime** is On or Off: Home always
+  shows it.
 - The app starts with a short opening. Any key, button or click skips it, and it doesn't play with Reduced
   motion on.
 - Starting a Game: the shark throws his handheld at you, and its screen opens onto the Game. Back stops it,

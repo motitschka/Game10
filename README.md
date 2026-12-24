@@ -26,15 +26,19 @@
 
 Panthalassa plays fourteen Systems itself, from NES to PS2, Wii and Switch, through libretro Cores inside
 its own window. Wii U, PS3 and PS4 are handed to their Standalone Emulators. Drop your games into
-one folder and browse them all from a single console-style menu, with a controller or with mouse and
-keyboard.
+one folder and browse them all with a controller or with mouse and keyboard. A small red shark on an
+island in a prehistoric sea shows you around: whatever you choose is on the screen of his handheld.
 
 <p align="center">
-  <img src="design/mockups/01-home.svg" width="49%" alt="Home with its Shelves (mockup)">
-  <img src="design/mockups/03-carousel.svg" width="49%" alt="The Carousel of Systems (mockup)">
+  <img src="docs/pictures/home.webp" width="49%" alt="Home by day: the shark holds up his handheld with the chosen Game's cover on it">
+  <img src="docs/pictures/systems.webp" width="49%" alt="The Carousel in the evening: the shark stands on the Nintendo 64's islet, with the other Systems' islets around it">
+</p>
+<p align="center">
+  <img src="docs/pictures/details.webp" width="49%" alt="The Details Page: the shark sits beside his handheld, with Play, Options and the Game's facts">
+  <img src="docs/pictures/grid.webp" width="49%" alt="All Games as a grid of covers, with the chosen one on the shark's handheld">
 </p>
 
-<sub>Design mockups from <code>design/mockups/</code>; the running app follows them closely.</sub>
+<sub>Pictures of the app itself. The Games in them are made up.</sub>
 
 ## Status
 
@@ -64,12 +68,15 @@ Details are in [docs/milestones.md](docs/milestones.md), and the current state i
 - **One library for 19 Systems.** Panthalassa scans one folder per System, cleans up file names into Display
   Titles (`Super Mario World (USA) [!].sfc` becomes "Super Mario World"), and notices added, removed and
   renamed Games while it runs.
-- **Home:** up to four Shelves (Favorites, Continue playing, Recently added, Most played), two per
-  screen with big covers, each with up to 20 Games and a "See all" grid of every Game you have. You
-  choose which Shelves show, and in what order, in Settings → Home.
-- **Carousel:** every System in a fixed order, shown by its logo and themed per System, opening that
-  System's Console Page: a grid of its Games, 6 to 10 per row as you like, sorted A–Z, Z–A, by Last
-  played, Most played, Recently added, Newest release or Oldest release.
+- **Home:** up to four Shelves (Favorites, Continue playing, Recently added, Most played), one at a
+  time with the chosen Game large, each with up to 20 Games and a "See all" grid of every Game you
+  have. You choose which Shelves there are, and in what order, in Settings → Home.
+- **Carousel:** every System in a fixed order, each on an islet in its own colour with something
+  prehistoric on it. It opens the System's Console Page: its Games as a row of covers, or as a grid with
+  5 to 8 per row as you like, sorted A–Z, Z–A, by Last played, Most played, Recently added, Newest
+  release or Oldest release.
+- **Day and evening:** the island is sunny by day and dark from 19:00 to 7:00, or always the one you like
+  better. With Reduced motion, nothing moves.
 - **Fourteen Systems play inside Panthalassa,** from NES to PS2, Wii and Switch. Each Core downloads
   automatically the first time you play that System. You get a Pause Menu, three Save State slots with
   screenshots, a Resume State written on quit, and In-game Saves that are always kept. Up to four
@@ -82,8 +89,8 @@ Details are in [docs/milestones.md](docs/milestones.md), and the current state i
   you browse, caches it, and lets you pick another cover. It searches by the file name with its
   region and other tags taken out, so renaming a Game in Panthalassa keeps its Artwork. To tell a remake
   from the original, put the year in the file name, as in
-  `The Legend of Zelda - Ocarina of Time (2026).nup`. Without a key, Games show their Display Title
-  and System.
+  `The Legend of Zelda - Ocarina of Time (2026).nup`. Without a key, a Game gets a drawn
+  cover with its Display Title on it.
 - **Details Page:** selecting a Game opens it, with its cover, Playtime, last played, Save States,
   release year, file and size. Play starts it from there.
 - **Options Menu:** on any Game, add it to your five Favorites, start it from a Save State slot, choose
@@ -138,8 +145,9 @@ There are three ways to get it:
 
 - **SDL3 and SDL3_ttf**, version 3.2 or newer.
 - **OpenGL**, which every desktop has, and **Vulkan** for Switch Games.
-- **fontconfig's `fc-match`**, to find the Adwaita Sans font (GNOME's interface font). fontconfig picks
-  another font if Adwaita Sans is missing, but Panthalassa won't start without `fc-match`.
+- **fontconfig's `fc-match`**, to find a font for the characters that Panthalassa's own fonts lack, such as
+  Japanese ones. It looks for Adwaita Sans (GNOME's interface font) and takes another font if that is
+  missing, but Panthalassa won't start without `fc-match`.
 - **Flatpak with Flathub**, for the Standalone Emulators of the three External Systems (Wii U, PS3
   and PS4). Embedded Systems don't need it.
 - **XWayland or an X session**, for PSP only. GNOME has XWayland.
@@ -433,7 +441,7 @@ without a restart.
 
 ## Settings
 
-Open Settings with Start on a controller, Ctrl+, on the keyboard, or the gear in the top bar. It has
+Open Settings with Start on a controller, Ctrl+, on the keyboard, or the gear button in the top bar. It has
 eight sections, down the left:
 
 - **Library:** the Games Root location (choose it to change it), Rescan library, Hidden games (bring one back), and
@@ -468,16 +476,19 @@ back; Settings → Controls → Menu button style switches to Xbox or PlayStatio
 
 | In menus | Controller | Keyboard | Mouse |
 |---|---|---|---|
-| Move | D-pad | Arrow keys | Point, or scroll the wheel |
+| Move | D-pad | Arrow keys | Point at it in lists and grids, click it on Home and the Carousel, or scroll the wheel |
 | Confirm | Right face button (A) | Enter or Space | Click |
 | Back | Bottom face button (B) | Esc or Backspace | Mouse back button |
 | Switch between Home and the Carousel | L1 / R1 | Q / E or Tab | Click a tab |
 | Open a Game's Options Menu | Left face button (Y) | F | Right-click |
-| Change the sort order on a Console Page | Top face button (X) | S | |
-| Search | L3 | Ctrl+F | Click the search pill |
+| Show the Games as a grid; in a grid, sort them | Top face button (X) | S | Click Sort, in a grid |
+| Search | L3 | Ctrl+F | Click the magnifying glass |
 | Settings | Start | Ctrl+, | Click the gear |
 | Paste, in a text field | | Ctrl+V | |
 | Fullscreen | | F11 | |
+
+While the opening plays, any button, key or click skips it. While a Game starts, Back stops it and any other
+button makes it faster.
 
 In an embedded game, buttons map by position to the original console's controller. On PS1, PS2 and PSP, a
 controller with Nintendo letters (a Switch Pro Controller, a Joy-Con pair, or a single Joy-Con held
@@ -641,7 +652,10 @@ cargo fmt --check
   `.testdata/`, which is gitignored and never committed.
 - `scripts/smoke-screens.sh` renders every screen headless into `target/smoke/` to check for visual
   regressions.
-- `python3 design/generate_mockups.py` regenerates the screen mockups in `design/mockups/`.
+- `scripts/sample-library.py` makes a library of made-up Games to try the menus with, apart from your own, and
+  `scripts/readme-pictures.sh` takes this page's pictures from it.
+- `python3 -m http.server --directory design/panthalassa` serves the prototype of the look,
+  `32-checker-bay.html`, which runs in a browser.
 
 The specification lives in `docs/`:
 
@@ -674,7 +688,8 @@ The fonts built into the app, Gabarito and M PLUS Rounded 1c, are under the
 
 ## Trademarks
 
-The System logos on the Carousel and the Console Pages are trademarks of Nintendo and of Sony Interactive
-Entertainment. Panthalassa uses them only to name the Systems, they are not covered by the GPL-3.0 licence,
-and Panthalassa is not affiliated with or endorsed by either company. Where each comes from is in
+The names of the Systems are trademarks of Nintendo and of Sony Interactive Entertainment. Panthalassa uses
+them only to say which System a Game is for, and is not affiliated with or endorsed by either company. The
+app doesn't show the Systems' logos. The repository still has them; they are not covered by the GPL-3.0
+licence, and where each comes from is in
 [design/logos/SOURCES.md](design/logos/SOURCES.md).

@@ -25,6 +25,7 @@ way, and what's still open.
 | M7 Speedrun timer (1.1), and issues #53 to #57 | Built 2026-12-23; goes into `main` after 1.0 | `v1.1` | No |
 | M12 Wii U inside Panthalassa (1.3) | Built, reviewed; goes into `main` after 1.0 | `m12-wiiu` | No |
 | M14 Switch Game updates (1.2) | Built, reviewed; goes into `main` after 1.0 | `m14-switch-updates` | No |
+| The new name and look ([rebrand.md](rebrand.md)) | Built 2026-12-24; the owner looks at it, then the cut-over | `rebrand-panthalassa` | No |
 
 Each milestone branch builds on the previous one. `main` has everything through M6 (merged on
 2026-10-26), plus the M7 spec, the license and the README: v1 is complete. M8 (ADR 0016), built on
@@ -51,8 +52,9 @@ Those beta releases were made under Panthalassa's earlier name and deleted from 
 | `src/file_manager.rs` | "Show file": FileManager1 `ShowItems` over D-Bus, `xdg-open` fallback, on a thread |
 | `src/libretro/` | The Core host: own FFI, callbacks, `hw.rs` (OpenGL FBO, readback), `log.c` (variadic log callback) |
 | `src/session/` | Running an embedded Game: `sdl.rs` (session, audio, timing, GL host choice, start state), `input.rs` (ports, pads, keyboard, pointer, sticks, pause trigger), `timing.rs`, `saves.rs` (In-game Saves), `states.rs` (Save States, Resume State, slot info), `gl.rs` / `glx.rs` (GL hosts) |
-| `src/screens/` | Home, game grid (See all, Console Pages), Carousel, `details.rs` (Details Page), `options.rs` (Options Menu with its replace picker, slot picker and rename view), `artwork_picker.rs`, Pause Menu, Playing, download, messages |
-| `src/ui/` | `gfx.rs` (drawing over SDL_Renderer, game textures, the Artwork texture cache), `cover.rs` (covers with placeholder fallback), `text_entry.rs` (text field and on-screen keyboard; M6 search reuses it), `nav.rs` (screens, tabs, modals, `Transition::Replace`), `controls.rs` / `input.rs` (menu input, text mode), `chrome.rs`, `text.rs`, `theme.rs` |
+| `src/scene/` | The world behind the menus, drawn with OpenGL (ADR 0025): `mod.rs` (what is where, and every move), `shark.rs`, `world.rs`, `relics.rs` (the Systems' things), `opening.rs`, `models.rs` / `build.rs` (the shapes), `gpu.rs` with `shaders/`, `paint.rs`; `src/wordmark.rs` has the name's letters |
+| `src/screens/` | `behind.rs` (the one scene all screens share), Home, Console Pages as a row (`console_page.rs`), game grid (See all, a Console Page's grid), Carousel, `starting.rs` (a Game's start), `details.rs` (Details Page), `options.rs` (Options Menu with its replace picker, slot picker and rename view), `artwork_picker.rs`, Pause Menu, Playing, download, messages |
+| `src/ui/` | `gfx.rs` (drawing over SDL_Renderer, game textures, the Artwork texture cache), `bay.rs` (the look's colours, lettering, panels and top bar), `desk.rs` (lists and grids beside the shark), `lcd.rs` (the handheld's screen), `cover.rs` (covers, drawn ones without Artwork), `text_entry.rs` (text field and on-screen keyboard; M6 search reuses it), `nav.rs` (screens, tabs, modals, `Transition::Replace`), `controls.rs` / `input.rs` (menu input, text mode), `chrome.rs`, `text.rs`, `theme.rs` |
 | `src/screens/settings/` | Settings (M6): `mod.rs` (sections column, the `Section` trait, `Row`), one file per section (`library.rs`, `games_root.rs`, `hidden.rs`, `artwork.rs` with the key modal, `bios.rs`, `cores.rs`, `controls.rs`, `display.rs`, `about.rs`) |
 | `src/screens/setup/` | First-run Setup (M6): `mod.rs` (frame, `Model`, `Step` trait, Finish), steps `systems.rs`, `emulators.rs`, `folders.rs`, `cores.rs`, `key.rs` |
 | `src/screens/search.rs`, `controller_test.rs`, `confirm.rs`, `core_queue.rs` | Search; Controller test (raw pad state from `ctx.controllers`); the reusable confirmation modal; the Core download queue shared by Settings and Setup |
@@ -66,7 +68,7 @@ Those beta releases were made under Panthalassa's earlier name and deleted from 
   `.testdata/` (below). Run them on an otherwise idle machine: the Switch tests give a Game 6 s to show
   its picture, which isn't enough beside a build.
 - `cargo clippy --all-targets -- -D warnings` and `cargo fmt --check`.
-- `scripts/smoke-screens.sh [out-dir]` renders every screen and flow headless (87 shots, 20 of
+- `scripts/smoke-screens.sh [out-dir]` renders every screen and flow headless (114 shots, 25 of
   them at 1920×1200, about two minutes) into `target/smoke/`; it prints FAIL if a shot fails or a tall
   shot has the wrong size. Look at them before every new milestone, and add a shot for
   every new screen. A worktree has no `.testdata/`: symlink it in (it's gitignored) and remove the
@@ -169,23 +171,23 @@ The owner's `~/.config/panthalassa/secrets.toml` holds a real SteamGridDB key (m
     API) or three connection failures in a row stop requests for the run; a file host's error only
     fails that file.
   - Record: JSON in the library's `artwork` column (game id, the title it was searched for,
-    automatic or chosen cover and hero, or "no match"). Renaming re-searches automatic matches;
-    hand-chosen Artwork stays. Cache: `<data dir>/artwork/<cover|hero>/<SteamGridDB id>.<png|jpg>`.
+    automatic or chosen cover, or "no match"). Renaming re-searches automatic matches;
+    hand-chosen Artwork stays. Cache: `<data dir>/artwork/cover/<SteamGridDB id>.<png|jpg>`.
   - Only PNG and JPEG (`image` crate), only https URLs on SteamGridDB hosts. A top file that won't
     decode gives way to the next candidate; all bad is recorded as no Artwork.
   - Scheduler: jobs are queued only for Games actually drawn, dropped if not asked for in 60 polls
     (~1 s), picker lists before previews before covers, newest first, at most 64 pending, requests
     at least 250 ms apart, one network thread.
-  - Pictures are decoded down to the smallest size that still fills their box (covers 400×600,
-    heroes 1920×1080), cached in memory up to 256 MB; textures are dropped after 300 frames unseen
+  - Pictures are decoded down to the smallest size that still fills their box (covers 400×600),
+    cached in memory up to 256 MB; textures are dropped after 300 frames unseen
     or over 128 MB.
 
 - **M6 (Settings, search, First-run Setup):** the decisions are in [m6-design.md](m6-design.md)
-  and the mockups `design/mockups/17-*` to `32-*`. Beyond them:
+  (its mockups were replaced by the new look, [rebrand.md](rebrand.md)). Beyond them:
   - Search and Settings open from anywhere with chrome that isn't a modal or a text field. When one
     is already on the stack, opening it pops back to it rather than pushing a second copy.
   - Search hides the Home/Consoles tabs so its field has the top bar. Other pushed screens still
-    draw the tabs with a "‹ title" crumb; the mockups show only the crumb (open, below).
+    draw the tabs with a "‹ title" crumb; the M6 mockups showed only the crumb (open, below).
   - Screens below the top get `tick_covered`, so Settings' Core downloads keep going under a modal.
   - The Controller test turns off menu input from pads (`raw_controller`) and leaves on a 1.5 s
     hold of Back; keyboard and mouse still work.
@@ -236,7 +238,7 @@ The owner's `~/.config/panthalassa/secrets.toml` holds a real SteamGridDB key (m
   - #55: "No match" from SteamGridDB never expires; only a changed file name asks again. Neither a
     rename in Panthalassa nor Choose artwork does.
   - #56: the Artwork picker lists only the first page of results.
-  - #57: Settings and the Controller test draw the Home/Consoles tabs; the mockups show only the crumb.
+  - #57: Settings and the Controller test draw the Home and Systems tabs; the M6 mockups showed only the crumb.
 - **By design:** two Games in the same folder with the same stem but different extensions share save
   files, as RetroArch's do. The delete confirmation names the other Game.
 - **M6, manual, in a real window:**
