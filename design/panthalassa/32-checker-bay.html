@@ -14,6 +14,7 @@ Old sea  Volcanoes smoke on the horizon, fliers circle, long-necked swimmers loo
 Motion   Everything hops. Between islands the shark crouches, turns to the side, leaps and lands feet first, and the islet dips.
          Shelves are terraces of one fountain island, Systems are 19 islets in a ring, Details is a seat at the water's edge.
          On the way to another section the shark lets go of the handheld and grabs it again after landing: the arm never stretches.
+         Between Shelves it snaps the handheld shut and carries it in the pocket on its belt.
 Palette  ink #0B2350, white #FFFFFF, shark #EE2B33, stripes #9C0F22, belly #FFE8D6, bone #FFF3D6, handheld #FFD21F, cyan #22C3EE,
          lime #B7F03C, lava #FF7A1F. Shelves: noon #2A9DFF, afternoon #22BFE0, candy pink #FF8CC4, sunset #FF9B45 (skies), each
          with two floor colours.
@@ -206,6 +207,7 @@ const fern = (x, y, z, k, a, b, n = 9) => { for (let i = 0; i < n; i++) put(mm(T
 const reed = (x, z, n, a, b) => { for (let i = 0; i < n; i++) { cyl(x, i * .3, z, .07 - i * .006, .062 - i * .006, .3, i % 2 ? b : a, 6); for (let q = 0; q < 7; q++) { const g = q / 7 * 6.2832 + i, d = .3 - i * .035; rod([x, i * .3 + .28, z], [x + Math.cos(g) * d, i * .3 + .44, z + Math.sin(g) * d], .022, .01, b, 3); } } ball(x, n * .3 + .06, z, .07, .12, .07, C.brass, 5, 3); };
 const spiral = (a, b) => { let q = null; for (let i = 0; i < 27; i++) { const g = i * .52, d = .1 * Math.exp(g * .155), p = [Math.cos(g) * d, Math.sin(g) * d, 0]; if (q) rod(q, p, d * .3, d * .34, i % 2 ? a : b, 6); q = p; } }; // an ammonite, 1 = its radius
 const trilobite = (a, b) => { const n = 8; loft([[.34, .02], [.3, .1], [.12, .17]].map(([d, y]) => circle(10, (c, s) => [c * d, y, .34 + s * d * .8])), a); for (const s of [-1, 1]) ball(s * .17, .15, .42, .06, .05, .06, C.ink, 5, 3); for (let i = 0; i < n; i++) { const w = .3 - i * .026, z = .12 - i * .095; box(0, .09, z, w * .5, .15 - i * .008, .085, i % 2 ? a : b, .02); for (const s of [-1, 1]) put(mm(T(s * w * .62, .07, z), RZ(-s * .35)), () => box(0, 0, 0, w * .75, .06, .07, i % 2 ? b : a)); } };
+const POCKET = mm(T(.33, .06, .37), RY(.72), RX(-.06)); // on the body, at the right hip
 const P = {
   head: part(() => {
     loft(HEAD.map((r) => dome(r)), (x, y, z) => (z > .05 && y < .14 && Math.abs(x) < .45 && y < along(HEAD, clamp(z, .1, .9))[2] + .05 ? C.mouth : z < .1 && z > .06 && y < .12 ? C.mouth : z < .05 && y < -.2 ? C.belly : C.red));
@@ -224,6 +226,10 @@ const P = {
   lid: part(() => { ball(0, 0, 0, .185, .225, .085, (x, y) => (y < -.13 ? C.deep : C.red), 10, 6); }),
   body: part(() => { loft([[-.22, .24, .22, 0], [-.1, .4, .36, 0], [.1, .47, .43, .02], [.34, .45, .41, .03], [.6, .37, .33, 0], [.84, .28, .25, -.03]].map(([y, a, b, z]) => circle(12, (c, s) => [a * c, y, z + b * s], .5)), (x, y, z) => (z > .16 && y < .52 && Math.abs(x) < .33 ? C.cream : y > .5 ? C.deep : C.red)); for (const s of [-1, 1]) for (let i = 0; i < 5; i++) put(mm(T(s * .385, .14 + i * .085, .25 - i * .012), RY(s * .95), RZ(s * .3)), () => box(0, 0, 0, .2, .032, .06, C.deep));
     put(mm(T(0, .47, .02), RX(.2)), () => { const n = 14; for (let i = 0; i < n; i++) { const a = (k) => [Math.cos(k / n * 6.2832) * .445, 0, Math.sin(k / n * 6.2832) * .435]; rod(a(i), a(i + 1), .03, .03, C.cord, 4); } for (const [x, h, z] of [[-.21, .2, .42], [0, .32, .47], [.21, .2, .42]]) { put(T(x, -.03, z), () => { const b = circle(4, (c, q) => [c * h * .4, 0, q * .06], .5); b.forEach((v, i) => face([v, b[(i + 1) % 4], [0, -h, .03]], C.white)); face(b, C.bone2); }); } for (const x of [-.1, .1, -.29, .29]) ball(x, -.01, Math.sqrt(1 - x * x / .2) * .45, .045, .045, .045, x * x > .05 ? C.cyan : C.lava, 5, 3); }); }),
+  pouch: part(() => { // a pocket of hide on a belt; the handheld goes in here for the way to another Shelf
+    const n = 16, q = (k) => [Math.cos(k / n * 6.2832) * .48, .135 - Math.sin(k / n * 6.2832) * .03, .02 + Math.sin(k / n * 6.2832) * .445]; for (let i = 0; i < n; i++) rod(q(i), q(i + 1), .035, .035, C.cord, 4);
+    put(POCKET, () => { box(0, -.03, 0, .4, .33, .13, C.wood, .035); box(0, .125, .008, .43, .065, .15, C.dark); for (const x of [-.12, 0, .12]) box(x, -.145, .067, .06, .022, .02, C.bone); for (const e of [-1, 1]) for (const y of [-.07, .02]) box(e * .155, y, .067, .022, .05, .02, C.bone); ball(0, .125, .09, .045, .04, .035, C.bone, 6, 3); });
+  }),
   tail1: part(() => loft([[.12, .3], [-.1, .28], [-.21, .265], [-.32, .24], [-.48, .19]].map(([z, r]) => circle(8, (c, s) => [r * c, r * s, z], .5)), (x, y, z) => (y < -.1 ? C.belly : z < -.2 && z > -.32 ? C.stripe : C.red))),
   tail2: part(() => { loft([[.06, .2], [-.08, .18], [-.18, .16], [-.4, .12]].map(([z, r]) => circle(8, (c, s) => [r * c, r * s, z], .5)), (x, y, z) => (y < -.05 ? C.belly : z < -.1 && z > -.17 ? C.stripe : C.red)); rod([0, .1, -.1], [0, .36, -.26], .05, .01, C.bone, 5); }),
   tail3: part(() => { loft([[.05, .125], [-.24, .07]].map(([z, r]) => circle(6, (c, s) => [r * c, r * s, z], .5)), C.red); slab([[-.12, 0, .07], [-.2, .2, .05], [-.52, .62, .02], [-.7, .74, .01], [-.56, .3, .04], [-.42, .02, .06], [-.52, -.24, .03], [-.6, -.42, .01], [-.34, -.3, .03], [-.16, -.12, .05]], C.red, C.deep); }),
@@ -502,6 +508,7 @@ function stand() {
 }
 // A jump has three parts: a crouch with the head already turned, a leap seen from the side, and a landing with the feet first.
 // opt.ride: the camera and the handheld go along, and the shark lets go of the handheld until it has landed. opt.flip: a somersault.
+// opt.pocket: the handheld goes into the pocket first.
 // opt.dir: -1 or 1 to face left or right; without it the shark faces the way it travels, and on the spot it doesn't turn.
 const LEAP = { // the pose at takeoff, at the top and just before landing; b* is the right hand when it is free
   go: { lean: .5, hx: -.3, lx: -.2, ly: .44, lz: .44, lp: -.35, rx: .2, ry: .08, rz: -.5, rp: .95, ax: -.5, ay: 1.45, az: .62, bx: .62, by: .75, bz: -.55, tx: .5, ty: .1 },
@@ -512,21 +519,24 @@ const AIR = {}; let air = 0, flip = 0, handBig = 0, grab = 1, DT = 0; // the lea
 const turn = new Spring(0, 3.1, .62), dip = new Spring(0, 1.5, .26), body = () => mul(fm(me), RY(turn.x));
 const flight = (t = hop.t) => clamp((t - hop.wind) / (1 - hop.wind), 0, 1);
 function jump(h = 1.1, dur = .62, opt = {}) {
-  const s = stand(), up = me.y > s.y + .25; hop.b = opt.ride && Object.fromEntries(Object.entries(base).map(([k, v]) => [k, [v.x, v.to]])); if (RED) { Object.assign(me, s); hop.t = 1; return; }
+  const s = stand(), up = hop.t < 1 && !hop.wait && flight() > 0 && flight() < .97; hop.b = opt.ride && Object.fromEntries(Object.entries(base).map(([k, v]) => [k, [v.x, v.to]])); if (RED) { Object.assign(me, s); hop.t = 1; return; }
   const face = s.yaw - .3 + (view === 'systems' ? .22 : 0), dx = s.x - me.x, dz = s.z - me.z, side = dx * Math.cos(face) - dz * Math.sin(face); s.yaw = near(me.yaw, s.yaw);
-  hop.dir = opt.dir || (Math.abs(side) > .8 ? Math.sign(side) : 0); hop.flip = opt.flip ? 1 : 0; hop.free = !!opt.ride; hop.off = 0;
-  hop.wind = up || !hop.dir ? 0 : .11 / (dur + .11); hop.from = { ...me }; hop.to = s; hop.t = 0; hop.h = up ? h * .45 : h; hop.dur = hop.wind ? dur + .11 : dur;
+  hop.dir = opt.dir || (Math.abs(side) > .8 ? Math.sign(side) : 0); hop.flip = opt.flip ? 1 : 0; hop.free = !!opt.ride; hop.off = 0; const pk = opt.pocket && !up ? .17 * (1 - PK.v) : 0; if (opt.pocket) PK.to = 1;
+  hop.wind = up || !hop.dir ? 0 : (.11 + pk) / (dur + .11 + pk); hop.from = { ...me }; hop.to = s; hop.t = 0; hop.h = up ? h * .45 : h; hop.dur = hop.wind ? dur + .11 + pk : dur; hop.coil = pk / hop.dur; if (!pk) coil();
+}
+function coil() { // the crouch, with the head already turned
+  hop.coil = 0;
   if (hop.dir) { turn.to = hop.dir * 1.22; J.hy.v += hop.dir * 9; J.hy.to = hop.dir * -.12; lookX = hop.dir; } J.sq.v -= hop.wind ? 7 : 3; J.py.v -= hop.wind ? 3.4 : 0; J.jaw.v += 4;
 }
 const rideY = (a, b, e) => lerp(a, b, b < a ? e * e * e : 1 - Math.pow(1 - e, 3)) + Math.sin(e * Math.PI) * .9; // over the edge first, then down
 function leap(dt) { // moves the shark along the jump and sets the pose in the air
-  hop.t = Math.min(1, hop.t + dt / hop.dur); const k = flight(), e = hop.b ? k * k * (3 - 2 * k) : k * (1.12 - .12 * k), a = hop.from, b = hop.to;
+  hop.t = Math.min(1, hop.t + dt / hop.dur); if (hop.coil && hop.t >= hop.coil) coil(); const k = flight(), e = hop.b ? k * k * (3 - 2 * k) : k * (1.12 - .12 * k), a = hop.from, b = hop.to;
   for (const q of ['x', 'y', 'z', 'yaw']) me[q] = lerp(a[q], b[q], e); if (hop.b) me.y = rideY(a.y, b.y, e); me.y += (1 - Math.pow(Math.abs(2 * k - 1), 2.3)) * hop.h; // hangs a little at the top
   if (!hop.off && k > 0) { hop.off = 1; J.sq.v += 5.5; if (hop.wind) burst(a.x, a.y, a.z, 7, 1.2, C.white); }
   air = smooth(0, .16, k) * (1 - smooth(.88, 1, k)); const A = hop.dir ? LEAP : null; for (const q in TUCK) AIR[q] = !A ? TUCK[q] : k < .5 ? lerp(A.go[q], A.top[q], smooth(.1, .5, k)) : lerp(A.top[q], A.end[q], smooth(.5, .86, k));
   flip = hop.flip ? 6.2832 * smooth(.14, .8, k) : 0;
   if (hop.dir && k > .9) turn.to = 0; // turns back to you while it lands
-  if (hop.t < 1) return; air = flip = 0; turn.to = 0; if (hop.dir) pose(); J.sq.v -= hop.dir ? 9 : 6.5; J.py.v -= hop.dir ? 4.2 : 3; J.jaw.v += 3; HH.kick.v += .8; if (view === 'systems') dip.v -= 1.5;
+  if (hop.t < 1) return; air = flip = 0; turn.to = 0; PK.to = 0; if (hop.dir) pose(); J.sq.v -= hop.dir ? 9 : 6.5; J.py.v -= hop.dir ? 4.2 : 3; J.jaw.v += 3; HH.kick.v += .8; if (view === 'systems') dip.v -= 1.5;
   view === 'details' ? burst(me.x, me.y - .1, me.z, 14, 2.1, C.white) : burst(me.x, me.y, me.z, hop.dir ? 18 : 12, hop.dir ? 2.1 : 1.7, C.white);
 }
 Object.assign(me, stand());
@@ -538,6 +548,12 @@ const HH = { m: S(1), from: S(1), p: 1, open: new Spring(.62, 1.6, .7), kick: ne
 const send = () => { HH.from = mul(rigidInv(fm(base0)), HH.m); HH.p = RED ? 1 : 0; }; // from is kept relative to the place, so the handheld travels along with the camera
 const HD = 1.58; // the handheld hangs this much further away and is this much larger: the same picture, but the arm can reach it
 const holdM = () => mm(fm(base0), camM(CAM.home), at(905, 452, 3 * HD), RY(-.22), RX(-.04), RZ(.1), S(HD), T(0, -.69, 0));
+// up and down on Home: the shark snaps the handheld shut and puts it in its pocket, jumps, and takes it out again after landing
+const PK = { v: 0, to: 0, old: null }; // v: 0 = in the hand, 1 = in the pocket; old: the Shelf whose cover is still on the screen
+const lid = () => lerp(HH.open.x, 2.98, smooth(0, .5, PK.v));
+function stow(m, B) { // the handheld's way: small and shut to a spot over the pocket, then down into it; its top still looks out
+  const spotM = (y, z) => mm(B, POCKET, T(0, y, z), S(.27)); return PK.v < .68 ? lerpM(m, spotM(.42, .1), smooth(0, .68, PK.v)) : lerpM(spotM(.42, .1), spotM(-.13, 0), smooth(.68, 1, PK.v));
+}
 const base0 = {}; // the place frame the camera hangs on, this frame
 function handTarget() {
   if (desk()) return deskHold();
@@ -613,7 +629,8 @@ function move(d) {
 function level(d, n = shelf + d) {
   d = Math.sign(n - shelf) || d;
   if (n < 0 || n > 3) { J.py.v -= 3; HH.sq.v -= 2; return; }
-  shelf = n; poseI = (poseI + 2) % HOME_POSES.length; aimBase(); pose(); levels(); jump(.8, .64, { ride: true, dir: d > 0 ? 1 : -1 }); HH.kick.v += 4; HH.sq.v -= 4; words(); poke($('#bub'), 0, d * 3);
+  if (PK.v < .5) PK.old = cur();
+  shelf = n; poseI = (poseI + 2) % HOME_POSES.length; aimBase(); pose(); levels(); jump(.8, .64, { ride: true, pocket: true, dir: d > 0 ? 1 : -1 }); HH.kick.v += 4; HH.sq.v -= 4; words(); poke($('#bub'), 0, d * 3);
 }
 function flyTo(n) { const d = Math.sign(near(0, (n - sys) / 19 * 6.28319)) || 1; sys = (n + 19) % 19; aimBase(); jump(1.5, .56, { dir: d }); words(); poke($('#sys'), d * 4); }
 function openSystem() { sysList = list(gamesIn(PX.systems[sys]), 1); if (RED) sysList.lev.set(0); poseI = 0; go('system', 'system'); }
@@ -667,7 +684,7 @@ function shark(t) {
   const G = mm(T(0, dip.x * .16, 0), body()), R = flip ? mm(G, T(0, .8, 0), RX(flip), T(0, -.8, 0)) : G, turnR = [...R.slice(0, 12), 0, 0, 0, 1], dirR = (v) => tp(turnR, v), j = (k) => lerp(J[k].x, k in AIR ? AIR[k] : 0, k in AIR ? air : 0);
   const idle = RED ? 0 : 1, sit = 1 - J.hold.x, beat = lerp(Math.sin(t * 5.2), Math.sin(t * 1.5) * 2.6, zz) * idle * (1 - air), sq = clamp(J.sq.x + beat * .012, .6, 1.4), w = 1 / Math.sqrt(sq);
   const B = mm(R, T(0, J.py.x + beat * .018, 0), RY(J.tw.x * (1 - air)), RX(j('lean')), RZ(J.roll.x * (1 - air)), S(w, sq, w));
-  draw(P.body, B);
+  draw(P.body, B); draw(P.pouch, B); if (PK.v) HH.m = stow(HH.m, B);
   // head: looks at you, or for a moment towards the Game you move to
   const Hd = mm(B, T(0, 1.02, .06), RY(J.hy.x - J.tw.x * .6 + Math.sin(t * .7) * .05 * idle), RX(j('hx') - .2 + Math.sin(t * 5.2 + .9) * .02 * idle), RZ(J.hz.x)); draw(P.head, Hd);
   draw(P.jaw, mm(Hd, T(0, -.1, .06), RX(clamp(J.jaw.x + air * .16, .1, .6)), T(0, .1, -.06)));
@@ -682,9 +699,9 @@ function shark(t) {
   const wv = waveT < 1.6 ? Math.sin(waveT / 1.6 * Math.PI) * (1 - air) : 0;
   const free = tp(R, [j('ax'), lerp(j('ay'), 2.05, wv) + beat * .02, j('az')]); free[0] += Math.sin(waveT * 13) * .13 * wv;
   arm(-1, free, P.hand, B, dirR, 1.1);
-  const bot = mm(HH.m, RX(-HH.open.x), T(0, -.6, 0)), gm = mm(bot, S(1.02)), wr = tp(gm, [.02, -.2, -.24]), sh = tp(B, [.37, .6, .02]), h = J.hold.x, there = h > .02 && HH.vis > .3, size = len(bot.slice(0, 3)) * 1.7;
+  const bot = mm(HH.m, RX(-lid()), T(0, -.6, 0)), gm = mm(bot, S(1.02)), over = tp(mul(B, POCKET), [0, .36, .1]), wr = tp(gm, [.02, -.2, -.24]).map((v, i) => lerp(v, over[i], smooth(.3, .7, PK.v))), sh = tp(B, [.37, .6, .02]), h = J.hold.x, there = h > .02 && HH.vis > .3, size = len(bot.slice(0, 3)) * 1.7;
   const far = len(sub(wr, sh)), can = h > .5 && HH.vis > .3 && far <= reach() && !(hop.free && hop.t < 1 && air > .05); grab = !can ? 0 : RED ? 1 : Math.min(1, grab + DT / .13);
-  if (grab === 1) { handBig = size; arm(1, wr, null, B, dirR, 9); draw(P.grip, gm); }
+  if (grab === 1 && PK.v < .42) { handBig = size; arm(1, wr, null, B, dirR, 9); draw(P.grip, gm); }
   else { // free: at rest, in the air, or on its way back to the handheld
     handBig = RED ? 1 : 1 + (handBig - 1) * .86; const rest = tp(R, [.78, .6 - sit * .02, .1]), to = there ? rest.map((v, i) => lerp(v, wr[i], h)) : rest, fly = tp(R, [AIR.bx || .8, AIR.by || .6, AIR.bz || 0]);
     arm(1, hop.free ? to.map((v, i) => lerp(v, fly[i], air)) : to, P.hand, B, dirR, Math.max(1, lerp(1, far, grab * grab)), Math.max(1, handBig, lerp(1, size, grab)));
@@ -722,6 +739,7 @@ function frame(dt, t) {
   if (playT >= 0) playT += dt;
   if (hop.b && hop.t < 1) { const k = flight(Math.min(1, hop.t + dt / hop.dur)), e = k * k * (3 - 2 * k); for (const q in base) { const [a, b] = hop.b[q]; base[q].set(q === 'y' ? rideY(a, b, e) : lerp(a, b, e)); base[q].to = b; } }
   for (const k in base) base0[k] = base[k].step(dt); cam.forEach((c) => c.step(dt)); for (const k in J) J[k].step(dt); HH.open.step(dt); HH.kick.step(dt); HH.sq.step(dt); HH.sig += dt; turn.step(dt); dip.step(dt);
+  if (hop.t >= 1 || desk()) PK.to = 0; if (PK.v !== PK.to) { PK.v = clamp(PK.v + (PK.to ? dt / .25 : -dt / .32), 0, 1); if (!PK.v) { HH.sq.v -= 3; HH.kick.v += 2; } }
   for (const l of [...lists, sysList, oldList]) if (l) { l.o.forEach((o) => o.step(dt)); l.lev.step(dt); }
   blink -= dt; if (blink < 0) blink = RED ? 9e9 : 1.6 + Math.random() * 3; if (RED) blink = 9; waveT += dt; if ((wave -= dt) < 0 && !RED) { wave = 9 + Math.random() * 7; if (view !== 'details' && !desk()) waveT = 0; } lookX = PX.follow(lookX, 0, 1.6, dt);
   // the hop
@@ -735,9 +753,9 @@ function frame(dt, t) {
   HH.p = Math.min(1, HH.p + dt / .62); const pe = back(HH.p); let hm = lerpM(mul(fm(base0), HH.from), handTarget(), HH.p < 1 ? pe : 1);
   if (HH.vis < 1) hm = mul(hm, S(Math.max(.001, HH.vis)));
   HH.m = hm; if (playT >= 0) hm = HH.m = thrown(dt, CM, hm);
-  const sq = HH.sq.x, HM = mm(hm, T(0, .7, 0), RY(HH.kick.x * .5), RZ(-HH.kick.x * .12), S(1 / Math.sqrt(sq), sq, 1), T(0, -.7, 0), T(0, RED || view === 'details' ? 0 : Math.sin(t * 2.6) * .012, 0));
-  HH.m = HM; DL = []; shark(now); const nShark = DL.length; HH.m = hm;
-  draw(P.top, HM, 1); draw(P.bot, mul(HM, RX(-HH.open.x)), 1);
+  const sq = HH.sq.x; let HM = mm(hm, T(0, .7, 0), RY(HH.kick.x * .5), RZ(-HH.kick.x * .12), S(1 / Math.sqrt(sq), sq, 1), T(0, -.7, 0), T(0, RED || view === 'details' ? 0 : Math.sin(t * 2.6) * .012, 0));
+  HH.m = HM; DL = []; shark(now); const nShark = DL.length; HM = HH.m; HH.m = hm;
+  draw(P.top, HM, 1); draw(P.bot, mul(HM, RX(-lid())), 1);
   if (HH.sig < .5 && !RED && view !== 'systems') { const k = HH.sig / .5; draw(P.wave, mm(HM, T(HH.dir * (.62 + k * .12), 1.25, 0), RY(HH.dir > 0 ? 0 : Math.PI), S(.35 + k * .55)), 1); }
   for (const b of bits) if (b.t < .55) { b.t += dt; b.vy -= 9 * dt; b.x += b.vx * dt; b.y += b.vy * dt; b.z += b.vz * dt; draw(P.cube, mm(T(b.x, b.y, b.z), RY(b.t * 6), S(b.k * (1 - b.t / .55))), .05, [...b.col, 1]); }
   if (!inIntro() || introT > .9) life(now, dt);
@@ -777,7 +795,8 @@ function frame(dt, t) {
   else if (HH.vis > .5) for (const l of new Set([...lists, sysList, oldList])) { if (!l || Math.abs(l.lev.x) > .97) continue; const lv = l.lev.x, act1 = l === cur() && view !== 'systems';
     l.games.forEach((g, k) => { const o = l.o[k].x; if (o < -3.4 || o > 5) return; const nearS = 1 - clamp(Math.abs(o), 0, 1), bob = RED ? 0 : Math.sin(t * 1.5 + k * 1.3) * 6;
       const away = view === 'details' && act1 && k !== l.idx ? 1 : 0, sh = (l.fade = PX.follow(l.fade || 0, view === 'details' && root !== 'none' ? 1 : 0, 9 / l.games.length, dt)); if (away && (RED || sh > .9)) return;
-      let m = cardM(o, bob, hold, scr); const lift = lv * -5.2 * (.55 + .45 * smooth(0, 1, Math.abs(lv))) + (1 - nearS) * sh * 7; if (Math.abs(lift) > .001) { const up = nrm(HM.slice(4, 7)), n = nearS * nearS; m = mul(T(up[0] * lift * n, lift * lerp(1, up[1], n), up[2] * lift * n), m); } // along the handheld's own screen, or it would cut through it
+      const mine = PK.v > 0 && k === l.idx; if (mine && (PK.v > .4 || l !== (PK.to ? PK.old : cur()))) return; // the cover on the screen goes into the pocket too, and the new one comes out
+      let m = cardM(o, bob, hold, scr); const lift = mine ? 0 : lv * -5.2 * (.55 + .45 * smooth(0, 1, Math.abs(lv))) + (1 - nearS) * sh * 7; if (Math.abs(lift) > .001) { const up = nrm(HM.slice(4, 7)), n = nearS * nearS; m = mul(T(up[0] * lift * n, lift * lerp(1, up[1], n), up[2] * lift * n), m); } // along the handheld's own screen, or it would cut through it
       all.push({ g, m, o, d: k - l.idx, a: act1, z: dot([m[12] - eye[0], m[13] - eye[1], m[14] - eye[2]], [-CM[8], -CM[9], -CM[10]]) }); }); }
   if (!(playT >= .95 && playT < 2.1)) for (const q of all.sort((a, b) => b.z - a.z)) { if (q.z < .2) continue; if (!texOf[q.g.id]) { loadCover(q.g); continue; } gl.bindTexture(gl.TEXTURE_2D, texOf[q.g.id]); gl.uniformMatrix4fv(card.u.uM, false, q.m); gl.uniform1f(card.u.uB, .022 * clamp(Math.abs(q.o) * 3, 0, 1)); gl.uniform1f(card.u.uA, 1); gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
     if (q.a) quads.unshift({ d: q.d, p: [[-.5, -.5], [.5, -.5], [.5, .5], [-.5, .5]].map(([x, y]) => spot(VPf, tp(q.m, [x, y, 0]))) }); }

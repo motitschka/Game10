@@ -15,7 +15,8 @@ made from the prototype's own pixels by `design/panthalassa/tools/icon.py`.
 long-necked swimmers, a trilobite, plants, fossils in the floor, one thing from the old sea per System, and a shark with
 stripes, bone spines and a necklace of teeth. When the shark jumps between islands it turns to the side, with a crouch, a leap and
 a landing. On the way to another section it lets go of the handheld and grabs it again after landing, so the arm never
-stretches. The app icon still shows the face without the spine and the stripes; it is redrawn in R7.
+stretches. Between Shelves (up and down on Home) it snaps the handheld shut and puts it in a hide pocket on its
+belt, and takes it out after landing. The app icon still shows the face without the spine and the stripes; it is redrawn in R7.
 
 **How it got there.** Of 30 prototypes, the owner kept four on 2026-12-24, in `design/panthalassa/`:
 Seafloor (9), Superocean (11), Sixteen-Bit (18) and Lagoon Current (30), which combines the earlier White
