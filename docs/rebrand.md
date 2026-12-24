@@ -4,14 +4,13 @@ The owner renamed the app from its placeholder name to **Panthalassa** on 2026-1
 is the plan for the name and the new look. It comes before step 4 of [plan.md](plan.md) (the manual
 checks), so that the owner checks the app that will become 1.0. All work happens on `rebrand-panthalassa`.
 
-**The look isn't decided yet.** Round one had 20 prototypes. Nine are left: Reef, Seafloor, Strata,
-Superocean, Leviathan, Kelp, Signals, Lagoon and Sixteen-Bit, in `design/panthalassa/`. Nine more followed on
-2026-12-23, three each in Helvetica Aqua Aero (Oceanarium, Barrel, Droplet), Technozen (Still Water, Sand Garden,
-Sea Room) and Alba Aero (Pearl, White Current, Station). On 2026-12-24 the owner had White Current and
-Lagoon combined into Lagoon Current (30). The owner wants to
-combine several, so the start page shows them sorted by part (Home, Systems, Details, opening, starting a
-Game): `python3 -m http.server 4625 --directory design/panthalassa`. Stages R2 to R7 start when the owner
-has settled on a combination, and are adapted to it then. It gets its own ADR.
+**The look isn't decided yet.** Of 30 prototypes, the owner kept four on 2026-12-24, in `design/panthalassa/`:
+Seafloor (9), Superocean (11), Sixteen-Bit (18) and Lagoon Current (30), which combines the earlier White
+Current and Lagoon. The others are in the git history (the last commit that has them is `3e65e99`). In Lagoon Current
+the red shark of the owner's organization, redshark-dev, is the animal of the design, modelled after the one on
+redshark.online. The start page shows the four sorted by part (Home, Systems, Details, opening, starting a Game):
+`python3 -m http.server 4625 --directory design/panthalassa`. Stages R2 to R7 start when the owner has settled on one
+of them or a combination, and are adapted to it then. It gets its own ADR.
 
 | Stage | What | Status |
 |---|---|---|
