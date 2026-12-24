@@ -18,16 +18,16 @@ a landing. On the way to another section it lets go of the handheld and grabs it
 stretches. Between Shelves (up and down on Home) it snaps the handheld shut and puts it in a hide pocket on its
 belt, and takes it out after landing.
 
-**How it got there.** Of 30 prototypes, the owner kept four on 2026-12-24, in `design/panthalassa/`:
+**How it got there.** Of 30 prototypes, the owner kept four on 2026-12-24:
 Seafloor (9), Superocean (11), Sixteen-Bit (18) and Lagoon Current (30), which combines the earlier White
 Current and Lagoon. The others are in the git history (the last commit that has them is `3e65e99`). In Lagoon Current
 the red shark of the owner's organization, redshark-dev, is the animal of the design, modelled after the one on
 redshark.online. On the same day the
 owner asked for designs in the style of two pictures and a video (early-2000s phones, chunky pixels, signal rings).
 They became Flip (31), Checker Bay (32), Signal Pond (33) and a pixel look in Lagoon Current (Y, or `?pixel` in the
-address). All their characters are our own. The start page shows all of them sorted by part (Home, Systems, Details, opening, starting a Game):
-`python3 -m http.server 4625 --directory design/panthalassa`. Parts of the others
-can still be borrowed. How the look is drawn is in ADR 0025.
+address). All their characters are our own. Only Checker Bay is still in the folder; the
+last commit with the others is `af3bb50`. The start page shows its screens:
+`python3 -m http.server 4625 --directory design/panthalassa`. How the look is drawn is in ADR 0025.
 
 | Stage | What | Status |
 |---|---|---|
@@ -37,7 +37,7 @@ can still be borrowed. How the look is drawn is in ADR 0025.
 | R4 | Home, the Systems scroll and the Details Page | Built 2026-12-24; waits for the owner's look |
 | R5 | Every other screen | Built 2026-12-24; waits for the owner's look |
 | R6 | Opening, Play and page transitions; Reduced motion; speed | In the app; not yet measured on a weak graphics chip |
-| R7 | Icon, README, docs, screenshots, full checks | The icon, README and documents are done; the old designs wait for the owner's word |
+| R7 | Icon, README, docs, screenshots, full checks | The icon, README and documents are done and the old designs deleted; the full checks are left |
 | R8 | The cut-over: GitHub, the release, the owner's computer | Waits for the owner's go-ahead |
 
 ## Owner's decisions
@@ -105,8 +105,7 @@ which would be a new feature, and Setup keeps the clock.
 **Wide pictures are gone** (decided by the owner on 2026-12-24): Artwork is a Game's cover and nothing else. Wide pictures
 an older version cached stay in `artwork/hero/`, unread, and a library that names them still opens.
 
-**For the owner to confirm:** nothing draws the official System logos (`src/ui/logos.rs`, `assets/logos/`) any more; if
-they stay out, they go.
+**The official System logos are gone** (the owner's word, 2026-12-24): the Systems show their names in the app's lettering.
 
 What holds for all of them:
 
@@ -142,9 +141,9 @@ never blocked by an animation. Screens still draw nothing while the window is hi
 ## R7: finishing
 
 **The README and the documents follow the new look** (2026-12-24). `scripts/readme-pictures.sh` takes the README's
-pictures from the app with invented Games. `design/generate_mockups.py`, the old mockups, the unused System logos and the
-designs that weren't picked go once the owner has seen the list. The mockups 11 to 16 are still the only design for the
-speedrun screens. **The app icon is done** (2026-12-24):
+pictures from the app with invented Games. The designs that weren't picked, the old mockups with their script and
+the System logos are deleted; the last commit that has them is `af3bb50`. The mockups 11 to 16 stay, as the only design for
+the speedrun screens. **The app icon is done** (2026-12-24):
 the red fin that is every A in the logo, as the owner wants it. A portrait of the shark came before it (`3593900`). The smoke screenshots are redone, and the
 real-Core tests and the release check run in full.
 

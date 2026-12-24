@@ -1,7 +1,7 @@
 # Design review: motion and screens (2026-11-11)
 
 A pass over every screen and how it moves, from the smoke shots (`scripts/smoke-screens.sh`) and the
-code, measured against `design/generate_mockups.py`. Branch `design-motion`. Ticked items are done
+code, measured against the mockups of the look before Checker Bay. Branch `design-motion`. Ticked items are done
 on that branch; the rest are proposals, in order of how much they'd improve the feel.
 
 ## How Panthalassa moved before this pass

@@ -1,4 +1,4 @@
-//! Settings → Artwork, after `screen_settings_api_key` in `design/generate_mockups.py`: the
+//! Settings → Artwork: the
 //! SteamGridDB API key (US-20), set, changed or removed without a restart. The key itself is only
 //! ever in the entry's field and in [`ApiKey`]: a row shows at most its last four characters.
 

@@ -552,7 +552,7 @@ mod tests {
                 Hint::new(&[Action::Start], "Finish"),
                 Hint::new(&[Action::Back], "Back"),
             ],
-            "as in mockup 30: Ctrl V Paste, Enter Finish, Esc Back"
+            "Ctrl V Paste, Enter Finish, Esc Back"
         );
         let evs = [Ev::Typed(SECRET), down(Keycode::Return)];
         feed(&mut setup, &mut ctx, &mut controls, &evs, "");

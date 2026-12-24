@@ -1,4 +1,4 @@
-//! Settings → Home (`screen_settings_home` in the mockups): the four Shelves in Home's order, each
+//! Settings → Home: the four Shelves in Home's order, each
 //! on or off (FR-HOME-2). Confirm switches the focused Shelf on or off, though never the last one
 //! on; Left and Right move it up and down the list, the focus going with it. Back returns to the
 //! sections, as Left does elsewhere in Settings.

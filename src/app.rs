@@ -209,7 +209,7 @@ fn finish_setup<T>(
 }
 
 /// `--screen controller-test`: the Controller test over Settings, with two fake controllers
-/// connected, as in the mockup. The first, shown one has A and L1 held, its left stick pushed up and
+/// connected. The first, shown one has A and L1 held, its left stick pushed up and
 /// right, and R2 pulled to 60%; the second is idle.
 fn open_controller_test(nav: &mut Nav, ctx: &mut Ctx) {
     nav.push(Box::new(screens::Stub::new("Settings")));

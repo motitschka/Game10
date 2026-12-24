@@ -1,6 +1,6 @@
 //! The custom-drawn, controller-first UI (ADR 0002): drawing, text, input and screen navigation.
 //!
-//! All layout uses the logical coordinates of the mockups in `design/mockups/`: 1920 wide and as
+//! All layout uses logical coordinates, those of the design (`design/panthalassa/`): 1920 wide and as
 //! tall as the window's shape asks ([`h`], 1080 to 1440), so the menus, and the Pause Menu and
 //! messages over a running Game, fill a 16:10 screen. A Game's picture is drawn in window pixels.
 
@@ -14,7 +14,6 @@ pub mod gfx;
 pub mod grid;
 pub mod input;
 pub mod lcd;
-pub mod logos;
 pub mod nav;
 pub mod scroll;
 pub mod text;
@@ -25,7 +24,7 @@ use std::cell::Cell;
 
 /// Logical screen width.
 pub const W: f32 = 1920.0;
-/// Logical screen height of the mockups, and the least the menus get: see [`h`].
+/// Logical screen height of the design, and the least the menus get: see [`h`].
 pub const H: f32 = 1080.0;
 /// The tallest the menus get (4:3); a taller window is letterboxed.
 pub const MAX_H: f32 = 1440.0;
@@ -40,7 +39,7 @@ thread_local! {
 
 /// The logical height of the canvas this frame: as tall as the window's shape asks
 /// ([`logical_height`]), for the menus and for what is drawn over a running Game alike.
-/// Bottom-anchored layout follows it; top-anchored layout stays at the mockups' coordinates.
+/// Bottom-anchored layout follows it; top-anchored layout stays at the design's coordinates.
 pub fn h() -> f32 {
     HEIGHT.with(Cell::get)
 }
@@ -134,7 +133,7 @@ mod tests {
         assert_eq!(logical_height(1920, 1200), 1200);
         assert_eq!(logical_height(1280, 800), 1200);
         assert_eq!(logical_height(3840, 2400), 1200);
-        // 16:9, and 1366×768 (not quite 16:9), stay at the mockups' 1080.
+        // 16:9, and 1366×768 (not quite 16:9), stay at the design's 1080.
         assert_eq!(logical_height(1600, 900), 1080);
         assert_eq!(logical_height(1366, 768), 1080);
         // Wider than 16:9 keeps 1080, with bars at the sides.
@@ -145,7 +144,7 @@ mod tests {
     }
 
     #[test]
-    fn logical_height_of_a_minimized_window_is_the_mockups() {
+    fn logical_height_of_a_minimized_window_is_the_designs() {
         assert_eq!(logical_height(0, 0), 1080);
         assert_eq!(logical_height(0, 1200), 1080);
         assert_eq!(logical_height(1920, 0), 1080);

@@ -1,4 +1,4 @@
-//! Settings → Library, after `screen_settings_library` in `design/generate_mockups.py`: the Games
+//! Settings → Library: the Games
 //! Root, Rescan library, Hidden games and Reset Playtime and stats.
 
 use std::collections::HashSet;

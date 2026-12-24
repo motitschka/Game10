@@ -1,5 +1,5 @@
 #!/bin/bash
-# One contact sheet of a prototype's main moments: tools/look.sh 01-abyss [WxH]. Prints page errors, frame rate and the sheet's path.
+# One contact sheet of a prototype's main moments: tools/look.sh 32-checker-bay [WxH]. Prints page errors, frame rate and the sheet's path.
 cd "$(dirname "$0")/.." || exit 1
 f=$1; size=${2:-1920x1080}; out=${LOOK_DIR:-/tmp/px-look}/$f-$size; mkdir -p "$out"
 node tools/shot.mjs "$f.html" "$out" --size "$size" --steps "wait:1100 shot:1 wait:4600 shot:2 fps right right wait:1500 shot:3 down wait:1700 shot:4 r1 wait:2600 right right wait:1500 shot:5 a wait:1800 shot:6 b wait:900 l1 wait:2200 a wait:2600 shot:7 a wait:500 shot:8"

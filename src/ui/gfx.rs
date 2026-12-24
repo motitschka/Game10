@@ -26,7 +26,7 @@ pub enum Align {
     Right,
 }
 
-/// How a line of text looks: the mockups' font size (logical pixels), weight and fill.
+/// How a line of text looks: the design's font size (logical pixels), weight and fill.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct TextStyle {
     pub size: u16,
@@ -937,7 +937,7 @@ impl<'tc> Gfx<'tc> {
         self.draw_picture_at(picture, r, radius, fade);
     }
 
-    /// Draws a picture built into Panthalassa (a System logo) like [`Gfx::draw_picture`] with square
+    /// Draws a picture Panthalassa painted itself (the handheld's screen) like [`Gfx::draw_picture`] with square
     /// corners, but shown at once: it doesn't arrive, so it doesn't fade in like Artwork. Returns
     /// false, drawing nothing, when its texture can't be made.
     pub fn draw_builtin_picture(&mut self, picture: &Picture, r: Rect) -> bool {

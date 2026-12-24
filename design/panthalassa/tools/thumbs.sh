@@ -1,5 +1,5 @@
 #!/bin/bash
-# Renders the gallery's pictures: tools/thumbs.sh [design ...], default all, three at a time.
+# Renders the overview's pictures of the main screens: tools/thumbs.sh
 cd "$(dirname "$0")/.." || exit 1
 tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
 one() {

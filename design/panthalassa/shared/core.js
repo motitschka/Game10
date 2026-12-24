@@ -246,33 +246,4 @@
       setTimeout(() => setInterval(() => { const a = tour[i++ % tour.length]; if (a !== '.') send(a); }, 1300), 2600);
     }
   };
-
-  // ---- prototype switcher: shows when the mouse moves, not part of any design ------------------
-  PX.designs = ['09-seafloor', '11-superocean', '18-sixteen-bit', '30-lagoon-current', '31-flip', '32-checker-bay', '33-signal-pond'];
-  if (!PX.auto && window.top === window) {
-    const here = PX.designs.findIndex((d) => location.pathname.includes(d));
-    if (here >= 0) {
-      const n = PX.designs.length;
-      const url = (i) => PX.designs[(i + n) % n] + '.html';
-      const bar = document.createElement('div');
-      bar.id = 'px-switch';
-      bar.innerHTML = `<a href="${url(here - 1)}" aria-label="Previous design">&larr;</a><a href="index.html">${here + 1} of ${n} &middot; Overview</a><a href="${url(here + 1)}" aria-label="Next design">&rarr;</a>`;
-      const st = document.createElement('style');
-      st.textContent = '#px-switch{position:fixed;z-index:99999;top:8px;left:50%;transform:translate(-50%,-120px);display:flex;gap:2px;background:#111;border-radius:99px;padding:4px;font:600 13px/1 system-ui,sans-serif;transition:transform .3s cubic-bezier(.2,.8,.2,1)}#px-switch.on{transform:translate(-50%,0)}#px-switch a{color:#fff;text-decoration:none;padding:9px 14px;border-radius:99px}#px-switch a:hover,#px-switch a:focus-visible{background:#333;outline:none}';
-      document.head.append(st);
-      addEventListener('DOMContentLoaded', () => document.body.append(bar));
-      let timer;
-      addEventListener('mousemove', (e) => {
-        if (e.clientY > 90) return;
-        bar.classList.add('on');
-        clearTimeout(timer);
-        timer = setTimeout(() => bar.classList.remove('on'), 2200);
-      });
-      addEventListener('keydown', (e) => {
-        if (e.key === '[') location.href = url(here - 1);
-        if (e.key === ']') location.href = url(here + 1);
-        if (e.key === 'g') location.href = 'index.html';
-      });
-    }
-  }
 })();

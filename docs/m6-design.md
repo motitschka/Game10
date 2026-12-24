@@ -3,7 +3,7 @@
 Decisions for M6 (Settings, search, First-run Setup) that the specs leave open. The specs stay the
 source of truth: FR-SET-1, FR-SRCH-1–3, FR-UI-2, 3, 5, FR-CFG-1–4, FR-LIB-3, NFR-7 in
 [requirements.md](requirements.md), US-15, 20, 21, 28, 32–34, 36, 37 in
-[user-stories.md](user-stories.md). The mockups `design/mockups/17-*` onwards show these screens.
+[user-stories.md](user-stories.md). The mockups of these screens gave way to the new look in December 2026 ([rebrand.md](rebrand.md)).
 
 ## Where things are stored
 

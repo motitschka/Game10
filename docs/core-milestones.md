@@ -181,8 +181,8 @@ the `spike-wiiu-ps3` branch (`spike_run_a_game` in `src/session/sdl.rs`), which 
   `booting … failed: <reason>`, or no frame within a few seconds of the start, is a failed start with
   the reason shown (FR-EMB-14). The first load, which installs the BIOS, shows a "Preparing PS3…"
   Message instead of a frozen screen. Quitting can take a minute while the Core writes its caches, so
-  Quit shows a "Closing…" screen and waits; it never kills the Core. Both screens get mockups in
-  `design/generate_mockups.py` first, then smoke shots.
+  Quit shows a "Closing…" screen and waits; it never kills the Core. Both screens get a design in
+  the look of `design/panthalassa/` first, then smoke shots.
 - **P4 RPCS3 the Standalone Emulator goes:** removed from `src/emulators.rs`, Setup's emulator step,
   the missing-emulator notices, tests and smoke shots, as M8 did for PCSX2. A new ADR (PS3 runs
   inside Panthalassa), the Systems table and FR-NEW sections of [requirements.md](requirements.md), the
@@ -289,7 +289,7 @@ touch weren't tried.
 - **W2 The GamePad's screen:** the TV and GamePad screens shown with the same three layouts as DS and
   3DS (FR-DS-1, FR-NEW-2), R3 (Tab) swapping them, and touch on the GamePad screen through the mouse
   and the right-stick cursor, if the Core takes it through `RETRO_DEVICE_POINTER` as Azahar does.
-  Mockups first in `design/generate_mockups.py`, then smoke shots. If the Core can't show the GamePad
+  A design in the look of `design/panthalassa/` first, then smoke shots. If the Core can't show the GamePad
   screen, the Notes say so and the TV screen alone is shown.
 - **W3 Cemu the Standalone Emulator goes:** removed from `src/emulators.rs`, Setup, the notices,
   tests and smoke shots; ADR, requirements, README, roadmap and manual checks updated, as in P4.

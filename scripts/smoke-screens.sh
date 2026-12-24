@@ -208,7 +208,7 @@ shot m8-settings-bios-ps2 "$root/cfg.toml" "settings,down,down,right$(printf ',d
 shot m6-settings-controls "$root/cfg.toml" "settings,down,down,down,down,right"
 shot m6-settings-xbox "$root/cfg.toml" "settings,down,down,down,down,right,right"
 shot m6-settings-display "$root/cfg.toml" "settings$(printf ',down%.0s' {1..6}),right"
-# M8: Settings Display's Screens group, as in the mockup: the DS layout row (below Startup window
+# M8: Settings Display's Screens group: the DS layout row (below Startup window
 # mode, Motion, Games per row and Show Playtime) switched to Side by side
 shot m8-settings-display-screens "$root/cfg.toml" "settings$(printf ',down%.0s' {1..6}),right$(printf ',down%.0s' {1..5}),right"
 # D1: SNES's Console Page of 20 dummy Games at 10 and at 6 Games per row, set in Settings → Display
@@ -219,7 +219,7 @@ shot d1-console-page-6 "$root/grid.toml" "$per_row,left,left,back,back"
 # D1: Home one Shelf up from where a new library opens it (Recently added, D2): it moves by one
 # whole Shelf, so Continue playing and Recently added show
 shot d1-home-lower "$root/cfg.toml" "up"
-# D1: Settings → Home with the focus on Continue playing, as in the mockup; then Home after
+# D1: Settings → Home with the focus on Continue playing; then Home after
 # Favorites and Continue playing are switched off, so Home shows Recently added then Most played
 shot d1-settings-home "$root/cfg.toml" "settings$(printf ',down%.0s' {1..5}),right,down"
 shot d1-home-two-shelves "$root/cfg.toml" \

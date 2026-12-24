@@ -690,6 +690,4 @@ The fonts built into the app, Gabarito and M PLUS Rounded 1c, are under the
 
 The names of the Systems are trademarks of Nintendo and of Sony Interactive Entertainment. Panthalassa uses
 them only to say which System a Game is for, and is not affiliated with or endorsed by either company. The
-app doesn't show the Systems' logos. The repository still has them; they are not covered by the GPL-3.0
-licence, and where each comes from is in
-[design/logos/SOURCES.md](design/logos/SOURCES.md).
+app doesn't show the Systems' logos.

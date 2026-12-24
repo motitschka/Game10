@@ -1,4 +1,4 @@
-//! Settings → BIOS (US-28), after `screen_settings_bios` in `design/generate_mockups.py`: a compact
+//! Settings → BIOS (US-28): a compact
 //! table of every System in System Order and its BIOS status, using the same check as launching
 //! (FR-EMB-12). The rows have no action: the section can be entered only to move down the table.
 

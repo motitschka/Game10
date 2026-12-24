@@ -198,7 +198,7 @@ checks so that they are made once, on the final look. The speedrun timer (M7) fo
 | 3 Sorting and See all | Done |
 | 4 Playtime | Done |
 | 5 Release dates | Done: dates stored and recorded with cover lookups; Newest release, Oldest release and the Details Page year; missing dates asked for only while a grid sorted by a release order is showing (the owner's decision, 2026-11-16, because of SteamGridDB's terms) |
-| 6 Logos | Done: on the Carousel card and the Console Page header, with sources in `design/logos/SOURCES.md` and a trademark note in the README |
+| 6 Logos | Done: on the Carousel card and the Console Page header, with a trademark note in the README; the new look took them out again |
 
 Reviewed by two fresh reviewers (screens, data) on 2026-11-17; their findings are fixed. Installed on the owner's machine and merged into `b1-hardening` on 2026-11-17, and in `main` since.
 
@@ -269,7 +269,7 @@ A release candidate (1.0.0-rc.1) once B1–B3 are done, then 1.0.0 if nothing ne
 **Goal:** Speedrunners time their Runs in Panthalassa against their own Splits. This comes after 1.0, as version 1.1.
 
 **Scope**
-- Mockups for the Speedrun Page, the Splits editor, the in-game splits panel and the Timer Window, added to `design/generate_mockups.py` before building.
+- Mockups for the Speedrun Page, the Splits editor, the in-game splits panel and the Timer Window (`design/mockups/`), to be redone in the new look.
 - Speedrun action on the Details Page, and the Speedrun Page: Categories with Personal Best and attempt count, Splits editor, Run history.
 - Categories stored as LiveSplit `.lss` files under `~/Games/splits/<system>/`, picked up live. Data Panthalassa doesn't use (game time, autosplitter settings) survives a rewrite.
 - Real-time timer with Split, Undo split, Skip split and Reset. Keyboard defaults are LiveSplit's numpad keys, and the controller splits with Share/Capture. All can be changed in Settings → Speedrun controls.

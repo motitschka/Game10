@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="en">
-<!-- An overview of the designs, sorted by part instead of by design, so that parts can be combined. -->
+<!-- An overview of the design: every screen by day and in the evening. -->
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
@@ -38,7 +38,7 @@ nav a:focus-visible{outline-color:var(--ground);outline-offset:-6px}
 </style>
 </head>
 <body>
-<header><h1>Panthalassa</h1><p>Checker Bay is the look of Panthalassa. Its new screens come first, then all your designs, sorted by part. Rest the pointer on a picture to see it move, or click it to try the whole design. The Games are made up.</p></header>
+<header><h1>Panthalassa</h1><p>Checker Bay is the look of Panthalassa. Every screen is here, by day and in the evening. Rest the pointer on a picture to see it move, or click it to try it. The Games are made up.</p></header>
 <nav></nav>
 <main></main>
 <script>
@@ -56,50 +56,8 @@ const DESIGNS = [
     'The shark and the handheld sit under the stars.',
     'The same landing, in the dark.',
     'The same throw, against the night sky.'],
-  ['30-lagoon-current', 'Lagoon Current',
-    'Your Games stand in glass in a bright lagoon. Sheets of clear water flow around them, and the red shark leaps from Shelf to Shelf.',
-    'A big turning circle of glass rings, with a glossy ball for each System.',
-    'The cover stands half in the water, with Play above and the facts below the surface.',
-    'A ribbon of water rises and forms a P, and the red shark leaps through it.',
-    'A ribbon in the colours of the cover wraps around it, then water drops run over the screen.'],
-  ['30-lagoon-current?pixel', 'Lagoon Current in pixels',
-    'The same lagoon in chunky pixels, with puffy clouds and a checkered floor. Covers and text stay sharp. Y switches the look.',
-    'The glossy balls stay sharp, everything around them turns into pixels.',
-    'The cover stands in a pixel sea under a bright blue sky.',
-    'The red shark leaps through the P over a yellow and green checkered lagoon.',
-    'The pixels grow until the picture dissolves, then it comes back.'],
-  ['31-flip', 'Flip',
-    'The window is an old phone. A pixel diver swims past underwater turbines to your Games, and every Shelf has its own colour.',
-    'The main menu of the phone, with 19 pixel icons. The chosen one grows and moves.',
-    'A contact page with a big cover. Play is the green call key.',
-    'The phone flips open in the dark, and the diver uncovers the name.',
-    'The phone calls the Game, connects, and the picture fills the window.'],
-  ['33-signal-pond', 'Signal Pond',
-    'Two little squids send your Games to each other, and the covers wait on a giant blue ring.',
-    'A big radio dial with all 19 Systems. The squids hold up their handhelds like antennas.',
-    'A ripple grows into a pale blue disc with the facts, while the squids watch from its rim.',
-    'A drop falls, rings spread, and a yellow signal turns into the P of the name.',
-    'Yellow waves fill the window, then the cover comes in line by line.'],
-  ['09-seafloor', 'Seafloor',
-    'Every Game is an underwater mountain. Each line is one hour you played.',
-    'All 19 as mountains on one map, in a Nintendo and a Sony basin.',
-    'A chart compares your hours with the other Games on the Shelf.',
-    'The P rises from the seafloor as a mountain of glowing lines.',
-    'The cover grows until it fills the screen.'],
-  ['11-superocean', 'Superocean',
-    'Games stand on the edge of a giant globe, with the title in huge letters.',
-    'Places on the globe, joined by a sea route.',
-    'Very big title, very clear facts. The easiest one to read.',
-    "Today's continents drift back together until only one ocean is left.",
-    'You dive into the globe while the title races past.'],
-  ['18-sixteen-bit', 'Sixteen-Bit',
-    'A level from a 1990s game. The ammonite swims from cover to cover.',
-    'A world map with islands. You travel from System to System.',
-    'A status window from a role-playing game. The ammonite talks to you.',
-    'A real title screen, with the ammonite as the logo.',
-    'The cover falls apart into pixels, then the ammonite swims in.'],
 ];
-// the screens Checker Bay got when it became the main look: name in ?screen=, title, one line, the view behind it
+// every other screen: name in ?screen=, title, one line, the view behind it
 const SCREENS = [
   ['grid', 'All your Games', 'X on Home or on a System. The handheld shows the chosen cover, and X again sorts.'],
   ['search', 'Search', 'Type on a keyboard or with the controller. The covers follow while you type.'],

@@ -1,4 +1,4 @@
-//! Settings → About, after `screen_settings_about` in `design/generate_mockups.py`: the version, the
+//! Settings → About: the version, the
 //! license, the paths in use and the credits. Plain text, no rows.
 
 use std::path::Path;

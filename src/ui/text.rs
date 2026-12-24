@@ -1,5 +1,5 @@
-//! Fonts: Adwaita Sans (an Inter derivative, like the mockups) found through fontconfig, one
-//! SDL_ttf face per weight and size.
+//! Fonts: the look's own, built into the app, and Adwaita Sans found through fontconfig, one SDL_ttf
+//! face per weight and size.
 //!
 //! Adwaita Sans is a variable font. SDL_ttf 3.2 has no variation API, but FreeType opens a named
 //! instance (SemiBold, Bold, ...) when the face index carries it in its upper bits, and fontconfig

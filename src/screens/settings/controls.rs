@@ -1,4 +1,4 @@
-//! Settings → Controls, after `screen_settings_controls` in `design/generate_mockups.py`: Menu
+//! Settings → Controls: Menu
 //! button style, a cycled choice, and Controller test, which pushes [`ControllerTest`].
 
 use super::{Row, Section};

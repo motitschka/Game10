@@ -1,4 +1,4 @@
-//! Settings → Cores (FR-SET-1), after `screen_settings_cores` in `design/generate_mockups.py`: Update
+//! Settings → Cores (FR-SET-1): Update
 //! all, then one row per Core with its download state. Confirm downloads a Core, or redownloads it if
 //! it is installed; PPSSPP downloads its assets first, then the Core, as `DownloadCore` does. One
 //! download runs at a time and the rest wait in a [`CoreQueue`], which lives as long as Settings:
