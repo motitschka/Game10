@@ -8,15 +8,15 @@ checks), so that the owner checks the app that will become 1.0. All work happens
 handheld that always shows what is chosen, in a world of chunky pixels with sharp covers and text. The prototype is
 `design/panthalassa/32-checker-bay.html` (the scene, Home, Systems, Details, Play) with `32-checker-bay-screens.js`
 (every other screen). `?day` and `?evening` fix the light, which otherwise turns to evening at 19:00, and
-`?screen=<name>` opens one screen (the names are at the end of the screens file). The app icon is the shark's face,
-made from the prototype's own pixels by `design/panthalassa/tools/icon.py`.
+`?screen=<name>` opens one screen (the names are at the end of the screens file). The app icon is the shark in front
+of a volcano, made from the prototype's own pixels by `design/panthalassa/tools/icon.py`.
 
 **The owner's first changes (2026-12-24), built into the prototype.** More of the prehistoric: volcanoes on the horizon, fliers,
 long-necked swimmers, a trilobite, plants, fossils in the floor, one thing from the old sea per System, and a shark with
 stripes, bone spines and a necklace of teeth. When the shark jumps between islands it turns to the side, with a crouch, a leap and
 a landing. On the way to another section it lets go of the handheld and grabs it again after landing, so the arm never
 stretches. Between Shelves (up and down on Home) it snaps the handheld shut and puts it in a hide pocket on its
-belt, and takes it out after landing. The app icon still shows the face without the spine and the stripes; it is redrawn in R7.
+belt, and takes it out after landing.
 
 **How it got there.** Of 30 prototypes, the owner kept four on 2026-12-24, in `design/panthalassa/`:
 Seafloor (9), Superocean (11), Sixteen-Bit (18) and Lagoon Current (30), which combines the earlier White
@@ -37,7 +37,7 @@ can still be borrowed. How the look is drawn is in ADR 0025.
 | R4 | Home, the Systems scroll and the Details Page | Built 2026-12-24; waits for the owner's look |
 | R5 | Every other screen | Built 2026-12-24; waits for the owner's look |
 | R6 | Opening, Play and page transitions; Reduced motion; speed | In the app; not yet measured on a weak graphics chip |
-| R7 | Icon, README, docs, screenshots, full checks | Not started |
+| R7 | Icon, README, docs, screenshots, full checks | The icon is done |
 | R8 | The cut-over: GitHub, the release, the owner's computer | Waits for the owner's go-ahead |
 
 ## Owner's decisions
@@ -142,8 +142,8 @@ never blocked by an animation. Screens still draw nothing while the window is hi
 ## R7: finishing
 
 Requirements, `CONTEXT.md`, README and mockups follow the new look; `design/generate_mockups.py` and the old
-mockups go, and so do the designs that weren't picked. The app icon, for now the seal of the dropped
-Woodblock design, becomes the picked design's logo. The smoke screenshots are redone, and the
+mockups go, and so do the designs that weren't picked. **The app icon is done** (2026-12-24):
+the shark with his bone spine, stripes and necklace of teeth, in front of a volcano. The smoke screenshots are redone, and the
 real-Core tests and the release check run in full.
 
 ## R8: the cut-over
