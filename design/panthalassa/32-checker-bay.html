@@ -19,9 +19,12 @@ In Rust  SDL3 GPU: one vertex buffer of coloured triangles, one small colour + d
 <style>
 @font-face{font-family:Rounded;font-weight:800;src:url(fonts/m-plus-rounded-1c-800-latin.woff2)}
 @font-face{font-family:Gabarito;font-weight:400 900;src:url(fonts/gabarito-latin.woff2)}
-:root{--ink:#0b2350;--g:.8rem;}
+:root{--ink:#0b2350;--paper:#fff;--soft:#3d5580;--g:.8rem}
+body.eve{--ink:#fff3dc;--paper:#1b2057;--soft:#b9bdf0}
+body.eve .lit,body.eve .on.lit{color:#0b2350}
 *{box-sizing:border-box;margin:0}
-html,body{height:100%;overflow:hidden;background:#fff;color:var(--ink);font:500 2.4rem/1.25 Gabarito,sans-serif}
+html,body{height:100%;overflow:hidden;background:#fff;font:500 2.4rem/1.25 Gabarito,sans-serif}
+body{color:var(--ink)}
 canvas{position:fixed;inset:0;width:100%;height:100%}
 button{all:unset;box-sizing:border-box;cursor:pointer}
 h1,h2,nav,.play,.big{font-family:Rounded,sans-serif;font-weight:800;letter-spacing:-.02em}
@@ -29,7 +32,7 @@ h1,h2,nav,.play,.big{font-family:Rounded,sans-serif;font-weight:800;letter-spaci
 .px{position:relative;isolation:isolate;
   --step:polygon(0 calc(var(--g)*2),var(--g) calc(var(--g)*2),var(--g) var(--g),calc(var(--g)*2) var(--g),calc(var(--g)*2) 0,calc(100% - var(--g)*2) 0,calc(100% - var(--g)*2) var(--g),calc(100% - var(--g)) var(--g),calc(100% - var(--g)) calc(var(--g)*2),100% calc(var(--g)*2),100% calc(100% - var(--g)*2),calc(100% - var(--g)) calc(100% - var(--g)*2),calc(100% - var(--g)) calc(100% - var(--g)),calc(100% - var(--g)*2) calc(100% - var(--g)),calc(100% - var(--g)*2) 100%,calc(var(--g)*2) 100%,calc(var(--g)*2) calc(100% - var(--g)),var(--g) calc(100% - var(--g)),var(--g) calc(100% - var(--g)*2),0 calc(100% - var(--g)*2))}
 .px::before,.px::after{content:"";position:absolute;z-index:-1;clip-path:var(--step)}
-.px::before{inset:0;background:var(--line,var(--ink))}.px::after{inset:.4rem;background:var(--fill,#fff)}
+.px::before{inset:0;background:var(--line,var(--ink))}.px::after{inset:.4rem;background:var(--fill,var(--paper))}
 #stage{position:fixed;left:50%;top:50%;width:192rem;height:108rem;margin:-54rem 0 0 -96rem;pointer-events:none}
 #stage>*{position:absolute}
 /* panels hop in and drop out */
@@ -41,18 +44,18 @@ body.ui header{opacity:1;transform:none}
 nav{display:flex;align-items:center;gap:1.6rem;font-size:2.8rem;position:absolute;left:50%;transform:translateX(-50%)}
 nav button{padding:.9rem 2.6rem 1rem}nav button:not(.on)::before,nav button:not(.on)::after{display:none}
 #clock{font:800 3.4rem Rounded}
-kbd{display:inline-block;min-width:3.8rem;padding:0 .9rem;font:700 2.2rem/3.6rem Gabarito;text-align:center;color:#fff;--fill:var(--ink);--g:.4rem}
+kbd{display:inline-block;min-width:3.8rem;padding:0 .9rem;font:700 2.2rem/3.6rem Gabarito;text-align:center;color:var(--paper);--fill:var(--ink);--g:.4rem}
 #shelves{left:7rem;top:14rem}
 #shelves button{display:block;width:max-content;padding:1rem 2.6rem 1.1rem 2.2rem;font-size:2.6rem;font-weight:600;transition:transform .35s cubic-bezier(.3,1.7,.45,1)}
 #shelves button:not(.on)::before,#shelves button:not(.on)::after{display:none}
-#shelves button.on{transform:translateX(1.2rem) scale(1.06);transform-origin:0 50%;--fill:#ffe04a}
+#shelves button.on{transform:translateX(1.2rem) scale(1.06);transform-origin:0 50%;--fill:#ffe04a;color:#0b2350}
 #sysh{left:7rem;top:14.4rem;width:44rem}#sysh h2{font-size:4.4rem;line-height:1.05;margin-bottom:.8rem}#sysh p{font-size:2.6rem;font-weight:600}
 #bub{left:117rem;top:59.4rem;width:69rem;min-height:27rem;padding:3.4rem 4.4rem 3.2rem}
-#bub i{position:absolute;left:-3.2rem;top:8rem;width:4rem;height:4rem;background:linear-gradient(#fff,#fff) 1.6rem 1.2rem/2.8rem 1.6rem no-repeat,linear-gradient(var(--ink),var(--ink)) .8rem .8rem/2.4rem 2.4rem no-repeat,linear-gradient(var(--ink),var(--ink)) 0 1.2rem/1.2rem 1.6rem no-repeat}
+#bub i{position:absolute;left:-3.2rem;top:8rem;width:4rem;height:4rem;background:linear-gradient(var(--paper),var(--paper)) 1.6rem 1.2rem/2.8rem 1.6rem no-repeat,linear-gradient(var(--ink),var(--ink)) .8rem .8rem/2.4rem 2.4rem no-repeat,linear-gradient(var(--ink),var(--ink)) 0 1.2rem/1.2rem 1.6rem no-repeat}
 #bub h1{font-size:6rem;line-height:1.08;white-space:nowrap}
 #bub .s{font-size:3rem;font-weight:700;margin:.6rem 0 1.8rem;display:flex;align-items:center;gap:1.2rem}
 .sw{display:inline-block;width:2.4rem;height:2.4rem;flex:none}
-#bub dl{display:flex;gap:5rem}dt{font-size:2.3rem;color:#3d5580}dd{margin:0;font-size:3rem;font-weight:700}
+#bub dl{display:flex;gap:5rem}dt{font-size:2.3rem;color:var(--soft)}dd{margin:0;font-size:3rem;font-weight:700}
 #sys{left:7rem;top:14rem;width:110rem}#sys h1{font-size:10rem;line-height:1}#sys p{font-size:3.4rem;font-weight:600;margin-top:1rem}
 #map{left:50%;top:92.6rem;margin-left:-56rem;width:112rem;height:6.4rem;padding:0 2.4rem;display:flex;align-items:center;justify-content:space-between}
 #map button{width:4.2rem;height:5rem;display:grid;place-items:center}
@@ -64,11 +67,11 @@ kbd{display:inline-block;min-width:3.8rem;padding:0 .9rem;font:700 2.2rem/3.6rem
 #det .s{font-size:3.2rem;font-weight:700;display:flex;align-items:center;gap:1.2rem;margin:1.2rem 0 3rem}
 #det .b{display:flex;gap:2.4rem;margin-bottom:3.6rem}
 #det .b button{height:9.6rem;display:flex;align-items:center;gap:1.8rem;padding:0 4.4rem;font:800 3.6rem Rounded;transition:transform .3s cubic-bezier(.3,1.9,.45,1)}
-#det .b .on{transform:translateY(-.8rem) scale(1.05);--fill:#ffd21f}
+#det .b .on{transform:translateY(-.8rem) scale(1.05);--fill:#ffd21f;color:#0b2350}
 #det dl{display:grid;grid-template-columns:repeat(3,auto);justify-content:start;gap:2rem 6rem}#det dt{color:var(--ink)}
 #opt{left:107rem;top:51.6rem;width:66rem;padding:1.6rem}
 #opt button{display:flex;justify-content:space-between;align-items:center;width:100%;height:7.4rem;padding:0 2.6rem;font-size:2.8rem;font-weight:600}
-#opt button:not(.on)::before,#opt button:not(.on)::after{display:none}#opt button.on{--fill:#ffd21f}
+#opt button:not(.on)::before,#opt button:not(.on)::after{display:none}#opt button.on{--fill:#ffd21f;color:#0b2350}
 #start{left:50%;top:50%;padding:3.4rem 6rem;translate:-50% -50%;text-align:center;font-size:3rem;font-weight:600;white-space:nowrap}#start h1{font-size:7rem;line-height:1.1}
 #hints{position:fixed;right:7rem;bottom:3.2rem;height:5.6rem;padding:0 2.4rem;display:flex;align-items:center;gap:2.6rem;font-size:2.3rem;font-weight:600}
 #hints span{display:flex;align-items:center;gap:.9rem}
@@ -247,7 +250,7 @@ const LET = Object.fromEntries([...'PANTHLS'].map((ch) => [ch, part(() => {
   if (ch === 'A') return put(T(-3.2, 0, 0), () => put(RY(Math.PI / 2), () => slab(FIN.map(([a, y]) => [a, y, .8]).map(([a, y, t]) => [a, y, t]), front, side)));
   const w = BIT[ch][0].length; BIT[ch].forEach((row, y) => [...row].forEach((c, i) => { if (c === 'x') box(i - w / 2 + .5, 6.5 - y, 0, 1, 1, 1.6, (a, b, z) => (Math.abs(z) > .7 ? front : side)); }));
 })]));
-$('.logo').innerHTML = WORD.map((l) => `<path transform="translate(${l.x * 330 / WW} 2) scale(${330 / WW})" fill="${l.ch === 'A' ? '#e01f2b' : '#0b2350'}" d="${l.ch === 'A' ? 'M' + FIN.map(([a, y]) => `${a} ${7 - y}`).join('L') + 'Z' : BIT[l.ch].map((r, y) => [...r].map((c, i) => (c === 'x' ? `M${i} ${y}h1.03v1.03h-1.03z` : '')).join('')).join('')}"/>`).join('');
+$('.logo').innerHTML = WORD.map((l) => `<path transform="translate(${l.x * 330 / WW} 2) scale(${330 / WW})" fill="${l.ch === 'A' ? '#e01f2b' : 'currentColor'}" d="${l.ch === 'A' ? 'M' + FIN.map(([a, y]) => `${a} ${7 - y}`).join('L') + 'Z' : BIT[l.ch].map((r, y) => [...r].map((c, i) => (c === 'x' ? `M${i} ${y}h1.03v1.03h-1.03z` : '')).join('')).join('')}"/>`).join('');
 </script>
 <script>
 // ---- WebGL: the world in a small buffer, everything that must be sharp on top of it ----------------------------------------
@@ -266,7 +269,7 @@ function program(vs, fs) {
 const world = program(`layout(location=0) in vec3 p;layout(location=1) in vec3 c;layout(location=2) in float m;
 uniform mat4 uW,uVP;out vec3 wp,col;flat out int mat;void main(){vec4 w=uW*vec4(p,1);wp=w.xyz;col=c;mat=int(m+.5);gl_Position=uVP*w;}`, `
 in vec3 wp,col;flat in int mat;out vec4 o;
-uniform vec3 uEye,uL,uA,uB,uSea,uHaze;uniform vec4 uI,uTint;uniform float uT,uId,uSh;uniform vec4 uIs[20];uniform int uN;
+uniform vec3 uEye,uL,uA,uB,uSea,uHaze;uniform vec4 uI,uTint;uniform float uT,uId,uSh;uniform vec4 uIs[20];uniform int uN;uniform vec3 uWh,uFo,uAm; // white, foam, the light on things
 void main(){
   vec3 n=normalize(cross(dFdx(wp),dFdy(wp))),v=normalize(uEye-wp);if(dot(n,v)<0.)n=-n;
   float d=distance(uEye,wp),a=1.;vec3 c=col;
@@ -274,28 +277,31 @@ void main(){
     float r=length(wp.xz-uI.xz)/uI.w;if(r>.98)discard;o=vec4(uB*.62,.62*(1.-smoothstep(.55,.95,r)));return;}
   if(mat==1){
     vec2 q=wp.xz-uI.xz;float r=length(q)/uI.w;q=mat2(.82,-.57,.57,.82)*q/.86;
-    c=mod(floor(q.x)+floor(q.y),2.)<.5?uA:uB;c=mix(c,vec3(1),smoothstep(.5,.96,r));
-  }else if(mat==2){c=mix(vec3(1),uB,.45)*(.9+.1*n.y);c=mix(c,uSea,(1.-smoothstep(-.7,-.25,wp.y-uI.y))*.7);
+    c=mod(floor(q.x)+floor(q.y),2.)<.5?uA:uB;c=mix(c,uWh,smoothstep(.5,.96,r));
+  }else if(mat==2){c=mix(uWh,uB,.45)*(.9+.1*n.y);c=mix(c,uSea,(1.-smoothstep(-.7,-.25,wp.y-uI.y))*.7);
   }else if(mat==3){ // water: a foam edge, a thin second line, then turquoise that runs out into white
     float e=1e3;vec2 q;for(int i=0;i<uN;i++){vec2 k=wp.xz-uIs[i].xz;float l=length(k)-uIs[i].w;if(l<e){e=l;q=k;}}
     float w=.5+.5*sin(atan(q.y,q.x)*9.+sin(uT*.7)*2.),by=bayer(gl_FragCoord.xy);
-    c=mix(uSea,mix(uSea,vec3(1),.45),smoothstep(.4,2.4,e)>by*.98?1.:0.);
-    c=mix(c,vec3(1),smoothstep(1.8,uN>1?9.:4.,e));
-    if(e<.14+.13*w||abs(e-.62-.12*w-.1*sin(uT*1.1))<.035)c=vec3(1);
-    vec2 g=vec2(floor(wp.x*1.6+floor(wp.z*5.)*.37),floor(wp.z*5.));if(hash(g)>.93&&sin(uT*1.4+hash(g+3.)*6.3)>.2)c=vec3(1);
+    c=mix(uSea,mix(uSea,uWh,.45),smoothstep(.4,2.4,e)>by*.98?1.:0.);
+    c=mix(c,uHaze,smoothstep(1.8,uN>1?9.:4.,e));
+    if(e<.14+.13*w||abs(e-.62-.12*w-.1*sin(uT*1.1))<.035)c=uFo;
+    vec2 g=vec2(floor(wp.x*1.6+floor(wp.z*5.)*.37),floor(wp.z*5.));if(hash(g)>.93&&sin(uT*1.4+hash(g+3.)*6.3)>.2)c=uFo;
     a=.84;o=vec4(mix(c,uHaze,smoothstep(20.,60.,d)),a);return;
-  }else if(mat==4){float k=floor(atan(wp.x-uI.x,wp.z-uI.z)*uI.w*5.),y=fract(wp.y*.16+uT*(.5+.4*hash(vec2(k,1.)))+hash(vec2(k,2.)));c=mix(uSea,vec3(1),y<.55?.82:.62);
-    o=vec4(mix(c,vec3(1),(1.-smoothstep(-9.,0.,wp.y-uI.y))),0);return;
+  }else if(mat==4){float k=floor(atan(wp.x-uI.x,wp.z-uI.z)*uI.w*5.),y=fract(wp.y*.16+uT*(.5+.4*hash(vec2(k,1.)))+hash(vec2(k,2.)));c=mix(uSea,uWh,y<.55?.82:.62);
+    o=vec4(mix(c,uHaze,(1.-smoothstep(-9.,0.,wp.y-uI.y))),0);return;
   }else{ // two tones and a soft gradient, with a little light from below
-    float l=dot(n,uL),k=smoothstep(-.02,.2,l);c=c*mix(vec3(.60,.58,.80),vec3(.94)+.12*l,k);c+=vec3(.05,.10,.12)*max(0.,-n.y)+.10*pow(1.-max(dot(n,v),0.),3.)*k;}
+    float l=dot(n,uL),k=smoothstep(-.02,.2,l);c=c*mix(vec3(.60,.58,.80),vec3(.94)+.12*l,k);c+=vec3(.05,.10,.12)*max(0.,-n.y)+.10*pow(1.-max(dot(n,v),0.),3.)*k;c*=uId>.9?mix(uAm,vec3(1),.75):uAm;}
   c=mix(c,uTint.rgb,uTint.a);
   o=vec4(mix(c,uHaze,smoothstep(20.,60.,d)),uId);}`);
-const sky = program(FULL, `uniform sampler2D uC;uniform mat3 uR;uniform vec4 uF;uniform vec3 uS0,uS1,uS2;uniform float uT;out vec4 o;
+const sky = program(FULL, `uniform sampler2D uC;uniform mat3 uR;uniform vec4 uF;uniform vec3 uS0,uS1,uS2,uCl,uCo;uniform float uT,uE;out vec4 o;
 void main(){vec3 d=normalize(uR*vec3((gl_FragCoord.xy-uF.xy)/uF.z,-1.));float el=asin(clamp(d.y,-1.,1.)),ya=atan(d.x,-d.z)/6.2832;
   float g=el+(bayer(gl_FragCoord.xy)-.5)*.012;vec3 c=mix(uS2,uS1,smoothstep(.0,.13,g));c=mix(c,uS0,smoothstep(.10,.29,g));
+  if(uE>0.){ // stars that twinkle, and a moon low over the sea
+    vec2 q=vec2(ya*150.,el*24.),k=floor(q);float h=hash(k);if(h>.80&&length(fract(q)-.2-.6*vec2(hash(k+5.),hash(k+9.)))<.10+.07*hash(k+2.))c=mix(c,vec3(1.,.96,.85),uE*smoothstep(.03,.2,el)*(.6+.4*sin(uT*1.7+h*90.)));
+    vec2 m=vec2((ya+.0555)*6.2832,el-.175);float r=length(m)/.066;if(r<1.35)c=mix(c,vec3(1.,.93,.74),uE*.16);if(r<1.){float t=min(min(length(m-vec2(-.02,.016))/.017,length(m-vec2(.02,-.012))/.012),length(m-vec2(-.008,-.03))/.01);c=mix(c,t<1.?vec3(.93,.80,.58):vec3(1.,.95,.80),uE);}}
   float v=(el+.05)/.8;
   if(v>0.){vec2 a=vec2(ya+uT*.0011,v),b=vec2(ya*1.+uT*.0004+.02,v);float k=texture(uC,a).r,e=texture(uC,a+vec2(-.0035,-.045)).r,l=texture(uC,b).b;
-    if(l>.5)c=vec3(1);if(k>.5)c=e>.5?vec3(1):mix(vec3(1),uS1,.42);}
+    if(l>.5)c=uCo;if(k>.5)c=e>.5?uCl:mix(uCl,uS1,.42);}
   o=vec4(c,0);}`);
 const blit = program(FULL, `uniform sampler2D uC,uD;uniform float uS;uniform vec3 uInk;out vec4 o;
 void main(){ivec2 p=ivec2(gl_FragCoord.xy/uS),m=textureSize(uC,0)-1;vec4 c=texelFetch(uC,p,0);float me=texelFetch(uD,p,0).r;
@@ -354,9 +360,20 @@ const TINT = [ // sky top, middle, horizon; floor a, b; sea
   ['#2a9dff', '#8ed8ff', '#ffffff', '#fff48f', '#9fe04a', '#35d3e0'], ['#22bfe0', '#a0efe6', '#fffdf0', '#ffe778', '#58d6b4', '#2cc7b8'],
   ['#ff8cc4', '#ffc9e3', '#fffafd', '#ffe3f0', '#ff9ccb', '#6fd6f2'], ['#ff9b45', '#ffd38a', '#fff6e2', '#ffe06a', '#ff9d62', '#5fc6e6'],
   ['#35b4ff', '#a4e6ff', '#ffffff', '#ffffff', '#ffffff', '#35d3e0']].map((l) => l.map(hex));
+// the same places after sunset; the text on them is cream
+const EVE = [
+  ['#0e1546', '#26409c', '#4c66ad', '#6f7fd6', '#3b4bb0', '#1f5fae'], ['#062338', '#0d5570', '#2b7a84', '#4fa3a4', '#1f7284', '#137a8c'],
+  ['#25104a', '#67297f', '#9e4280', '#d583c4', '#8a3f9c', '#5a49b8'], ['#2a1038', '#7a2a50', '#b04f40', '#f0a05a', '#b8504f', '#6b3f86'],
+  ['#0c1440', '#1f3a94', '#4660a8', '#ffffff', '#ffffff', '#1c59a6']].map((l) => l.map(hex));
+// 0 follows the clock (evening from 19 to 7), 1 day, 2 evening. N switches in this prototype.
+const ASK = new URLSearchParams(location.search); let light = ASK.has('evening') ? 2 : ASK.has('day') ? 1 : 0;
+const dark = () => (light ? light === 2 : new Date().getHours() >= 19 || new Date().getHours() < 7);
+const ev = { x: dark() ? 1 : 0 }, tone = (i, j) => mix(TINT[i][j], EVE[i][j], ev.x), W1 = [1, 1, 1];
+function setLight(n) { light = n; document.body.classList.toggle('eve', dark()); }
+setLight(light); setInterval(() => setLight(light), 5000); addEventListener('keydown', (e) => { if (e.key === 'n' && !e.repeat) setLight(dark() ? 1 : 2); });
 const TR = 3.3, SEAY = -12.45, RR = 14.2, RC = [-34, 0, 62];
 const tiers = PX.shelves.map((_, i) => ({ x: i * 9, y: i * -4, z: i * 12, yaw: 0, r: TR }));
-const isles = PX.systems.map((s, i) => { const a = i / 19 * 6.28319, k = hex(s.color); return { x: RC[0] + Math.sin(a) * RR, y: SEAY + .45, z: RC[2] + Math.cos(a) * RR, yaw: a, r: 1.75, a: mix(k, [1, 1, 1], .82), b: mix(k, [1, 1, 1], .3) }; });
+const isles = PX.systems.map((s, i) => { const a = i / 19 * 6.28319, k = hex(s.color); return { x: RC[0] + Math.sin(a) * RR, y: SEAY + .45, z: RC[2] + Math.cos(a) * RR, yaw: a, r: 1.75, a: mix(k, [1, 1, 1], .82), b: mix(k, [1, 1, 1], .3), ea: mix(mix(k, [.5, .55, .95], .5), [1, 1, 1], .25), eb: mix(k, [.08, .1, .34], .45) }; });
 const fm = (p) => mul(T(p.x, p.y, p.z), RY(p.yaw));
 const near = (a, b) => a + ((b - a + Math.PI) % 6.28319 + 6.28319) % 6.28319 - Math.PI; // the turn from a to b, the short way
 
@@ -376,7 +393,7 @@ const camOf = () => (inIntro() && introT < 2.5 ? CAM.intro : view === 'details' 
 const cam = camOf().map((v) => new Spring(v, .95, 1)), base = Object.fromEntries(['x', 'y', 'z', 'yaw'].map((k) => [k, new Spring(place()[k], 1.2, 1)]));
 const camM = (c) => mm(RY(c[0]), T(c[1], c[2], c[3]), RX(c[4]));
 const at = (px, py, d) => T((px - 960) / F * d, (540 - py) / F * d, -d); // a spot on the design's 1920x1080, d away from the camera
-const tint = TINT[0].map((c) => c.slice());
+const tint = TINT[0].map((c, j) => tone(0, j));
 
 // ---- the shark's pose: every number is a spring, so poses run into each other -----------------------------------------------
 const J = Object.fromEntries(Object.entries({ py: .66, lean: 0, roll: 0, tw: 0, sq: 1, hx: 0, hy: 0, hz: 0, jaw: .3, lx: -.26, ly: 0, lz: .05, lp: 0, rx: .28, ry: 0, rz: .1, rp: 0, ax: -.85, ay: 1.0, az: .3, hold: 1, tx: 0, ty: .5 }).map(([k, v]) => [k, new Spring(v, 2.3, .5)]));
@@ -398,8 +415,8 @@ function stand() {
   if (inIntro()) y = 0;
   const q = tp(fm(p), l); return { x: q[0], y: q[1], z: q[2], yaw: p.yaw + y };
 }
-function jump(h = 1.1, dur = .62) {
-  const s = stand(); if (RED) { Object.assign(me, s); hop.t = 1; return; }
+function jump(h = 1.1, dur = .62, ride = false) { // ride: the camera (and the handheld in front of it) goes along, so the arm keeps its length
+  const s = stand(); hop.b = ride && Object.fromEntries(Object.entries(base).map(([k, v]) => [k, [v.x, v.to]])); if (RED) { Object.assign(me, s); hop.t = 1; return; }
   hop.from = { ...me }; s.yaw = near(me.yaw, s.yaw); hop.to = s; hop.t = 0; hop.h = h; hop.dur = dur; J.sq.v -= 3; J.jaw.v += 4;
 }
 Object.assign(me, stand());
@@ -482,7 +499,7 @@ function move(d) {
 }
 function level(d, n = shelf + d) {
   if (n < 0 || n > 3) { J.py.v -= 3; HH.sq.v -= 2; return; }
-  shelf = n; poseI = (poseI + 2) % HOME_POSES.length; aimBase(); pose(); levels(); jump(1.3, .52); HH.kick.v += 4; HH.sq.v -= 4; words(); poke($('#bub'), 0, d * 3);
+  shelf = n; poseI = (poseI + 2) % HOME_POSES.length; aimBase(); pose(); levels(); jump(.14, .62, true); HH.kick.v += 4; HH.sq.v -= 4; words(); poke($('#bub'), 0, d * 3);
 }
 function flyTo(n) { const d = Math.sign(near(0, (n - sys) / 19 * 6.28319)) || 1; sys = (n + 19) % 19; aimBase(); jump(1.35, .56); lookX = d; words(); poke($('#sys'), d * 4); }
 function openSystem() { sysList = list(PX.gamesOf(PX.systems[sys].id), 1); if (RED) sysList.lev.set(0); poseI = 0; go('system', 'system'); }
@@ -567,6 +584,7 @@ function frame(dt, t) {
   now = RED ? 0 : t; if (!ready) return;
   if (inIntro()) intro(dt); else introT += dt;
   if (playT >= 0) playT += dt;
+  if (hop.b && hop.t < 1) { const k = Math.min(1, hop.t + dt / hop.dur), e = k * k * (3 - 2 * k); for (const q in base) { const [a, b] = hop.b[q]; base[q].set(lerp(a, b, e)); base[q].to = b; } }
   for (const k in base) base0[k] = base[k].step(dt); cam.forEach((c) => c.step(dt)); for (const k in J) J[k].step(dt); HH.open.step(dt); HH.kick.step(dt); HH.sq.step(dt); HH.sig += dt;
   for (const l of [...lists, sysList, oldList]) if (l) { l.o.forEach((o) => o.step(dt)); l.lev.step(dt); }
   blink -= dt; if (blink < 0) blink = RED ? 9e9 : 1.6 + Math.random() * 3; if (RED) blink = 9; waveT += dt; if ((wave -= dt) < 0 && !RED) { wave = 9 + Math.random() * 7; if (view !== 'details') waveT = 0; } lookX = PX.follow(lookX, 0, 1.6, dt);
@@ -575,7 +593,7 @@ function frame(dt, t) {
     if (k === 1) { J.sq.v -= 6.5; J.py.v -= 3; J.jaw.v += 3; HH.kick.v += .8; view === 'details' ? burst(me.x, me.y - .1, me.z, 14, 2.1, C.white) : burst(me.x, me.y, me.z, 12, 1.7, C.white); } }
   else if (!hop.wait && !inIntro()) Object.assign(me, stand());
   // colours of the light and the floor
-  const want = view === 'systems' || root === 'system' ? TINT[4] : TINT[shelf]; tint.forEach((c, i) => c.forEach((v, j) => (c[j] = RED ? want[i][j] : PX.follow(v, want[i][j], 3.2, dt))));
+  ev.x = RED ? +dark() : PX.follow(ev.x, +dark(), 3, dt); const wi = view === 'systems' || root === 'system' ? 4 : shelf; tint.forEach((c, i) => { const w = tone(wi, i); c.forEach((v, j) => (c[j] = RED ? w[j] : PX.follow(v, w[j], 3.2, dt))); });
 
   const c = cam.map((s) => s.x), B0 = fm(base0), CM = mul(B0, camM(c)), V = rigidInv(CM), eye = [CM[12], CM[13], CM[14]], VPl = mul(projLow, V), VPf = mul(projFull, V), hold = mul(B0, camM(CAM.home));
   // the handheld
@@ -591,13 +609,13 @@ function frame(dt, t) {
 
   gl.bindFramebuffer(gl.FRAMEBUFFER, low.f); gl.viewport(0, 0, LW, LH); gl.disable(gl.BLEND); gl.depthMask(true); gl.clearStencil(0); gl.clear(gl.DEPTH_BUFFER_BIT | gl.STENCIL_BUFFER_BIT);
   gl.disable(gl.DEPTH_TEST); gl.bindVertexArray(none); gl.useProgram(sky.p); gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, texSky);
-  gl.uniformMatrix3fv(sky.u.uR, false, [CM[0], CM[1], CM[2], CM[4], CM[5], CM[6], CM[8], CM[9], CM[10]]); gl.uniform4f(sky.u.uF, W / PXS / 2, H / PXS / 2, F * U / PXS, 0); v3(sky.u.uS0, tint[0]); v3(sky.u.uS1, tint[1]); v3(sky.u.uS2, tint[2]); gl.uniform1f(sky.u.uT, now); gl.drawArrays(gl.TRIANGLES, 0, 3);
+  gl.uniformMatrix3fv(sky.u.uR, false, [CM[0], CM[1], CM[2], CM[4], CM[5], CM[6], CM[8], CM[9], CM[10]]); gl.uniform4f(sky.u.uF, W / PXS / 2, H / PXS / 2, F * U / PXS, 0); v3(sky.u.uS0, tint[0]); v3(sky.u.uS1, tint[1]); v3(sky.u.uS2, tint[2]); v3(sky.u.uCl, mix(W1, mix(tint[1], tint[2], .75), ev.x)); v3(sky.u.uCo, mix(W1, mix(tint[2], W1, .12), ev.x)); gl.uniform1f(sky.u.uE, ev.x); gl.uniform1f(sky.u.uT, now); gl.drawArrays(gl.TRIANGLES, 0, 3);
   gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LEQUAL); gl.bindVertexArray(vao); gl.useProgram(world.p); const u = world.u, L = tp(RY(base0.yaw + c[0]), nrm([-.5, .78, .5]));
-  gl.uniformMatrix4fv(u.uVP, false, VPl); v3(u.uEye, eye); v3(u.uL, L); v3(u.uHaze, tint[2]); v3(u.uSea, tint[5]); gl.uniform1f(u.uT, now); gl.uniform1f(u.uSh, 0); gl.uniform4f(u.uTint, 0, 0, 0, 0); gl.uniform1f(u.uId, 0);
+  gl.uniformMatrix4fv(u.uVP, false, VPl); v3(u.uEye, eye); v3(u.uL, L); v3(u.uHaze, tint[2]); v3(u.uSea, tint[5]); v3(u.uWh, mix(W1, [.60, .68, .96], ev.x)); v3(u.uFo, mix(W1, [.52, .97, 1], ev.x)); v3(u.uAm, mix(W1, [.86, .76, .96], ev.x)); gl.uniform1f(u.uT, now); gl.uniform1f(u.uSh, 0); gl.uniform4f(u.uTint, 0, 0, 0, 0); gl.uniform1f(u.uId, 0);
   const put3 = (p, m) => { gl.uniformMatrix4fv(u.uW, false, m); gl.drawArrays(gl.TRIANGLES, p[0], p[1]); }, isl = (q, a, b, m) => { gl.uniform4f(u.uI, q.x, q.y, q.z, q.r); v3(u.uA, a); v3(u.uB, b); put3(P.isle, m); };
   const lowDown = base0.y < SEAY + 9 || view === 'systems', rise = inIntro() ? (1 - back((introT - .1) / .85)) * -2.4 : 0;
-  tiers.forEach((q, i) => { if (Math.abs(q.y - base0.y) > 9) return; const k = i === shelf ? tint : TINT[i]; isl({ ...q, y: q.y + rise }, root === 'home' && view !== 'systems' ? k[3] : TINT[i][3], root === 'home' && view !== 'systems' ? k[4] : TINT[i][4], mm(T(q.x, q.y + rise, q.z), S(q.r, 1, q.r))); if (i < 3) { gl.uniform4f(u.uI, q.x, q.y - .45, q.z, 7.4); put3(P.fall, mm(T(q.x, q.y - .5, q.z), S(7.3, 12, 7.3))); } });
-  if (lowDown) isles.forEach((q, i) => { isl(q, q.a, q.b, mm(T(q.x, q.y, q.z), S(q.r, 1, q.r))); const hopk = i === sys && view === 'systems' ? Math.max(0, Math.sin(now * 2.6)) * .05 : 0; put3(OBJ[i], mm(T(q.x, q.y + hopk, q.z), RY(q.yaw + .12), T(-.72, 0, -.35), S(1.18))); });
+  tiers.forEach((q, i) => { if (Math.abs(q.y - base0.y) > 9) return; const mine = i === shelf && root === 'home' && view !== 'systems'; isl({ ...q, y: q.y + rise }, mine ? tint[3] : tone(i, 3), mine ? tint[4] : tone(i, 4), mm(T(q.x, q.y + rise, q.z), S(q.r, 1, q.r))); if (i < 3) { gl.uniform4f(u.uI, q.x, q.y - .45, q.z, 7.4); put3(P.fall, mm(T(q.x, q.y - .5, q.z), S(7.3, 12, 7.3))); } });
+  if (lowDown) isles.forEach((q, i) => { isl(q, mix(q.a, q.ea, ev.x), mix(q.b, q.eb, ev.x), mm(T(q.x, q.y, q.z), S(q.r, 1, q.r))); const hopk = i === sys && view === 'systems' ? Math.max(0, Math.sin(now * 2.6)) * .05 : 0; put3(OBJ[i], mm(T(q.x, q.y + hopk, q.z), RY(q.yaw + .12), T(-.72, 0, -.35), S(1.18))); });
   // shadow of the shark on the island it is over
   const pl = place(), fy = pl.y + .012; if (me.y - fy < 6 && rise === 0) {
     gl.enable(gl.BLEND); gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ZERO, gl.ONE); gl.enable(gl.STENCIL_TEST); gl.stencilFunc(gl.EQUAL, 0, 255); gl.stencilOp(gl.KEEP, gl.KEEP, gl.INCR); gl.depthMask(false); gl.uniform1f(u.uSh, 1); gl.uniform4f(u.uI, pl.x, pl.y, pl.z, pl.r); v3(u.uB, root === 'home' && view !== 'systems' ? tint[4] : isles[sys].b);
@@ -606,7 +624,7 @@ function frame(dt, t) {
   for (const [p, m, id, k] of DL) { gl.uniform1f(u.uId, id); k ? gl.uniform4f(u.uTint, ...k) : gl.uniform4f(u.uTint, 0, 0, 0, 0); put3(p, m); } gl.uniform4f(u.uTint, 0, 0, 0, 0); gl.uniform1f(u.uId, 0);
   // water last: what is in it shows through
   gl.enable(gl.BLEND); gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ZERO, gl.ONE);
-  tiers.forEach((q, i) => { if (i === 3 || Math.abs(q.y - base0.y) > 9) return; gl.uniform4fv(u.uIs, [q.x, 0, q.z, q.r]); gl.uniform1i(u.uN, 1); if (i !== shelf) v3(u.uSea, TINT[i][5]); put3(P.disc, mm(T(q.x, q.y - .45, q.z), S(7.4))); v3(u.uSea, tint[5]); });
+  tiers.forEach((q, i) => { if (i === 3 || Math.abs(q.y - base0.y) > 9) return; gl.uniform4fv(u.uIs, [q.x, 0, q.z, q.r]); gl.uniform1i(u.uN, 1); if (i !== shelf) v3(u.uSea, tone(i, 5)); put3(P.disc, mm(T(q.x, q.y - .45, q.z), S(7.4))); v3(u.uSea, tint[5]); });
   if (lowDown) { [...isles, tiers[3]].forEach((q, i) => isBuf.set([q.x, 0, q.z, q.r], i * 4)); gl.uniform4fv(u.uIs, isBuf); gl.uniform1i(u.uN, 20); put3(P.disc, mm(T(RC[0] + 20, SEAY, RC[2] - 6), S(110))); }
   gl.disable(gl.BLEND);
 
