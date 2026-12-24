@@ -34,8 +34,8 @@ last commit with the others is `af3bb50`. The start page shows its screens:
 | R1 | The name in code, texts and packages | Done 2026-12-23 |
 | R2 | The Checker Bay prototype, then designs for the screens it lacks | Done 2026-12-24, with the owner's changes; the owner said to build it |
 | R3 | The drawing toolkit: the scene, palette, font, shapes | Done 2026-12-24 for Home: `src/scene/` (ADR 0025) and `src/ui/bay.rs`; the scene's other parts come with their screens |
-| R4 | Home, the Systems scroll and the Details Page | Built 2026-12-24; waits for the owner's look |
-| R5 | Every other screen | Built 2026-12-24; waits for the owner's look |
+| R4 | Home, the Systems scroll and the Details Page | Done 2026-12-24; the owner tried the app: "It feels right" |
+| R5 | Every other screen | Done 2026-12-24, tried by the owner with R4 |
 | R6 | Opening, Play and page transitions; Reduced motion; speed | In the app; not yet measured on a weak graphics chip |
 | R7 | Icon, README, docs, screenshots, full checks | Done 2026-12-24 |
 | R8 | The cut-over: GitHub, the release, the owner's computer | Waits for the owner's go-ahead |
@@ -151,8 +151,9 @@ the red fin that is every A in the logo, as the owner wants it. A portrait of th
 
 One sitting, after the owner has tried the app and said yes. It can't be undone on GitHub.
 
-1. Merge into `main`. Carry the name over to `v1.1`, `m12-wiiu`, `m14-switch-updates` and `switch-stop-hang`.
-   Their new screens (Speedrun Page, Splits editor, Wii U screens) get the new look when each is merged.
+1. Merge into `main`. The history of `v1.1`, `m12-wiiu`, `m14-switch-updates` and `switch-stop-hang` is rewritten with
+   the rest (step 2), but the new look is merged into them only after the beta: on 2026-12-24 that gave 34, 29, 10 and 0
+   conflicts, before running `scripts/rebrand.sh` on them, which takes away those that are only the name. Their new screens (Speedrun Page, Splits editor, Wii U screens) get the new look then.
 2. Back up the repository, rewrite the history on every branch and tag, check it, rename the repository
    on GitHub and force-push. Take the name out of issues, comments and release titles.
 3. Rebuild the Switch Core as `swigino-3` under the new address, pin it, and test it.
