@@ -49,13 +49,13 @@ last commit with the others is `af3bb50`. The start page shows its screens:
 - **GitHub:** the repository becomes `motitschka/Panthalassa`, the history is rewritten and force-pushed,
   and the old betas are deleted.
 - **The owner's computer:** the first start moves settings and data to the new folders after a backup.
-  `~/Panthalassa` becomes `~/Panthalassa` as the very last step.
+  The project folder gets the new name as the very last step.
 
 ## R1: the name
 
 1. Replace the name in code, UI text, docs, packaging and scripts, and rename the files that carry it.
-2. These keep the old name until R8, because they must work before the cut-over: the GitHub address, the
-   path `/home/matei/Panthalassa`, and everything inside `swigino/`.
+2. The GitHub address, the project folder's path and everything inside `swigino/` changed only with R8, because
+   they had to work before the cut-over.
 3. **Moving the player's folders.** When `~/.config/panthalassa` and `~/.local/share/panthalassa` don't
    exist and the old folders do, the first start copies the Config, the secrets and the library database
    to a backup folder, then moves both folders. If anything fails, nothing is moved and the app says why.
@@ -63,7 +63,7 @@ last commit with the others is `af3bb50`. The start page shows its screens:
    of this branch only with both options, or it moves the owner's real library. This code is the one
    place that still names the old folders.
 
-**Finished when** all checks pass, and a search for the old name finds only item 2 and item 3.
+**Finished when** all checks pass, and a search for the old name finds only `src/moved.rs` (item 3).
 
 ## R2: the missing screens
 
@@ -152,8 +152,8 @@ the red fin that is every A in the logo, as the owner wants it. A portrait of th
 One sitting, after the owner has tried the app and said yes. It can't be undone on GitHub.
 
 1. Merge into `main`. The history of `v1.1`, `m12-wiiu`, `m14-switch-updates` and `switch-stop-hang` is rewritten with
-   the rest (step 2), but the new look is merged into them only after the beta: on 2026-12-24 that gave 34, 29, 10 and 0
-   conflicts, before running `scripts/rebrand.sh` on them, which takes away those that are only the name. Their new screens (Speedrun Page, Splits editor, Wii U screens) get the new look then.
+   the rest (step 2), but the new look is merged into them only after the beta: on 2026-12-24, that gave 34, 29, 10 and 0
+   conflicts, before the name changed there too. Their new screens (Speedrun Page, Splits editor, Wii U screens) get the new look then.
 2. Back up the repository, rewrite the history on every branch and tag, check it, rename the repository
    on GitHub and force-push. Take the name out of issues, comments and release titles.
 3. Rebuild the Switch Core as `swigino-3` under the new address, pin it, and test it.
