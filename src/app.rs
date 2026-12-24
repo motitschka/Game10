@@ -30,7 +30,7 @@ use crate::ui::bay::{self, Daylight};
 use crate::ui::chrome::TopBar;
 use crate::ui::controls::{ControlEvent, Controls, StickAxis};
 use crate::ui::cover::ShowPlaytime;
-use crate::ui::gfx::{Gfx, WindowMode};
+use crate::ui::gfx::{Gfx, Layer, WindowMode};
 use crate::ui::grid;
 use crate::ui::hit;
 use crate::ui::input::{Action, ButtonStyle, Input, InputKind, Pointer, TextInput, button_action};
@@ -100,8 +100,10 @@ pub fn run(options: Options) -> Result<(), String> {
             }
             // Setup's folders go under the data dir, never in the real ~/Games.
             let mut nav = screens::start(loaded, &ctx.data_dir.join("Games"), &ctx);
-            if shot.screen == Some(ShotScreen::ControllerTest) {
-                open_controller_test(&mut nav, &mut ctx);
+            match shot.screen {
+                Some(ShotScreen::ControllerTest) => open_controller_test(&mut nav, &mut ctx),
+                Some(ShotScreen::Opening) => ctx.behind.hold_opening(),
+                None => {}
             }
             // Never starts a process: a launch shows the Playing screen for good.
             let launcher = Launcher::new(Box::new(NeverExits::default()), log_dir);
@@ -320,6 +322,10 @@ fn interactive(
     let mut gfx = Gfx::new(canvas, &creator, fonts);
     if fullscreen {
         gfx.set_fullscreen(true);
+    }
+    // The opening, before Home. First-run Setup has none, nor have the menus without OpenGL.
+    if nav.has_library() && gfx.has_scene() {
+        ctx.behind.open();
     }
     let mut events = sdl.event_pump().map_err(|e| e.to_string())?;
 
@@ -726,6 +732,10 @@ fn draw(gfx: &mut Gfx<'_>, nav: &mut Nav, ctx: &Ctx, view: &View, clock: &str) -
         Some(modal) if covers == Some(Covers::All) => modal.draw(gfx, ctx),
         _ => nav.base().draw(gfx, ctx),
     }
+    ctx.behind.draw_credit(gfx);
+    if ctx.behind.is_opening() {
+        return Hits::default();
+    }
     let labels = nav.tab_labels();
     let library = nav.has_library();
     let pill = nav.base().search_pill();
@@ -742,14 +752,18 @@ fn draw(gfx: &mut Gfx<'_>, nav: &mut Nav, ctx: &Ctx, view: &View, clock: &str) -
         style: ctx.button_style,
         pointer: view.pointer,
     };
-    let top = bay::topbar(gfx, &bar, look);
+    let bars = ctx.behind.bars();
+    let top = gfx.with_layer(bars, |gfx| bay::topbar(gfx, &bar, look));
     if let Some(modal) = nav.modal()
         && covers != Some(Covers::All)
     {
         modal.draw(gfx, ctx);
     }
     let hints = nav.top().hints();
-    let hints = bay::hintbar(gfx, &hints, view.kind, ctx.button_style, view.pointer, look);
+    let from_below = Layer { dy: -bars.dy, ..bars };
+    let hints = gfx.with_layer(from_below, |gfx| {
+        bay::hintbar(gfx, &hints, view.kind, ctx.button_style, view.pointer, look)
+    });
     Hits {
         tabs: top.tabs,
         back: top.back,
@@ -808,6 +822,18 @@ fn wants_text(nav: &mut Nav) -> bool {
     !sdl::playing(nav) && nav.top().text_input()
 }
 
+/// Whether a button, a key or the mouse was pressed, rather than let go or moved.
+fn presses(feed: &Feed) -> bool {
+    match feed {
+        Feed::Control(_, event) => matches!(
+            event,
+            ControlEvent::KeyDown { repeat: false, .. } | ControlEvent::PadButtonDown { .. }
+        ),
+        Feed::Input(Input::Pointer(p)) => !matches!(p, Pointer::Move { .. } | Pointer::Wheel { .. }),
+        _ => false,
+    }
+}
+
 /// Handles a frame's `feeds` in order. Each is read in the text mode the top screen wants once the
 /// ones before it are handled: Enter on Rename then F in the same frame types (or drops) the F,
 /// never acts on it. Likewise each takes the button style as it is by then, so switching it flips
@@ -828,6 +854,10 @@ fn feed(
         controls.raw = nav.top().raw_controller();
         controls.style = ctx.button_style;
         let repeat = matches!(feed, Feed::Repeat(_));
+        let opening = ctx.behind.is_opening();
+        if opening && presses(&feed) {
+            ctx.behind.skip_opening();
+        }
         match feed {
             Feed::Quit => return Flow::Quit,
             Feed::Control(at, event) => controls.handle(at, event, &mut inputs),
@@ -842,11 +872,15 @@ fn feed(
             }
             Feed::SideWheel { dx, x, y } => {
                 controls.kind = InputKind::Keyboard;
-                if !sdl::playing(nav) {
+                if !sdl::playing(nav) && !ctx.behind.is_opening() {
                     nav.top().side_wheel(dx, x, y, ctx);
                 }
             }
             Feed::Repeat(at) => inputs.extend(controls.poll(at)),
+        }
+        if opening {
+            // The menus weren't there yet, so none of it was meant for them.
+            inputs.clear();
         }
         for input in inputs.drain(..) {
             // A running Game takes no menu input: it reads the keyboard itself.
@@ -1499,6 +1533,58 @@ mod tests {
         let right = Input::Action(Action::Right);
         assert_eq!(*log.borrow(), [(right, false), (right, true)]);
         assert!(!ctx.repeat);
+    }
+
+    /// Any press ends the opening, and does nothing else: the menus it is meant for aren't there yet.
+    /// Moving the mouse and letting go of a key don't end it.
+    #[test]
+    fn a_press_ends_the_opening_and_reaches_no_screen() {
+        use crate::ui::lcd::{Icon, Lcd};
+
+        let key = Keycode::Return;
+        let down = ControlEvent::KeyDown {
+            key,
+            repeat: false,
+            ctrl: false,
+            shift: false,
+        };
+        let button = ControlEvent::PadButtonDown {
+            pad: JoystickId::new(1),
+            button: Button::South,
+        };
+        let pointer = |p| Feed::Input(Input::Pointer(p));
+        for (press, ends) in [
+            (Feed::Control(0, down), true),
+            (Feed::Control(0, button), true),
+            (pointer(Pointer::Click { x: 5.0, y: 5.0 }), true),
+            (pointer(Pointer::Move { x: 5.0, y: 5.0 }), false),
+            (Feed::Control(0, ControlEvent::KeyUp { key }), false),
+        ] {
+            let log = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+            let mut nav = Nav::single(Box::new(Probe(log.clone())));
+            let mut ctx = Ctx::empty();
+            ctx.animate = true;
+            ctx.behind.open();
+            ctx.behind.desk(
+                &ctx,
+                &crate::screens::behind::Shown::Lcd(Lcd::icon(Icon::Folder, "", "")),
+                (0.0, 0.0),
+            );
+            assert!(ctx.behind.is_opening());
+            let mut controls = Controls::new(InputKind::Keyboard);
+            let hits = Hits::default();
+            feed(
+                &mut controls,
+                [press],
+                &mut nav,
+                &hits,
+                &mut ctx,
+                String::new,
+                |_, _| {},
+            );
+            assert_eq!(ctx.behind.is_opening(), !ends);
+            assert!(log.borrow().is_empty(), "{:?}", log.borrow());
+        }
     }
 
     /// Ctrl+V arrives as a plain `Action::Paste`: `feed` reads the clipboard through the closure

@@ -11,6 +11,7 @@ use super::text::{Family, Weight};
 use super::theme::Colour;
 use super::{Rect, W};
 use crate::artwork::Picture;
+use crate::wordmark::{self, FIN, letter};
 
 pub const WHITE: Colour = Colour::hex(0xFFFFFF);
 /// What is chosen: always the same, with dark letters.
@@ -158,37 +159,6 @@ pub fn key_cap_width(gfx: &mut Gfx<'_>, label: &str) -> f32 {
     (gfx.measure(label, style) + 18.0).max(38.0).round()
 }
 
-/// The letters of the app's name but A, which is a shark's fin, in pixels.
-fn letter(ch: char) -> [&'static str; 7] {
-    match ch {
-        'P' => ["xxxx.", "xxxxx", "xx.xx", "xxxxx", "xxxx.", "xx...", "xx..."],
-        'N' => [
-            "xx..xx", "xxx.xx", "xxxxxx", "xxxxxx", "xx.xxx", "xx..xx", "xx..xx",
-        ],
-        'T' => [
-            "xxxxxx", "xxxxxx", "..xx..", "..xx..", "..xx..", "..xx..", "..xx..",
-        ],
-        'H' => ["xx.xx", "xx.xx", "xxxxx", "xxxxx", "xx.xx", "xx.xx", "xx.xx"],
-        'L' => ["xx...", "xx...", "xx...", "xx...", "xx...", "xxxxx", "xxxxx"],
-        _ => [".xxxx", "xxxxx", "xx...", "xxxxx", "...xx", "xxxxx", "xxxx."],
-    }
-}
-
-/// The fin: x to the right and y up from its lower left corner, in the letters' pixels. The first
-/// point sees all others.
-const FIN: [(f32, f32); 7] = [
-    (4.6, 7.0),
-    (1.6, 5.2),
-    (0.3, 2.6),
-    (0.0, 0.0),
-    (6.4, 0.0),
-    (4.9, 2.2),
-    (4.4, 4.6),
-];
-const FIN_W: f32 = 6.4;
-const LETTER_GAP: f32 = 0.8;
-const NAME: &str = "PANTHALASSA";
-
 /// Draws the runs of `x` in `rows` as pixels of `size`, the first at (`x`, `y`).
 fn pixels(gfx: &mut Gfx<'_>, (x, y): (f32, f32), size: f32, rows: &[&str], c: Colour) {
     for (j, row) in rows.iter().enumerate() {
@@ -211,21 +181,15 @@ fn pixels(gfx: &mut Gfx<'_>, (x, y): (f32, f32), size: f32, rows: &[&str], c: Co
 
 /// The app's name in pixels, `w` wide from (`x`, `y`).
 pub fn logo(gfx: &mut Gfx<'_>, x: f32, y: f32, w: f32, ink: Colour) {
-    let wide = |ch| match ch {
-        'A' => FIN_W,
-        ch => letter(ch)[0].len() as f32,
-    };
-    let whole: f32 = NAME.chars().map(|ch| wide(ch) + LETTER_GAP).sum::<f32>() - LETTER_GAP;
-    let size = w / whole;
-    let mut x = x;
-    for ch in NAME.chars() {
+    let size = w / wordmark::whole();
+    for (ch, left) in wordmark::places() {
+        let x = x + left * size;
         if ch == 'A' {
-            let fin = FIN.map(|(a, up)| (x + a * size, y + (7.0 - up) * size));
+            let fin = FIN.map(|(a, up)| (x + a * size, y + (wordmark::HEIGHT - up) * size));
             gfx.fill_polygon(&fin, FIN_RED);
         } else {
             pixels(gfx, (x, y), size, &letter(ch), ink);
         }
-        x += (wide(ch) + LETTER_GAP) * size;
     }
 }
 
@@ -517,13 +481,5 @@ mod tests {
         assert!(Daylight::Evening.is_evening(Some(12)));
         assert_eq!(Daylight::Evening.step(1), Daylight::Clock);
         assert_eq!(Daylight::Clock.step(-1), Daylight::Evening);
-    }
-
-    #[test]
-    fn every_letter_of_the_name_is_drawn_in_full_rows() {
-        for ch in NAME.chars().filter(|&c| c != 'A') {
-            let rows = letter(ch);
-            assert!(rows.iter().all(|r| r.len() == rows[0].len()), "{ch}");
-        }
     }
 }

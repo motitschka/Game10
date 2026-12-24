@@ -7,6 +7,7 @@ use super::build::{Builder, Corner, Material, circle};
 use super::math::*;
 use super::relics::RELICS;
 use crate::systems::SYSTEMS;
+use crate::wordmark;
 
 /// A colour from 0xRRGGBB.
 pub const fn rgb(c: u32) -> V3 {
@@ -109,6 +110,16 @@ parts! {
         b.block([0.0, -0.8, 0.0], [1.4, 0.36, 0.5], YELLOW, 0.06);
         b.rod([0.5, 0.7, 0.0], [-0.5, -0.7, 0.0], 0.22, 0.22, YELLOW, 4);
     };
+    NameA = |b| {
+        let fin = wordmark::FIN.map(|(x, y)| [x - wordmark::width('A') / 2.0, y, 0.8]);
+        b.put(turn_y(PI / 2.0), |b| b.slab(&fin, RED, DEEP));
+    };
+    NameP = |b| letter(b, 'P');
+    NameN = |b| letter(b, 'N');
+    NameT = |b| letter(b, 'T');
+    NameH = |b| letter(b, 'H');
+    NameL = |b| letter(b, 'L');
+    NameS = |b| letter(b, 'S');
     Rock = rock;
     Trilobite = |b| trilobite(b, WOOD, BRASS);
     Flier = flier;
@@ -133,6 +144,37 @@ parts! {
         b.skin(&[ring(0.0), ring(-1.0)], &WHITE);
     };
     Cube = |b| b.block([0.0; 3], [1.0; 3], WHITE, 0.0);
+}
+
+impl Part {
+    /// The letter `ch` of the app's name: its foot's middle is at the origin, and it is
+    /// [`HEIGHT`](wordmark::HEIGHT) high.
+    pub fn of_name(ch: char) -> Part {
+        match ch {
+            'A' => Part::NameA,
+            'P' => Part::NameP,
+            'N' => Part::NameN,
+            'T' => Part::NameT,
+            'H' => Part::NameH,
+            'L' => Part::NameL,
+            _ => Part::NameS,
+        }
+    }
+}
+
+/// Builds a letter of the app's name from blocks.
+fn letter(b: &mut Builder, ch: char) {
+    let paint = |_: f32, _: f32, z: f32| if z.abs() > 0.7 { YELLOW } else { AMBER };
+    for (row, y) in wordmark::letter(ch).into_iter().zip(0u8..) {
+        for (_, x) in row.chars().zip(0u8..).filter(|&(pixel, _)| pixel == 'x') {
+            let middle = [
+                x as f32 + 0.5 - wordmark::width(ch) / 2.0,
+                wordmark::HEIGHT - 0.5 - y as f32,
+                0.0,
+            ];
+            b.block(middle, [1.0, 1.0, 1.6], paint, 0.0);
+        }
+    }
 }
 
 /// All the triangles of the scene in one list, and where each part's are.

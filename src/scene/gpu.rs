@@ -801,7 +801,7 @@ impl<'tc> Stage<'tc> {
         gl.use_program(card);
         gl.set(card, c"cover", 0);
         gl.set(card, c"view", &self.view(frame, (1.0, 1.0)));
-        for c in &frame.cards {
+        for c in frame.cards.iter().filter(|_| !frame.veiled) {
             let Some(cover) = self.covers.get(&c.cover).copied() else {
                 continue;
             };

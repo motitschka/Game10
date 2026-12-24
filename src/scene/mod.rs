@@ -9,6 +9,7 @@ pub mod build;
 pub mod gpu;
 pub mod math;
 pub mod models;
+mod opening;
 pub mod paint;
 pub mod relics;
 pub mod shark;
@@ -16,6 +17,7 @@ pub mod world;
 
 use math::*;
 use models::Part;
+use opening::{Cue, Opening};
 use shark::{Leap, Shark, Stance};
 use world::{ISLAND, ISLET, Light, Place, Splash, Tones, WATER};
 
@@ -137,6 +139,8 @@ pub struct Frame {
     pub shark: usize,
     /// Back to front.
     pub cards: Vec<Card>,
+    /// The covers aren't to be seen yet, only to be made ready.
+    pub veiled: bool,
 }
 
 impl Frame {
@@ -311,6 +315,7 @@ pub struct Scene {
     dt: f32,
     /// The Shelf whose cover is on the handheld while it goes into the pocket.
     pocketed_shelf: usize,
+    opening: Option<Opening>,
 }
 
 /// The camera on Home and in a System, from the island's middle: a turn round it, then how far to
@@ -446,6 +451,7 @@ impl Scene {
             time: 0.0,
             dt: 0.0,
             pocketed_shelf: 0,
+            opening: None,
             rows,
         }
     }
@@ -567,7 +573,120 @@ impl Scene {
             flip: false,
             pocket: true,
         };
+        self.leap(leap);
+    }
+
+    /// The shark jumps to where it stands from now on.
+    fn leap(&mut self, leap: Leap) {
+        if self.is_opening() {
+            // The player hasn't seen it anywhere else yet: the opening goes on there.
+            for s in self
+                .base
+                .iter_mut()
+                .chain(self.rows.iter_mut().map(|row| &mut row.level))
+            {
+                s.set(s.to);
+            }
+            return;
+        }
         self.shark.jump(self.standing(), leap, self.still);
+    }
+
+    /// Plays the opening, which ends on what the scene shows. Reduced motion has none.
+    pub fn open(&mut self) {
+        if self.still {
+            return;
+        }
+        self.opening = Some(Opening::default());
+        self.aim();
+        for s in &mut self.lens {
+            s.set(s.to);
+        }
+        for grown in &mut self.grown {
+            grown.set(0.0);
+        }
+        self.shark.set_empty_handed(true);
+        self.shark.take_stance(Stance::Show, false);
+    }
+
+    /// Plays the opening from `seconds` into it.
+    pub fn open_at(&mut self, seconds: f32) {
+        const STEP: f32 = 1.0 / 60.0;
+        self.open();
+        for _ in 0..(seconds / STEP).round() as u32 {
+            self.step(STEP);
+        }
+    }
+
+    /// Whether the opening still hides what the scene shows.
+    pub fn is_opening(&self) -> bool {
+        self.opened().is_some()
+    }
+
+    /// How far the opening is, in seconds, while it hides what the scene shows.
+    pub fn opened(&self) -> Option<f32> {
+        self.opening.filter(|o| o.hides_home()).map(|o| o.time())
+    }
+
+    /// Ends the opening at once.
+    pub fn skip_opening(&mut self) {
+        if let Some(opening) = self.opening.as_mut().filter(|o| o.hides_home()) {
+            opening.skip().for_each(|cue| self.follow(cue));
+        }
+    }
+
+    /// How much of the opening's credit shows, from 0 to 1, and for how many seconds it has.
+    pub fn credit(&self) -> (f32, f32) {
+        self.opening.map_or((0.0, 0.0), |o| o.credit())
+    }
+
+    /// Does what happens in the opening.
+    fn follow(&mut self, cue: Cue) {
+        match cue {
+            Cue::Land => {
+                let standing = self.standing();
+                self.shark.set_down(standing);
+                self.shark.touch_down(&mut self.splash);
+            }
+            Cue::Greet => self.shark.greet(),
+            Cue::Wave => self.shark.wave(),
+            Cue::Turn => self.aim(),
+            Cue::Show => self.come_home(),
+            Cue::Hop => {
+                self.shark.take_stance(self.stance(), false);
+                if !self.shark.is_jumping() {
+                    let leap = Leap {
+                        dur: 0.4,
+                        height: 0.5,
+                        dir: 0.0,
+                        ride: None,
+                        bend: [0.0; 3],
+                        flip: false,
+                        pocket: false,
+                    };
+                    self.leap(leap);
+                }
+            }
+        }
+    }
+
+    /// At the end of the opening the handheld grows out of the shark's hand, and the covers beside it
+    /// come in from both sides.
+    fn come_home(&mut self) {
+        const OUTSIDE: f32 = 6.0;
+        self.hand = mul(&self.shark.in_hand(), &scale(0.02));
+        self.hand_over();
+        self.shark.set_empty_handed(false);
+        if let Some(row) = self.front() {
+            let chosen = row.chosen;
+            for (k, slot) in row.slots.iter_mut().enumerate() {
+                match k.cmp(&chosen) {
+                    std::cmp::Ordering::Less => slot.x -= OUTSIDE,
+                    std::cmp::Ordering::Equal => {}
+                    std::cmp::Ordering::Greater => slot.x += OUTSIDE,
+                }
+            }
+        }
     }
 
     /// The place the camera goes with, now.
@@ -631,6 +750,7 @@ impl Scene {
             s.to = to;
         }
         let lens = match self.view {
+            _ if self.opening.is_some_and(|o| o.has_camera()) => opening::LENS,
             _ if self.desk.is_some() => DESK,
             _ if self.seated => seat_lens(self.radius()),
             View::Home | View::Console => HOME,
@@ -648,6 +768,10 @@ impl Scene {
         if shown.is_none() {
             self.aim();
             self.hand_over();
+            if self.is_opening() {
+                // It faces the player until the opening ends.
+                return;
+            }
             self.shark.take_stance(Stance::Desk, false);
             self.step_aside();
         } else if shown != Some(cover) {
@@ -671,7 +795,7 @@ impl Scene {
     /// Has the shark at the desk look at what is chosen there, at (`x`, `y`) of the picture: 0 to 1
     /// from the left and the top.
     pub fn watch(&mut self, x: f32, y: f32) {
-        if self.desk.is_some() {
+        if self.desk.is_some() && !self.is_opening() {
             self.shark.watch(x, y);
         }
     }
@@ -703,7 +827,7 @@ impl Scene {
             flip: false,
             pocket: false,
         };
-        self.shark.jump(to, leap, self.still);
+        self.leap(leap);
     }
 
     /// Goes to another view: between Home and the Systems with a somersault, the camera along with
@@ -760,7 +884,7 @@ impl Scene {
                 pocket: false,
             }
         };
-        self.shark.jump(self.standing(), leap, self.still);
+        self.leap(leap);
         self.put_console_away();
     }
 
@@ -825,7 +949,7 @@ impl Scene {
                 flip: false,
                 pocket: false,
             };
-            self.shark.jump(self.standing(), leap, self.still);
+            self.leap(leap);
         }
     }
 
@@ -896,10 +1020,13 @@ impl Scene {
     /// glide to the new one. From the Systems the shark comes back to Home. A different number of Shelves is another world, shown at rest.
     pub fn show(&mut self, shelves: &[Vec<u64>], shelf: usize, chosen: &[usize]) {
         if shelves.len() != self.rows.len() {
-            let (time, empty) = (self.time, self.empty);
+            let (time, empty, opened) = (self.time, self.empty, self.opened());
             *self = Scene::new(shelves.to_vec(), self.is_evening, self.still);
             (self.time, self.empty) = (time, empty);
             self.settle(shelf, chosen);
+            if let Some(seconds) = opened {
+                self.open_at(seconds);
+            }
             return;
         }
         let shelf = shelf.min(self.rows.len().saturating_sub(1));
@@ -990,16 +1117,31 @@ impl Scene {
         for s in &mut self.lens {
             s.step(dt);
         }
-        let standing = self.standing();
+        if let Some(opening) = &mut self.opening {
+            let cues = opening.step(dt);
+            cues.for_each(|cue| self.follow(cue));
+            self.opening.take_if(|o| o.is_over());
+        }
+        let mut standing = self.standing();
+        if let Some(opening) = self.opening {
+            if opening.has_shark() {
+                standing.at[1] += opening.height();
+                standing.yaw = self.place().yaw;
+            }
+            if !opening.has_landed() {
+                self.shark.fall(opening.fallen());
+            }
+        }
         self.shark.step(dt, standing, &mut self.splash);
         self.splash.step(dt);
+        let has_landed = self.opening.is_none_or(|o| o.has_landed());
         let rows = self.rows.iter_mut().chain(&mut self.console);
         for row in rows.chain(&mut self.leaving) {
             row.step(dt);
         }
         self.leaving.take_if(|row| row.level.x > OUT_OF_VIEW);
         for (i, grown) in self.grown.iter_mut().enumerate() {
-            let lives = self.view == View::Home && i == self.shelf;
+            let lives = self.view == View::Home && i == self.shelf && has_landed;
             grown.to = if lives { 1.0 } else { 0.0 };
             grown.step(dt);
         }
@@ -1067,6 +1209,9 @@ impl Scene {
             }
         }
         self.draw_snore(&mut list, t);
+        if let Some(opening) = &self.opening {
+            opening.draw_name(&mut list, &camera_now);
+        }
         world::draw_fliers(&mut list, base.at, self.tones[1], t, self.cleared);
         // The Systems are behind the player's back on Home.
         let ring = self.view != View::Home || self.shark.ride(0.0).is_some();
@@ -1095,6 +1240,7 @@ impl Scene {
             // The handheld that stands next to it has a shadow too.
             shark: drawn.parts + if self.stance() == Stance::Sit { 2 } else { 0 },
             cards: self.cards(&camera_now, &hold, &drawn.handheld),
+            veiled: self.is_opening(),
             list,
         }
     }
@@ -1172,8 +1318,9 @@ impl Scene {
     }
 
     fn islands(&self, base: &Place, ring: bool) -> Vec<Island> {
+        let sunk = self.opening.map_or(0.0, |o| o.sunk());
         let shelves = self.terraces(base).map(|(i, at)| Island {
-            at,
+            at: add(at, [0.0, -sunk, 0.0], 1.0),
             radius: ISLAND,
             tones: if self.view == View::Home && i == self.shelf {
                 self.tones
@@ -1247,7 +1394,9 @@ impl Scene {
             View::Home => self.tones[4],
             View::Systems | View::Console => world::islet_tones(self.system, self.evening)[4],
         };
-        (self.shark.at().at[1] - island[1] < 6.0).then(|| Shadow {
+        // There is no ground for it while the island comes up.
+        let has_ground = self.opening.is_none_or(|o| o.sunk() == 0.0);
+        (has_ground && self.shark.at().at[1] - island[1] < 6.0).then(|| Shadow {
             island,
             radius: self.radius(),
             flat: flatten(island[1], sun),
@@ -1813,5 +1962,96 @@ mod tests {
             s.step(1.0 / 60.0);
         }
         assert!(s.snore < 0.01, "{}", s.snore);
+    }
+
+    /// The opening ends on the very picture that is there without it.
+    #[test]
+    fn the_opening_ends_on_home() {
+        // Few enough covers that all are in the picture.
+        let short = || Scene::new(vec![vec![1, 2, 3, 4]; 4], false, false);
+        let mut opened = short();
+        let mut plain = short();
+        opened.open();
+        let (mut hidden, mut lowest) = (0, f32::INFINITY);
+        while opened.opening.is_some() {
+            plain.step(DT);
+            let frame = opened.step(DT);
+            assert_eq!(frame.veiled, opened.is_opening());
+            hidden += u32::from(frame.veiled);
+            lowest = lowest.min(opened.shark.at().at[1]);
+            assert!(opened.shark.arm <= shark::REACH, "{}", opened.shark.arm);
+        }
+        assert!((190..=200).contains(&hidden), "{hidden} pictures without Home");
+        assert_eq!(lowest, world::island(0).at[1], "never through the ground");
+        let (a, b) = (run(&mut opened, 4.0), run(&mut plain, 4.0));
+        assert_eq!(opened.shark.at().at, plain.shark.at().at);
+        assert_eq!(a.cards.len(), b.cards.len());
+        for (a, b) in a.cards.iter().zip(&b.cards) {
+            assert_eq!(a.cover, b.cover);
+            let (a, b) = (at(&a.at, [0.0; 3]), at(&b.at, [0.0; 3]));
+            assert!(len(sub(a, b)) < 0.05, "{a:?} {b:?}");
+        }
+    }
+
+    #[test]
+    fn a_skipped_opening_is_home_at_once_and_reduced_motion_has_none() {
+        let mut s = scene();
+        s.open();
+        run(&mut s, 0.5);
+        assert!(s.is_opening());
+        s.skip_opening();
+        assert!(!s.is_opening());
+        assert!(!s.step(DT).veiled);
+        while s.opening.is_some() {
+            s.step(DT);
+            s.skip_opening();
+            assert!(s.shark.arm <= shark::REACH, "{}", s.shark.arm);
+        }
+        run(&mut s, 2.0);
+        assert_eq!(s.shark.at().at, world::island(0).at);
+        s.set_still(true);
+        s.open();
+        assert!(!s.is_opening());
+    }
+
+    /// Games found while the opening plays, and the Shelves they bring, don't end it or start it over.
+    #[test]
+    fn the_opening_goes_on_when_the_library_changes() {
+        for count in [4, 5] {
+            let mut s = scene();
+            s.open();
+            run(&mut s, 2.0);
+            let shelves: Vec<Vec<u64>> = (0..count).map(|n| vec![n * 10, n * 10 + 3]).collect();
+            s.show(&shelves, 2, &vec![0; shelves.len()]);
+            assert!(s.is_opening());
+            run(&mut s, 1.0);
+            assert!(s.is_opening(), "it goes on where it was");
+            assert_eq!(s.shark.at().at, world::island(2).at);
+            run(&mut s, 0.5);
+            assert!(!s.is_opening());
+            run(&mut s, 3.0);
+            assert_eq!((s.shelf(), s.shark.at().at), (2, world::island(2).at));
+        }
+    }
+
+    /// Without any Games it ends beside the handheld at the desk.
+    #[test]
+    fn the_opening_ends_at_the_desk_without_games() {
+        let desk = || Scene::new(vec![Vec::new(); 4], false, false);
+        let (mut opened, mut plain) = (desk(), desk());
+        opened.open();
+        for _ in 0..(8.0 / DT) as usize {
+            for s in [&mut opened, &mut plain] {
+                s.show_desk(7);
+                s.watch(0.1, 0.5);
+                s.step(DT);
+            }
+        }
+        assert!(opened.opening.is_none());
+        assert_eq!(opened.shark.at().at, plain.shark.at().at);
+        let (a, b) = (opened.step(DT), plain.step(DT));
+        assert_eq!((a.cards.len(), a.cards[0].cover), (1, 7));
+        let (a, b) = (at(&a.cards[0].at, [0.0; 3]), at(&b.cards[0].at, [0.0; 3]));
+        assert!(len(sub(a, b)) < 0.05, "{a:?} {b:?}");
     }
 }

@@ -460,6 +460,8 @@ pub struct Shark {
     /// Where it looks: -1 left, 1 right.
     look: f32,
     asleep: bool,
+    /// Without the handheld, in the opening.
+    empty_handed: bool,
     /// Seconds to the next blink and wave, and since the last wave began.
     blink: f32,
     next_wave: f32,
@@ -506,6 +508,7 @@ impl Shark {
             },
             look: 0.0,
             asleep: false,
+            empty_handed: false,
             blink: 1.5,
             next_wave: 6.0,
             waving: 9.0,
@@ -562,6 +565,41 @@ impl Shark {
             self.joint(J::Jaw).v += 6.0;
             self.joint(J::Up).v -= 4.0;
         }
+    }
+
+    /// Has the handheld or doesn't.
+    pub fn set_empty_handed(&mut self, empty_handed: bool) {
+        self.empty_handed = empty_handed;
+    }
+
+    /// Falls from the sky, `k` of the way (0 to 1): tucked up, until its feet reach the ground.
+    pub fn fall(&mut self, k: f32) {
+        self.airborne = TUCK;
+        self.air = 1.0 - smooth(0.86, 1.0, k);
+        self.joint(J::Jaw).to = 0.55;
+    }
+
+    /// Stands at `at` at once.
+    pub fn set_down(&mut self, at: Place) {
+        self.me = at;
+    }
+
+    /// Lands from the sky.
+    pub fn touch_down(&mut self, splash: &mut Splash) {
+        self.air = 0.0;
+        self.joint(J::Squash).v -= 9.0;
+        self.joint(J::Up).v -= 5.0;
+        splash.burst(self.me.at, 20, 2.6, &mut self.rng);
+    }
+
+    /// Raises its hand to the player.
+    pub fn greet(&mut self) {
+        self.joint(J::HandX).to = -0.95;
+        self.joint(J::HandY).to = 1.9;
+    }
+
+    pub fn wave(&mut self) {
+        self.waving = 0.0;
     }
 
     /// Looks at what is chosen beside it: `x` and `y` from 0 to 1, from the left and the top.
@@ -875,6 +913,9 @@ impl Shark {
         ]);
         let handheld = self.draw_shark(list, held, t, dt, still);
         let parts = list.draws.len() - start;
+        if self.empty_handed {
+            return Drawn { handheld, parts };
+        }
         list.draw(Part::HandheldTop, handheld, 1.0);
         list.draw(Part::HandheldBottom, mul(&handheld, &turn_x(-self.lid())), 1.0);
         let k = self.handheld.signal / 0.5;
@@ -1056,7 +1097,7 @@ impl Shark {
         };
         let hold = self.handheld.hold.x;
         let held = &mut self.handheld;
-        held.grab = if hold <= 0.5 || far > reach || (free && air > 0.05) {
+        held.grab = if self.empty_handed || hold <= 0.5 || far > reach || (free && air > 0.05) {
             0.0
         } else if still {
             1.0
@@ -1076,7 +1117,11 @@ impl Shark {
             };
             let away = if free { air } else { 0.0 };
             let rest = at(&whole, [0.78, 0.6 - sit * 0.02, 0.1]);
-            let to = mix(mix(rest, wrist, hold), at(&whole, airborne.right_hand), away);
+            let to = if self.empty_handed {
+                mix(rest, at(&whole, airborne.right_hand), air)
+            } else {
+                mix(mix(rest, wrist, hold), at(&whole, airborne.right_hand), away)
+            };
             let longest = lerp(1.0, far, held.grab * held.grab).max(1.0);
             let hand = lerp(1.0, size, held.grab).max(held.hand_size).max(1.0);
             arm.draw(list, 1.0, to, longest, Some(hand))

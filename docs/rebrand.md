@@ -36,7 +36,7 @@ can still be borrowed. How the look is drawn is in ADR 0025.
 | R3 | The drawing toolkit: the scene, palette, font, shapes | Done 2026-12-24 for Home: `src/scene/` (ADR 0025) and `src/ui/bay.rs`; the scene's other parts come with their screens |
 | R4 | Home, the Systems scroll and the Details Page | Built 2026-12-24; waits for the owner's look |
 | R5 | Every other screen | Built 2026-12-24; waits for the owner's look |
-| R6 | Opening, Play and page transitions; Reduced motion; speed | Not started |
+| R6 | Opening, Play and page transitions; Reduced motion; speed | The opening is in the app; starting and pausing a Game next |
 | R7 | Icon, README, docs, screenshots, full checks | Not started |
 | R8 | The cut-over: GitHub, the release, the owner's computer | Waits for the owner's go-ahead |
 
@@ -77,7 +77,7 @@ message for a failed download, which uses the same dialog. **The owner sees thes
 
 **The scene (R3's first part) is in `src/scene/`:** `cargo run --release --example checker_bay` shows it by itself, with the
 prototype's sample covers. It has Home's island, shark, handheld and covers by day and in the evening, and every move
-between Games and Shelves. It has the Systems' ring of islets and the shark's seat of the Details Page too. The opening's letters come in R6.
+between Games and Shelves. It has the Systems' ring of islets and the shark's seat of the Details Page too.
 
 **Home is in the app.** `scripts/sample-library.py target/scratch/sample target/release/panthalassa` makes a library of
 invented Games to try it with, and prints how to start it. What differs from the prototype: the keys for Search and
@@ -120,9 +120,13 @@ What holds for all of them:
 
 ## R6: motion
 
-The opening takes under 2 seconds and any button skips it. (The prototype's takes 3.8 seconds, so that the
-credit the owner asked for, "by redshark" and "github.com/motitschka" under the name, can be read; settle the
-length with the owner here.) Reduced motion shows still pictures. Input is
+**The opening is in the app** (`src/scene/opening.rs`, the name's letters in `src/wordmark.rs`). It takes 3.8 seconds
+(decided on 2026-12-24), so that the credit the owner asked for, "by redshark" and "github.com/motitschka" under the
+name, can be read. Home can be used after 3.3 seconds, and any key, button or click skips to it. It plays when the app
+starts with a Config, not after First-run Setup, with Reduced motion or without OpenGL. What differs from the
+prototype: the name's fins rise a little later, or one would be in front of the shark's face as it falls.
+
+Reduced motion shows still pictures. Input is
 never blocked by an animation. Screens still draw nothing while the window is hidden or a Game runs.
 
 ## R7: finishing

@@ -15,3 +15,4 @@ pub mod screens;
 pub mod session;
 pub mod systems;
 pub mod ui;
+pub mod wordmark;

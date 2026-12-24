@@ -73,6 +73,21 @@ struct State {
     /// Whether a panel lies over the right of the picture.
     covered: bool,
     look: Option<Palette>,
+    /// The opening of the next new scene.
+    opening: Plan,
+    /// For how many seconds the bars have shown since the opening let them.
+    bars: f32,
+}
+
+/// Whether a new scene starts with the opening.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+enum Plan {
+    #[default]
+    None,
+    /// It starts this many seconds into it.
+    Play(f32),
+    /// It stands still once the name and the credit are there, for a screenshot.
+    Hold,
 }
 
 /// A screen's picture of the scene.
@@ -100,6 +115,8 @@ impl Behind {
         const WORDS_WAIT: f32 = 0.12;
         const WORDS_TAKE: f32 = 0.3;
         const WORDS_RISE: f32 = 32.0;
+        /// In seconds.
+        const HELD_AT: f32 = 2.6;
         let state = &mut *self.0.borrow_mut();
         let now = Instant::now();
         // No longer than a tenth of a second at once, should the window have been held up.
@@ -110,7 +127,8 @@ impl Behind {
         let opens = page == Page::Paused && state.page != Some(page);
         let is_new = state.scene.is_none();
         let scene = state.scene.get_or_insert_with(make);
-        scene.set_still(!ctx.animate);
+        let held = state.opening == Plan::Hold;
+        scene.set_still(!ctx.animate && !held);
         scene.set_evening(ctx.evening);
         show(scene);
         scene.sleep(page == Page::Paused);
@@ -125,7 +143,22 @@ impl Behind {
             state.since = 0.0;
         }
         state.page = Some(page);
+        match state.opening {
+            Plan::Play(seconds) => {
+                scene.open_at(seconds);
+                state.opening = Plan::None;
+            }
+            Plan::Hold if is_new => scene.open_at(HELD_AT),
+            _ => {}
+        }
+        let dt = if held { 0.0 } else { dt };
         state.since += if ctx.animate { dt } else { f32::INFINITY };
+        state.bars += dt;
+        if scene.is_opening() {
+            (state.since, state.bars) = (0.0, 0.0);
+        } else if is_new {
+            state.bars = f32::INFINITY;
+        }
         let look = Palette::at(scene.evening());
         state.look = Some(look);
         let come = ((state.since - WORDS_WAIT) / WORDS_TAKE).clamp(0.0, 1.0);
@@ -180,6 +213,71 @@ impl Behind {
         )
     }
 
+    /// The next new scene starts with the opening, unless Reduced motion is on.
+    pub fn open(&self) {
+        self.0.borrow_mut().opening = Plan::Play(0.0);
+    }
+
+    /// The next new scene is a still picture of the opening.
+    pub fn hold_opening(&self) {
+        self.0.borrow_mut().opening = Plan::Hold;
+    }
+
+    /// Whether the opening shows, in place of the screen and its bars.
+    pub fn is_opening(&self) -> bool {
+        let scene = &self.0.borrow().scene;
+        scene.as_ref().is_some_and(Scene::is_opening)
+    }
+
+    /// Ends the opening at once.
+    pub fn skip_opening(&self) {
+        self.with(Scene::skip_opening);
+    }
+
+    /// How the top bar comes in after the opening, which hides it; the hint bar comes in the other
+    /// way round.
+    pub fn bars(&self) -> Layer {
+        const TAKE: f32 = 0.4;
+        const WAY: f32 = 60.0;
+        let state = self.0.borrow();
+        let come = if state.scene.is_some() {
+            (state.bars / TAKE).clamp(0.0, 1.0)
+        } else {
+            1.0
+        };
+        Layer {
+            dx: 0.0,
+            dy: -WAY * (1.0 - come).powi(3),
+            opacity: come,
+        }
+    }
+
+    /// Draws who made it under the app's name in the opening.
+    pub fn draw_credit(&self, gfx: &mut Gfx<'_>) {
+        const RIGHT: f32 = 1710.0;
+        const TOP: f32 = 440.0;
+        const RISE: f32 = 32.0;
+        const TAKE: f32 = 0.3;
+        let (opacity, age) = self.with(|scene| scene.credit()).unwrap_or_default();
+        if opacity == 0.0 {
+            return;
+        }
+        let layer = Layer {
+            dx: 0.0,
+            dy: RISE * (1.0 - (age / TAKE).min(1.0)).powi(3) + middle_dy(),
+            opacity,
+        };
+        let ink = self.look().ink;
+        gfx.with_layer(layer, |gfx| {
+            let style = names(50, ink);
+            let base = gfx.baseline(TOP, 55.0, style);
+            gfx.text(RIGHT, base, "by redshark", style, Align::Right);
+            let style = words(28, Weight::SemiBold, ink);
+            let base = gfx.baseline(TOP + 55.0, 35.0, style);
+            gfx.text(RIGHT, base, "github.com/motitschka", style, Align::Right);
+        });
+    }
+
     /// The colours of what is over the scene, as of its last picture.
     pub fn look(&self) -> Palette {
         self.0.borrow().look.unwrap_or(Palette::at(0.0))
@@ -214,8 +312,13 @@ impl Behind {
     }
 
     /// The next screen stands where it is at once, without the shark jumping there.
+    ///
+    /// An opening goes on there.
     pub fn forget(&self) {
-        self.0.borrow_mut().scene = None;
+        let mut state = self.0.borrow_mut();
+        if let Some(seconds) = state.scene.take().and_then(|scene| scene.opened()) {
+            state.opening = Plan::Play(seconds);
+        }
     }
 
     /// Does `act` to the scene, if there is one.
@@ -695,6 +798,42 @@ mod tests {
         assert_eq!((there.opacity, there.dy), (1.0, 0.0));
         ctx.animate = false;
         assert_eq!(words(&ctx, Page::Console).opacity, 1.0);
+    }
+
+    #[test]
+    fn the_opening_hides_words_and_bars_and_survives_a_new_scene() {
+        let mut ctx = Ctx::empty();
+        ctx.animate = true;
+        let behind = Behind::default();
+        let words = |ctx: &Ctx| {
+            let make = || Scene::new(vec![vec![1]], false, false);
+            behind.step(ctx, Page::Home, make, |_| {}).words.opacity
+        };
+        assert_eq!(behind.bars().opacity, 1.0, "bars show where there is no scene");
+        behind.open();
+        assert_eq!((words(&ctx), behind.bars().opacity), (0.0, 0.0));
+        behind.with(|scene| scene.open_at(2.0));
+        behind.forget();
+        words(&ctx);
+        let at = behind.with(|scene| scene.opened()).flatten().unwrap();
+        assert!((1.9..2.2).contains(&at), "{at}");
+        assert!(behind.is_opening());
+        behind.skip_opening();
+        assert!(!behind.is_opening());
+        {
+            let mut state = behind.0.borrow_mut();
+            (state.since, state.bars) = (1.0, 1.0);
+        }
+        assert_eq!((words(&ctx), behind.bars().opacity), (1.0, 1.0));
+        behind.forget();
+        words(&ctx);
+        assert!(!behind.is_opening(), "only once");
+        // Reduced motion.
+        ctx.animate = false;
+        behind.forget();
+        behind.open();
+        assert_eq!((words(&ctx), behind.bars().opacity), (1.0, 1.0));
+        assert!(!behind.is_opening());
     }
 
     #[test]
