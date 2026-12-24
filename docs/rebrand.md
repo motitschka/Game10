@@ -36,7 +36,7 @@ can still be borrowed. How the look is drawn is in ADR 0025.
 | R3 | The drawing toolkit: the scene, palette, font, shapes | Done 2026-12-24 for Home: `src/scene/` (ADR 0025) and `src/ui/bay.rs`; the scene's other parts come with their screens |
 | R4 | Home, the Systems scroll and the Details Page | Built 2026-12-24; waits for the owner's look |
 | R5 | Every other screen | Built 2026-12-24; waits for the owner's look |
-| R6 | Opening, Play and page transitions; Reduced motion; speed | The opening is in the app; starting and pausing a Game next |
+| R6 | Opening, Play and page transitions; Reduced motion; speed | In the app; not yet measured on a weak graphics chip |
 | R7 | Icon, README, docs, screenshots, full checks | Not started |
 | R8 | The cut-over: GitHub, the release, the owner's computer | Waits for the owner's go-ahead |
 
@@ -125,6 +125,16 @@ What holds for all of them:
 name, can be read. Home can be used after 3.3 seconds, and any key, button or click skips to it. It plays when the app
 starts with a Config, not after First-run Setup, with Reduced motion or without OpenGL. What differs from the
 prototype: the name's fins rise a little later, or one would be in front of the shark's face as it falls.
+
+**Starting a Game is in the app** (`src/screens/starting.rs`). The shark throws the handheld at the player, its cover
+fills the window after 1 second and falls apart into pixels, and after 1.6 seconds the Core loads under "Starting" and
+the Game's name. The pixels then open onto the Game in 0.4 seconds. The prototype takes 2.7 seconds for all of it.
+Back stops it and the handheld flies back; any other press loads the Core at once. Loading a Core holds up the window
+as before, so nothing moves on that picture. Without OpenGL and with Reduced motion only that picture shows.
+
+**Pausing is in the app** (`Fold` in `src/screens/behind.rs`). The Game's picture shrinks onto the handheld in 0.42
+seconds, and the way back is the same in reverse. The Game and its sound go on once the picture is back. After Load
+state and Restart the new picture comes back, not the old one.
 
 Reduced motion shows still pictures. Input is
 never blocked by an animation. Screens still draw nothing while the window is hidden or a Game runs.

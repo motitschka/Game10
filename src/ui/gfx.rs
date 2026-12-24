@@ -741,6 +741,36 @@ impl<'tc> Gfx<'tc> {
         });
     }
 
+    /// Draws each `(part, corners)`: the `part` of the game texture, in fractions of its size, with its
+    /// corners from the top left one clockwise at `corners`, in window pixels.
+    pub fn draw_game_corners(&mut self, parts: &[(Rect, [(f32, f32); 4])]) {
+        let Some(game) = &mut self.game else { return };
+        let white = fcolour(Colour::hex(0xFFFFFF));
+        in_window_pixels(&mut self.canvas, Layer::NONE, |canvas, _| {
+            for (part, corners) in parts {
+                let (x, y) = (part.x + part.w, part.y + part.h);
+                let on_it = [(part.x, part.y), (x, part.y), (x, y), (part.x, y)];
+                let vertices: Vec<Vertex> = corners
+                    .iter()
+                    .zip(on_it)
+                    .map(|(&(x, y), (u, v))| Vertex {
+                        tex_coord: FPoint::new(u, v),
+                        ..vertex(FPoint::new(x, y), white)
+                    })
+                    .collect();
+                let indices = [0, 1, 2, 0, 2, 3];
+                let _ = canvas.render_geometry(&vertices, Some(&game.texture), VertexIndices::from(&indices));
+            }
+        });
+    }
+
+    /// `p` on the logical canvas in window pixels.
+    pub fn to_window(&self, p: (f32, f32)) -> (f32, f32) {
+        let canvas = canvas_rect(&self.canvas);
+        let scale = canvas.w / super::W;
+        (canvas.x + p.0 * scale, canvas.y + p.1 * scale)
+    }
+
     /// Draws `texture` over the whole window, past the logical canvas, at the layer's opacity.
     pub fn draw_backdrop(&mut self, texture: &Texture<'_>) {
         over_the_window(&mut self.canvas, self.layer, texture);
@@ -840,6 +870,30 @@ impl<'tc> Gfx<'tc> {
             rows.flat_map(|r| &r[..row]).copied().collect()
         });
         Ok(((w, h), rgba))
+    }
+
+    /// Draws `picture` from the window's top left corner, as wide as the window, its pixels square.
+    pub fn draw_over_the_window(&mut self, ((w, h), rgba): &Pixels) {
+        let made = self
+            .creator
+            .create_texture_static(PixelFormat::RGBA32, *w, *h)
+            .map_err(|e| e.to_string())
+            .and_then(|mut t| {
+                t.update(None, rgba, *w as usize * 4).map_err(|e| e.to_string())?;
+                Ok(t)
+            });
+        let mut texture = match made {
+            Ok(texture) => texture,
+            Err(e) => return eprintln!("panthalassa: can't make a picture over the window: {e}"),
+        };
+        texture.set_blend_mode(sdl3::render::BlendMode::Blend);
+        texture.set_scale_mode(sdl3::render::ScaleMode::Nearest);
+        let (wide, _) = self.window_size();
+        let to = Rect::new(0.0, 0.0, wide, wide / *w as f32 * *h as f32);
+        in_window_pixels(&mut self.canvas, self.layer, |canvas, layer| {
+            texture.set_alpha_mod(layer.alpha(255));
+            let _ = canvas.copy(&texture, None, layer.rect(to));
+        });
     }
 
     /// Sets the image drawn for `key` from RGB pixels, or forgets it for `None`.

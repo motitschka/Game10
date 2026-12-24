@@ -5,12 +5,12 @@
 //!
 //! Up and down change the Shelf, left and right the Game or the System. Tab goes to the Systems and
 //! back, Return opens the chosen System or Game and Backspace closes it. N switches between day and evening, R is
-//! Reduced motion, O plays the opening and S skips it, F11 fullscreen, Esc quits. A controller works too.
+//! Reduced motion, O plays the opening and S skips it, T throws the handheld and C catches it, F11 fullscreen, Esc quits. A controller works too.
 //!
 //!     cargo run --example checker_bay -- --shot out.bmp --size 1280x720 day wait:2.5 down wait:0.3
 //!
 //! writes a picture after the steps instead, without a window. `--time` says how long a picture takes.
-//! The steps `opening` and `skip` play the opening and end it.
+//! The steps `opening` and `skip` play the opening and end it, `throw` and `catch` throw the handheld.
 
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
@@ -140,6 +140,8 @@ impl Demo {
             }
             "opening" => scene.open(),
             "skip" => scene.skip_opening(),
+            "throw" => scene.throw(),
+            "catch" => scene.catch(),
             "day" => scene.set_evening(false),
             "evening" => scene.set_evening(true),
             "light" => scene.set_evening(!scene.is_evening()),
@@ -265,6 +267,8 @@ fn main() -> Result<(), String> {
                     Keycode::R => "still",
                     Keycode::O => "opening",
                     Keycode::S => "skip",
+                    Keycode::T => "throw",
+                    Keycode::C => "catch",
                     _ => continue,
                 },
                 Event::GamepadAdded { which, .. } => {

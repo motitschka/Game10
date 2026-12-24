@@ -19,6 +19,7 @@ pub mod playing;
 mod search;
 mod settings;
 mod setup;
+pub mod starting;
 mod stub;
 
 use std::path::Path;

@@ -8,7 +8,7 @@ use crate::ui::input::{Action, Input, Pointer, TextInput};
 
 pub const USAGE: &str = "usage: panthalassa [--config <path>] [--data-dir <path>] \
 [--screenshot <out.bmp> [--actions <a,b,...>] [--missing-emulators <system ids>] [--frames <n>] \
-[--artwork] [--screen controller-test|opening] [--size <W>x<H>]]\n\
+[--artwork] [--screen controller-test|opening|starting] [--size <W>x<H>]]\n\
 --screenshot needs --config and --data-dir too, so it never touches your real Config and data";
 
 #[derive(Debug, Default, PartialEq)]
@@ -55,6 +55,8 @@ pub enum ShotScreen {
     ControllerTest,
     /// `opening`: the opening, once its name and credit are there.
     Opening,
+    /// `starting`: a Game the actions start gets no further than waiting for its Core.
+    Starting,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -152,9 +154,10 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Options, String> 
             None => None,
             Some("controller-test") => Some(ShotScreen::ControllerTest),
             Some("opening") => Some(ShotScreen::Opening),
+            Some("starting") => Some(ShotScreen::Starting),
             Some(other) => {
                 return Err(format!(
-                    "bad --screen {other:?}: expected controller-test or opening"
+                    "bad --screen {other:?}: expected controller-test, opening or starting"
                 ));
             }
         },
@@ -347,7 +350,7 @@ mod tests {
     }
 
     #[test]
-    fn screen_opens_the_controller_test_or_the_opening_and_only_works_with_screenshot() {
+    fn screen_opens_a_screen_by_name_and_only_works_with_screenshot() {
         let shot = |a: &str| parse(shot_args(a)).unwrap().screenshot.unwrap();
         assert_eq!(shot("--screenshot o.bmp").screen, None);
         assert_eq!(
@@ -358,11 +361,15 @@ mod tests {
             shot("--screen opening --screenshot o.bmp").screen,
             Some(ShotScreen::Opening)
         );
+        assert_eq!(
+            shot("--screen starting --screenshot o.bmp").screen,
+            Some(ShotScreen::Starting)
+        );
         let err = parse(args("--screen controller-test")).unwrap_err();
         assert!(err.contains("--screen") && err.contains("--screenshot"), "{err}");
         let err = parse(shot_args("--screenshot o.bmp --screen settings")).unwrap_err();
         assert!(err.contains("controller-test"), "{err}");
-        assert!(USAGE.contains("[--screen controller-test|opening]"));
+        assert!(USAGE.contains("[--screen controller-test|opening|starting]"));
     }
 
     #[test]

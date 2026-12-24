@@ -28,13 +28,14 @@ use crate::ctx::{self, Ctx, Play, Start};
 use crate::launch::{self, FAILED_TITLE};
 use crate::library::db::GameRow;
 use crate::libretro::{Core, CoreDirs, CoreSetup, Frame, GlHost, PortDevice, Stick};
-use crate::screens::behind;
+use crate::screens::behind::{self, Fold};
 use crate::screens::message::Message;
 use crate::screens::pause::{PauseMenu, Request, SlotInfo};
 use crate::systems::{self, System};
 use crate::ui::Rect;
 use crate::ui::gfx::Gfx;
 use crate::ui::input::Input;
+use crate::ui::lcd::{Lcd, Paused};
 use crate::ui::nav::{Hint, Nav, Screen, Transition};
 
 /// A Game running on its Core.
@@ -66,6 +67,11 @@ pub struct Session {
     shown: bool,
     /// Whether the Pause Menu is open over it.
     paused: bool,
+    /// The Game on the handheld, once it was paused.
+    waiting: Option<Paused>,
+    /// How far the picture is on its way from the window to the handheld, in seconds: see [`Fold`].
+    /// The Game goes on only once it is all the way back.
+    folded: f32,
     /// The controls of the Game's touch screen (DS, 3DS), if it has one: the mouse touches it, R3
     /// and Tab swap screens, a pad button taps with the right-stick cursor, and the mouse cursor
     /// shows.
@@ -438,6 +444,8 @@ impl Session {
             timer: PlayTimer::start(Instant::now()),
             shown: true,
             paused: false,
+            waiting: None,
+            folded: 0.0,
             touch: core_info
                 .touch
                 .map(|touch| TouchControls::new(touch.in_layout(layout))),
@@ -531,7 +539,7 @@ impl Session {
     }
 
     fn sync_audio(&mut self) {
-        let play = self.shown && !self.paused;
+        let play = self.shown && !self.paused && self.folded <= 0.0;
         if let Some(audio) = &self.audio {
             let _ = if play {
                 audio.stream.resume()
@@ -555,6 +563,14 @@ impl Session {
         mouse: Mouse,
         down: impl Fn(Scancode) -> bool,
     ) -> bool {
+        if self.folded > 0.0 {
+            self.folded -= dt as f32;
+            if self.folded > 0.0 {
+                return false;
+            }
+            self.folded = 0.0;
+            self.sync_audio();
+        }
         let keyboard = input::keyboard_buttons(&down);
         let esc = down(Scancode::Escape);
         let (mut input, paused) = input::frame_input_with(
@@ -650,6 +666,28 @@ impl Session {
     /// The Game's last picture, without the border it draws round it (ADR 0021).
     fn still(&self) -> states::Rgb {
         states::frame_rgb(self.core().frame()).part(self.part())
+    }
+
+    /// The picture's way from a window `window` pixels big to the handheld, which shows `paused`.
+    fn fold(&self, paused: Paused, window: (f32, f32)) -> Fold {
+        let parts = match self.screens(window) {
+            Some(screens) => screens.to_vec(),
+            None => vec![(self.part(), self.picture(window))],
+        };
+        let whole = self.part();
+        Fold { paused, whole, parts }
+    }
+
+    /// Shows the Game as it goes on from, after a Save State or a restart, before it goes on.
+    fn show_first_frame(&mut self, gfx: &mut impl GameFrames) {
+        if self.folded > 0.0
+            && let Some(core) = &mut self.core
+        {
+            let out = core.run_frame(&Default::default());
+            if !out.duped {
+                gfx.upload_game_frame(out.video);
+            }
+        }
     }
 
     /// How many times as wide as tall the Game's picture is.
@@ -790,8 +828,17 @@ impl Screen for Session {
         Transition::None
     }
 
-    fn draw(&mut self, gfx: &mut Gfx<'_>, _: &Ctx) {
+    fn draw(&mut self, gfx: &mut Gfx<'_>, ctx: &Ctx) {
         let window = gfx.window_size();
+        if self.folded > 0.0
+            && let Some(paused) = self.waiting.clone()
+        {
+            let moment = ctx.behind.paused(ctx, true);
+            behind::draw_paused(gfx, ctx, &moment.frame, &Lcd::Paused(paused.away()));
+            let fold = self.fold(paused, window);
+            return fold.draw(gfx, &moment.frame, self.folded);
+        }
+        ctx.behind.hide();
         match self.screens(window) {
             Some(screens) => gfx.draw_game_parts(&screens),
             None => gfx.draw_game_parts(&[(self.part(), self.picture(window))]),
@@ -944,11 +991,16 @@ pub fn tick(
     session.set_paused(paused);
     if !paused {
         if session.tick(gfx, dt, pads, mouse, down) {
-            on_pause(nav);
+            on_pause(nav, gfx.window_size());
         }
         return;
     }
     let resume = session.resume_trigger(pads, down);
+    if let Some(folded) = nav.top().pause_menu().map(|menu| menu.folded())
+        && let Some(session) = running(nav)
+    {
+        session.folded = folded;
+    }
     let request = nav.top().pause_menu().and_then(PauseMenu::take_request);
     match request {
         Some(Request::Save(n)) => {
@@ -959,7 +1011,7 @@ pub fn tick(
             }
         }
         Some(Request::Load(n)) => match running(nav).expect("found above").load_slot(n) {
-            Ok(()) => nav.pop(),
+            Ok(()) => goes_on(nav, gfx),
             Err(e) => {
                 eprintln!("panthalassa: can't load slot {n}: {e}");
                 if let Some(menu) = nav.top().pause_menu() {
@@ -968,7 +1020,7 @@ pub fn tick(
             }
         },
         Some(Request::Restart) => match running(nav).expect("found above").restart() {
-            Ok(()) => nav.pop(),
+            Ok(()) => goes_on(nav, gfx),
             Err(message) => {
                 eprintln!("panthalassa: {message}");
                 end(nav, ctx);
@@ -981,18 +1033,29 @@ pub fn tick(
     }
 }
 
-/// What the pause trigger does: opens the Pause Menu over the session (FR-EMB-3).
-pub fn on_pause(nav: &mut Nav) {
+/// Closes the Pause Menu over a Game that goes on from somewhere else.
+fn goes_on(nav: &mut Nav, gfx: &mut impl GameFrames) {
+    nav.pop();
+    if let Some(session) = running(nav) {
+        session.show_first_frame(gfx);
+    }
+}
+
+/// What the pause trigger does: opens the Pause Menu over the session (FR-EMB-3), whose picture was
+/// in a window `window` pixels big.
+pub fn on_pause(nav: &mut Nav, window: (f32, f32)) {
     let Some(session) = running(nav) else { return };
     let slots = if session.has_states {
         slot_infos(&session.states)
     } else {
         vec![None; crate::session::states::SLOTS]
     };
+    let paused = Paused::new(&session.title, session.aspect());
+    session.waiting = Some(paused.clone());
     let menu = PauseMenu::new(&session.title, session.meta(), slots)
         // Every Core restarts its Game, by resetting or by loading again (cores::Restart).
         .with_capabilities(session.has_states, true)
-        .with_picture(session.still(), session.aspect());
+        .with_picture(session.still(), session.fold(paused, window));
     nav.push(Box::new(menu));
 }
 
@@ -1603,6 +1666,64 @@ mod tests {
         fn to_logical_rect(&self, r: Rect) -> Rect {
             r
         }
+    }
+
+    /// The Game goes on only when its picture is back from the handheld, and Restart shows the new
+    /// picture on the way.
+    #[test]
+    #[ignore = "needs /home/matei/Panthalassa/.testdata"]
+    fn a_game_waits_until_its_picture_is_back_from_the_handheld() {
+        let _serial = serial();
+        let root = TempDir::new().unwrap();
+        let rel = "snes/240p Test Suite (World).sfc";
+        fs::create_dir_all(root.path().join("snes")).unwrap();
+        fs::copy(Path::new(TESTDATA).join("games").join(rel), root.path().join(rel)).unwrap();
+        let mut ctx = Ctx::new(
+            crate::library::db::Library::open_in_memory().unwrap(),
+            root.path().to_path_buf(),
+        );
+        ctx.data_dir = Path::new(TESTDATA).join("data");
+        ctx.scan_all(0).unwrap();
+        let game = ctx
+            .library
+            .system_games("snes", Default::default())
+            .unwrap()
+            .remove(0);
+        let mut nav = Nav::single(Box::new(crate::screens::Stub::new("Home")));
+        start(&Play::resume(game), &mut nav, &ctx, None, None, None);
+        let mut ticks = |nav: &mut Nav, n: usize| {
+            for _ in 0..n {
+                tick(nav, &mut ctx, &mut NoPicture, 0.02, &[], Mouse::default(), |_| {
+                    false
+                });
+            }
+        };
+        ticks(&mut nav, 200);
+        let hash = |nav: &mut Nav| frame_hash(running(nav).unwrap());
+
+        on_pause(&mut nav, (1920.0, 1080.0));
+        ticks(&mut nav, 1);
+        nav.pop();
+        let session = running(&mut nav).unwrap();
+        let before = session.pace.core_frames;
+        session.folded = 0.3;
+        ticks(&mut nav, 10);
+        let session = running(&mut nav).unwrap();
+        assert!(session.folded > 0.0);
+        assert_eq!(session.pace.core_frames, before, "it waits");
+        ticks(&mut nav, 10);
+        let session = running(&mut nav).unwrap();
+        assert_eq!(session.folded, 0.0);
+        assert!(session.pace.core_frames > before, "it goes on");
+
+        let paused_on = hash(&mut nav);
+        on_pause(&mut nav, (1920.0, 1080.0));
+        let session = running(&mut nav).unwrap();
+        session.restart().unwrap();
+        session.folded = 0.3;
+        goes_on(&mut nav, &mut NoPicture);
+        assert_ne!(hash(&mut nav), paused_on, "the picture after the restart");
+        end(&mut nav, &mut ctx);
     }
 
     /// A whole session driven through the functions `app.rs` uses (FR-EMB-3 to FR-EMB-6, US-4):

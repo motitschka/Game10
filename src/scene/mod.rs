@@ -152,15 +152,18 @@ impl Frame {
         [960.0 + x * near, height / 2.0 - y * near, near]
     }
 
+    /// Where the point of `card` that is `x` of its width from its left edge and `y` of its height from
+    /// its top shows, on a design 1920 wide and `height` tall.
+    pub fn on_card(&self, card: &Card, x: f32, y: f32, height: f32) -> (f32, f32) {
+        let [x, y, _] = self.spot(at(&card.at, [x - 0.5, 0.5 - y, 0.0]), height);
+        (x, y)
+    }
+
     /// Where `card` shows: the box round it as left, top, width and height, on a design 1920 wide
     /// and `height` tall.
     pub fn place(&self, card: &Card, height: f32) -> [f32; 4] {
-        let seen = mul(&rigid_inverse(&self.camera), &card.at);
-        let corners = [(-0.5, -0.5), (0.5, -0.5), (-0.5, 0.5), (0.5, 0.5)].map(|(x, y)| {
-            let [x, y, z] = at(&seen, [x, y, 0.0]);
-            let near = FOCAL / (-z).max(0.05);
-            (960.0 + x * near, height / 2.0 - y * near)
-        });
+        let corners =
+            [(0.0, 0.0), (1.0, 0.0), (0.0, 1.0), (1.0, 1.0)].map(|(x, y)| self.on_card(card, x, y, height));
         let ends = |v: [f32; 4]| {
             let low = v.into_iter().fold(f32::INFINITY, f32::min);
             (low, v.into_iter().fold(f32::NEG_INFINITY, f32::max) - low)
@@ -316,6 +319,8 @@ pub struct Scene {
     /// The Shelf whose cover is on the handheld while it goes into the pocket.
     pocketed_shelf: usize,
     opening: Option<Opening>,
+    /// For how many seconds the handheld has been flying at the player.
+    thrown: Option<f32>,
 }
 
 /// The camera on Home and in a System, from the island's middle: a turn round it, then how far to
@@ -452,6 +457,7 @@ impl Scene {
             dt: 0.0,
             pocketed_shelf: 0,
             opening: None,
+            thrown: None,
             rows,
         }
     }
@@ -590,6 +596,21 @@ impl Scene {
             return;
         }
         self.shark.jump(self.standing(), leap, self.still);
+    }
+
+    /// The shark throws the handheld at the player, until its screen fills the picture.
+    pub fn throw(&mut self) {
+        if !self.still {
+            self.thrown = Some(0.0);
+        }
+    }
+
+    /// The handheld comes back from where it was thrown.
+    pub fn catch(&mut self) {
+        if self.thrown.take().is_some() {
+            self.hand_over();
+            self.shark.catch();
+        }
     }
 
     /// Plays the opening, which ends on what the scene shows. Reduced motion has none.
@@ -1122,6 +1143,10 @@ impl Scene {
             cues.for_each(|cue| self.follow(cue));
             self.opening.take_if(|o| o.is_over());
         }
+        if let Some(thrown) = &mut self.thrown {
+            *thrown += dt;
+            self.shark.throw(*thrown);
+        }
         let mut standing = self.standing();
         if let Some(opening) = self.opening {
             if opening.has_shark() {
@@ -1199,6 +1224,9 @@ impl Scene {
         // The large handheld and the covers hang where they are on Home, whatever the camera does.
         let hold = camera(&base, HOME);
         self.hand = self.hand(&base, &hold);
+        if let Some(t) = self.thrown {
+            self.hand = thrown(t, &camera_now, &self.hand);
+        }
         let mut list = DrawList::default();
         let drawn = self.shark.draw(&mut list, self.hand, t, self.dt, self.still);
         self.splash.draw(&mut list);
@@ -1492,6 +1520,37 @@ impl Scene {
     }
 }
 
+/// Where the handheld from `hand` is, `t` seconds after it was thrown: it turns over once on its way,
+/// until its screen is right in front of the `camera`, a little wider than the picture.
+fn thrown(t: f32, camera: &M4, hand: &M4) -> M4 {
+    const FROM: f32 = 0.12;
+    const THERE: f32 = 0.92;
+    /// The middle of its screen, and how wide that is.
+    const SCREEN: V3 = [0.0, 0.72, 0.1];
+    const SCREEN_W: f32 = 0.8;
+    let k = smooth(FROM, THERE, t);
+    if k == 0.0 {
+        return *hand;
+    }
+    let [x, y, z] = SCREEN;
+    let there = mm([
+        *camera,
+        shift(0.0, 0.0, -1.0),
+        scale(1920.0 / FOCAL / SCREEN_W * 1.03),
+        shift(-x, -y, -z),
+    ]);
+    // It gets faster as it comes nearer.
+    let way = k * k * (0.4 + 0.6 * k);
+    let up = (k * std::f32::consts::PI).sin() * 0.9;
+    mm([
+        shift(0.0, up, 0.0),
+        mix_m(hand, &there, way),
+        shift(0.0, y, 0.0),
+        turn_x(-std::f32::consts::TAU * smooth(0.0, 0.86, k)),
+        shift(0.0, -y, 0.0),
+    ])
+}
+
 /// How far `p` is in front of the camera.
 fn depth(camera: &M4, p: V3) -> f32 {
     -at(&rigid_inverse(camera), p)[2]
@@ -1589,6 +1648,38 @@ mod tests {
                 }
             }
             assert!(flown > 20, "{flown} pictures in the air");
+        }
+    }
+
+    #[test]
+    fn a_thrown_handheld_fills_the_window_and_comes_back_when_caught() {
+        let mut s = scene();
+        s.show_details(Seat::Shelf(0), 0);
+        let rest = run(&mut s, 3.0);
+        // Its screen: how far it reaches to each side of the window's middle.
+        let sides = |f: &Frame| {
+            let card = f.cards.iter().find(|c| c.cover == 0).expect("its screen");
+            let (x0, y0) = f.on_card(card, 0.0, 0.0, 1080.0);
+            let (x1, y1) = f.on_card(card, 1.0, 1.0, 1080.0);
+            [960.0 - x0, x1 - 960.0, 540.0 - y0, y1 - 540.0]
+        };
+        s.throw();
+        let mut there = rest.clone();
+        for _ in 0..60 {
+            there = s.step(DT);
+            assert!(s.shark.arm <= shark::REACH, "{}", s.shark.arm);
+        }
+        let [left, right, up, down] = sides(&there);
+        assert!(left >= 960.0 && right >= 960.0, "{left} {right}");
+        assert!(up >= 540.0 && down >= 540.0, "{up} {down}");
+        s.catch();
+        let mut back = there;
+        for _ in 0..180 {
+            back = s.step(DT);
+            assert!(s.shark.arm <= shark::REACH, "{}", s.shark.arm);
+        }
+        for (a, b) in sides(&back).into_iter().zip(sides(&rest)) {
+            assert!((a - b).abs() < 12.0, "{a} {b}");
         }
     }
 

@@ -242,6 +242,8 @@ pub struct Paused {
     title: String,
     /// The picture's width to its height.
     aspect: f32,
+    /// Its picture is still on its way to the handheld's screen, or back.
+    is_away: bool,
 }
 
 impl Paused {
@@ -254,19 +256,47 @@ impl Paused {
             id: NEXT.fetch_add(1, Ordering::Relaxed),
             title: title.to_owned(),
             aspect: aspect.max(0.1),
+            is_away: false,
         }
+    }
+
+    /// The same Game with its picture on its way.
+    pub fn away(&self) -> Paused {
+        Paused {
+            is_away: true,
+            ..self.clone()
+        }
+    }
+
+    /// Where its picture is on the handheld's screen, in fractions of that.
+    pub fn place(&self) -> Rect {
+        let (w, h) = (SIZE.0 as f32, SIZE.1 as f32);
+        let r = self.picture();
+        Rect::new(r.x / w, r.y / h, r.w / w, r.h / h)
+    }
+
+    fn picture(&self) -> Rect {
+        const TOP: f32 = 200.0;
+        const HIGHEST: f32 = 450.0;
+        let widest = SIZE.0 as f32;
+        let (w, h) = (
+            widest.min(HIGHEST * self.aspect),
+            HIGHEST.min(widest / self.aspect),
+        );
+        Rect::new((widest - w) / 2.0, TOP + (HIGHEST - h) / 2.0, w, h)
     }
 }
 
 impl PartialEq for Paused {
     fn eq(&self, other: &Paused) -> bool {
-        self.id == other.id
+        (self.id, self.is_away) == (other.id, other.is_away)
     }
 }
 
 impl std::fmt::Debug for Paused {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "Paused {}", self.id)
+        let away = if self.is_away { " away" } else { "" };
+        write!(f, "Paused {}{away}", self.id)
     }
 }
 
@@ -366,10 +396,9 @@ impl Lcd {
             Lcd::Paused(game) => {
                 block(gfx, 0.0, 0.0, 40.0, 60.0, NAVY);
                 say(gfx, "Paused", 150.0, 96.0, GREEN);
-                let (w, h) = (SIZE.0 as f32, 450.0);
-                let (w, h) = (w.min(h * game.aspect), h.min(w / game.aspect));
-                let (x, y) = ((SIZE.0 as f32 - w) / 2.0, 200.0 + (450.0 - h) / 2.0);
-                gfx.draw_image(Paused::IMAGE, Rect::new(x, y, w, h));
+                if !game.is_away {
+                    gfx.draw_image(Paused::IMAGE, game.picture());
+                }
                 say(gfx, &game.title, 730.0, 58.0, WHITE);
             }
         }

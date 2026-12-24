@@ -6,6 +6,8 @@
   folders and keeps a backup of the old Config and library database.
 - The app starts with a short opening. Any key, button or click skips it, and it doesn't play with Reduced
   motion on.
+- Starting a Game: the shark throws his handheld at you, and its screen opens onto the Game. Back stops it,
+  any other button makes it faster. Pausing shrinks the Game onto the handheld, and going on brings it back.
 - Games no longer have a wide background picture, only their cover.
 
 ## 0.3.0-beta.2 (2026-12-23)

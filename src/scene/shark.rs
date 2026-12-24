@@ -592,6 +592,32 @@ impl Shark {
         splash.burst(self.me.at, 20, 2.6, &mut self.rng);
     }
 
+    /// Throws the handheld at the player, `t` seconds in: it swings back, throws, and looks after it.
+    pub fn throw(&mut self, t: f32) {
+        let (lean, up, front) = match t {
+            ..0.3 => (-0.25, 1.75, -0.2),
+            ..0.8 => (0.35, 1.75, 0.8),
+            _ => (-0.1, 0.9, 0.8),
+        };
+        let side = self.joint(J::HandX).x;
+        for (j, x) in [
+            (J::Lean, lean),
+            (J::HandX, side),
+            (J::HandY, up),
+            (J::HandZ, front),
+            (J::Jaw, 0.55),
+        ] {
+            self.joint(j).to = x;
+        }
+        // Nearly flat, so that its screen faces the player.
+        self.handheld.open.to = 0.1;
+    }
+
+    /// Stands as it did before the throw.
+    pub fn catch(&mut self) {
+        self.strike_pose();
+    }
+
     /// Raises its hand to the player.
     pub fn greet(&mut self) {
         self.joint(J::HandX).to = -0.95;

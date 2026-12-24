@@ -179,6 +179,8 @@ shot m6-controller-test "$root/cfg.toml" "" --screen controller-test
 
 # The opening, held still once the name and the credit are there
 shot opening "$root/cfg.toml" "" --screen opening
+# A Game that starts, held still while its Core would load
+shot starting "$root/cfg.toml" "confirm,confirm" --screen starting
 
 # M6: Search. Typing (text:) makes the player's input kind the keyboard, and any other action the
 # controller's: the controller shot types on the keyboard, then presses Up, which the field ignores,
@@ -266,6 +268,7 @@ shot tall-rename "$root/cfg.toml" \
     "${tall[@]}"                                                                         # m5-rename
 shot tall-controller-test "$root/cfg.toml" "" --screen controller-test "${tall[@]}"     # m6-controller-test
 shot tall-opening "$root/cfg.toml" "" --screen opening "${tall[@]}"                     # opening
+shot tall-starting "$root/cfg.toml" "confirm,confirm" --screen starting "${tall[@]}"    # starting
 shot tall-settings-reset "$root/cfg.toml" "settings,right,down,down,down,confirm" "${tall[@]}" # m6-settings-reset
 shot tall-settings-key "$root/cfg.toml" "settings,down,right,confirm,text:abcdef0123456789" \
     "${tall[@]}"                                                                         # m6-settings-key

@@ -11,6 +11,7 @@ use super::details::last_played_label;
 use crate::artwork::{Art, Picture};
 use crate::ctx::Ctx;
 use crate::library::db::{GameRow, Shelf};
+use crate::scene::math::smooth;
 use crate::scene::{Card, Frame, Scene, Seat};
 use crate::systems;
 use crate::ui::Rect;
@@ -19,7 +20,7 @@ use crate::ui::bay::{self, NAVY, Palette, STEP, YELLOW, names, words};
 use crate::ui::cover::{self, ellipsize, fit_lines};
 use crate::ui::desk;
 use crate::ui::gfx::{Align, CoverLook, Gfx, Layer};
-use crate::ui::lcd::Lcd;
+use crate::ui::lcd::{Lcd, Paused};
 use crate::ui::text::Weight;
 use crate::ui::text_entry::{self, FIELD_H, TextEntry, mask};
 use crate::ui::theme::Colour;
@@ -52,6 +53,8 @@ pub enum Page {
     Desk,
     /// The Pause Menu over a running Game, with the shark asleep.
     Paused,
+    /// The same, with the shark awake: the Game goes on.
+    Resumed,
 }
 
 /// The scene behind the menus; a clone is the same one.
@@ -73,8 +76,12 @@ struct State {
     /// Whether a panel lies over the right of the picture.
     covered: bool,
     look: Option<Palette>,
+    /// How much of the words there is, from 0 to 1.
+    words: f32,
     /// The opening of the next new scene.
     opening: Plan,
+    /// For how many seconds a Game has been starting, whose words go away for it.
+    leaves: Option<f32>,
     /// For how many seconds the bars have shown since the opening let them.
     bars: f32,
 }
@@ -88,6 +95,12 @@ enum Plan {
     Play(f32),
     /// It stands still once the name and the credit are there, for a screenshot.
     Hold,
+}
+
+/// How much there still is of words that have been going away for `leaves` seconds.
+fn left(leaves: Option<f32>) -> f32 {
+    const TAKE: f32 = 0.14;
+    leaves.map_or(1.0, |t| 1.0 - (t / TAKE).min(1.0))
 }
 
 /// A screen's picture of the scene.
@@ -125,6 +138,8 @@ impl Behind {
             .map_or(0.0, |then| (now - then).as_secs_f32().min(0.1));
         state.drawn = Some(now);
         let opens = page == Page::Paused && state.page != Some(page);
+        // Nobody has seen the scene while the Game ran.
+        let dt = if opens { 0.0 } else { dt };
         let is_new = state.scene.is_none();
         let scene = state.scene.get_or_insert_with(make);
         let held = state.opening == Plan::Hold;
@@ -133,7 +148,6 @@ impl Behind {
         show(scene);
         scene.sleep(page == Page::Paused);
         if opens {
-            // Nobody has seen the scene while the Game ran.
             scene.rest();
             state.since = 0.0;
         } else if is_new {
@@ -154,6 +168,9 @@ impl Behind {
         let dt = if held { 0.0 } else { dt };
         state.since += if ctx.animate { dt } else { f32::INFINITY };
         state.bars += dt;
+        if let Some(leaves) = &mut state.leaves {
+            *leaves += dt;
+        }
         if scene.is_opening() {
             (state.since, state.bars) = (0.0, 0.0);
         } else if is_new {
@@ -162,6 +179,7 @@ impl Behind {
         let look = Palette::at(scene.evening());
         state.look = Some(look);
         let come = ((state.since - WORDS_WAIT) / WORDS_TAKE).clamp(0.0, 1.0);
+        state.words = come * left(state.leaves);
         Moment {
             frame: scene.step(dt),
             look,
@@ -170,7 +188,7 @@ impl Behind {
             words: Layer {
                 dx: 0.0,
                 dy: lerp(WORDS_RISE, 0.0, 1.0 - (1.0 - come).powi(3)),
-                opacity: come,
+                opacity: state.words,
             },
         }
     }
@@ -203,14 +221,51 @@ impl Behind {
     }
 
     /// Moves the scene on to now, with the shark asleep beside the handheld that shows `lcd`.
-    pub fn paused(&self, ctx: &Ctx) -> Moment {
+    /// It wakes up once the Game goes on, `resumes`.
+    pub fn paused(&self, ctx: &Ctx, resumes: bool) -> Moment {
         let seat = self.seat().unwrap_or(Seat::Shelf(0));
         self.step(
             ctx,
-            Page::Paused,
+            if resumes { Page::Resumed } else { Page::Paused },
             || Scene::new(vec![vec![LCD]], ctx.evening, !ctx.animate),
             |scene| scene.show_details(seat, LCD),
         )
+    }
+
+    /// Nothing of the scene shows: a Game plays.
+    pub fn hide(&self) {
+        let mut state = self.0.borrow_mut();
+        state.page = None;
+        // A message over the Game has all of its words.
+        state.words = 1.0;
+    }
+
+    /// How much of what the screen writes there is, from 0 to 1.
+    pub fn words(&self) -> f32 {
+        self.0.borrow().words
+    }
+
+    /// A Game starts: the shark throws the handheld at the player, and the words go away.
+    pub fn throw(&self) {
+        self.with(Scene::throw);
+        self.0.borrow_mut().leaves = Some(0.0);
+    }
+
+    /// The Game doesn't start after all: the handheld flies back, and the words come in again.
+    pub fn catch(&self) {
+        self.with(Scene::catch);
+        let mut state = self.0.borrow_mut();
+        if state.leaves.take().is_some() {
+            (state.since, state.bars) = (0.0, 0.0);
+        }
+    }
+
+    /// Everything is where it belongs again, behind the Game that has started.
+    pub fn settle(&self) {
+        self.catch();
+        self.with(Scene::rest);
+        let mut state = self.0.borrow_mut();
+        (state.since, state.bars) = (f32::INFINITY, f32::INFINITY);
     }
 
     /// The next new scene starts with the opening, unless Reduced motion is on.
@@ -248,7 +303,7 @@ impl Behind {
         Layer {
             dx: 0.0,
             dy: -WAY * (1.0 - come).powi(3),
-            opacity: come,
+            opacity: come * left(state.leaves),
         }
     }
 
@@ -348,6 +403,61 @@ const LCD: u64 = 1 << 62;
 /// Draws the scene of [`Behind::paused`] with `lcd` on the handheld.
 pub fn draw_paused(gfx: &mut Gfx<'_>, ctx: &Ctx, frame: &Frame, lcd: &Lcd) {
     draw_scene(gfx, ctx, frame, |cover| (cover == LCD).then_some(Face::Lcd(lcd)));
+}
+
+/// How long a paused Game's picture takes from the window onto the handheld's screen, in seconds.
+pub const FOLDS_FOR: f32 = 0.42;
+
+/// A running Game's picture between the window and the handheld's screen, where it waits while paused.
+#[derive(Debug, Clone)]
+pub struct Fold {
+    pub paused: Paused,
+    /// The part of the Game's frame that the handheld shows, in fractions of it.
+    pub whole: Rect,
+    /// Parts of the frame, and where the window shows each, in window pixels.
+    pub parts: Vec<(Rect, Rect)>,
+}
+
+impl Fold {
+    /// How long it takes from one to the other, in seconds.
+    pub const LASTS: f32 = 0.42;
+
+    /// Draws the picture `folded` seconds on its way to the handheld, over the scene `frame` of
+    /// [`draw_paused`].
+    pub fn draw(&self, gfx: &mut Gfx<'_>, frame: &Frame, folded: f32) {
+        let Some(card) = frame.cards.iter().find(|card| card.cover == LCD) else {
+            return;
+        };
+        let k = smooth(0.0, Fold::LASTS, folded);
+        let black = Layer {
+            opacity: 1.0 - (k / 0.4).min(1.0),
+            ..Layer::NONE
+        };
+        gfx.with_layer(black, |gfx| gfx.fill_window(Colour::hex(0x000000)));
+        let screen = self.paused.place();
+        let whole = self.whole;
+        let parts: Vec<_> = self
+            .parts
+            .iter()
+            .map(|&(part, from)| {
+                let to = corners(part).map(|(x, y)| {
+                    let x = screen.x + (x - whole.x) / whole.w * screen.w;
+                    let y = screen.y + (y - whole.y) / whole.h * screen.h;
+                    gfx.to_window(frame.on_card(card, x, y, crate::ui::h()))
+                });
+                let from = corners(from);
+                let now = |i: usize| (lerp(from[i].0, to[i].0, k), lerp(from[i].1, to[i].1, k));
+                (part, std::array::from_fn(now))
+            })
+            .collect();
+        gfx.draw_game_corners(&parts);
+    }
+}
+
+/// The corners of `r`, from the top left one clockwise.
+fn corners(r: Rect) -> [(f32, f32); 4] {
+    let (x, y) = (r.x + r.w, r.y + r.h);
+    [(r.x, r.y), (x, r.y), (x, y), (r.x, y)]
 }
 
 /// Draws the scene of [`Behind::desk`].
@@ -834,6 +944,28 @@ mod tests {
         behind.open();
         assert_eq!((words(&ctx), behind.bars().opacity), (1.0, 1.0));
         assert!(!behind.is_opening());
+    }
+
+    #[test]
+    fn the_words_leave_with_a_thrown_handheld_and_come_back_with_a_caught_one() {
+        let mut ctx = Ctx::empty();
+        ctx.animate = true;
+        let behind = Behind::default();
+        let words = || {
+            let make = || Scene::new(vec![vec![1]], false, false);
+            behind.step(&ctx, Page::Details, make, |_| {}).words.opacity
+        };
+        assert_eq!(words(), 1.0);
+        behind.throw();
+        behind.0.borrow_mut().leaves = Some(1.0);
+        assert_eq!((words(), behind.words(), behind.bars().opacity), (0.0, 0.0, 0.0));
+        behind.catch();
+        assert_eq!(words(), 0.0, "they come in again");
+        behind.settle();
+        assert_eq!((words(), behind.bars().opacity), (1.0, 1.0));
+        behind.throw();
+        behind.settle();
+        assert_eq!(words(), 1.0, "after the Game");
     }
 
     #[test]

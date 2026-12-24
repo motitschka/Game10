@@ -10,6 +10,7 @@ use crate::emulators::Emulators;
 use crate::library::db::{DbError, GameRow, HomeShelves, Library};
 use crate::library::scan;
 use crate::screens::behind::Behind;
+use crate::screens::starting::Starting;
 use crate::session::input::PadState;
 use crate::systems::{SYSTEMS, System};
 use crate::ui::bay::Daylight;
@@ -122,6 +123,8 @@ pub struct Ctx {
     /// A Game of an Embedded System a screen asked to play; `app.rs` takes it and starts it on
     /// its Core.
     pub play: Option<Play>,
+    /// The Game that is starting, between the menus and its Core.
+    pub starting: Option<Starting>,
     /// The Config First-run Setup's Finish wrote (FR-CFG-4); `app.rs` takes it and switches to Home
     /// as if Panthalassa had started with it.
     pub setup_finished: Option<Config>,
@@ -180,6 +183,7 @@ impl Ctx {
             show_file_request: None,
             launch: None,
             play: None,
+            starting: None,
             setup_finished: None,
             repeat: false,
             games_root_changed: false,

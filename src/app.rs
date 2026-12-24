@@ -24,6 +24,7 @@ use crate::library::db::{HomeShelves, Library};
 use crate::library::watch::LibraryWatcher;
 use crate::moved;
 use crate::screens;
+use crate::screens::starting::{Press, Starting};
 use crate::session::input::{self, Mouse, Ports};
 use crate::session::sdl;
 use crate::ui::bay::{self, Daylight};
@@ -103,7 +104,7 @@ pub fn run(options: Options) -> Result<(), String> {
             match shot.screen {
                 Some(ShotScreen::ControllerTest) => open_controller_test(&mut nav, &mut ctx),
                 Some(ShotScreen::Opening) => ctx.behind.hold_opening(),
-                None => {}
+                Some(ShotScreen::Starting) | None => {}
             }
             // Never starts a process: a launch shows the Playing screen for good.
             let launcher = Launcher::new(Box::new(NeverExits::default()), log_dir);
@@ -373,10 +374,6 @@ fn interactive(
         if flow == Flow::Quit {
             break 'frames;
         }
-        if let Some(play) = ctx.play.take() {
-            let refresh = if vsync { gfx.refresh_rate() } else { None };
-            sdl::start(&play, &mut nav, &ctx, gfx.gl_context(), audio.as_ref(), refresh);
-        }
         feeds.push(Feed::Repeat(sdl3::timer::ticks()));
         let flow = feed(
             &mut input.controls,
@@ -392,16 +389,21 @@ fn interactive(
                         gfx.restore();
                     }
                 }
-                if let Some(play) = ctx.play.take() {
-                    // Frames sync to the display only with vsync.
-                    let refresh = if vsync { gfx.refresh_rate() } else { None };
-                    sdl::start(&play, nav, ctx, gfx.gl_context(), audio.as_ref(), refresh);
-                }
             },
         );
         if flow == Flow::Quit {
             break 'frames;
         }
+        if let Some(play) = ctx.play.take() {
+            ctx.starting = Some(Starting::new(&mut gfx, &ctx, play));
+        }
+        if let Some(play) = ctx.starting.as_mut().and_then(|start| start.step(dt)) {
+            // Frames sync to the display only with vsync.
+            let refresh = if vsync { gfx.refresh_rate() } else { None };
+            sdl::start(&play, &mut nav, &ctx, gfx.gl_context(), audio.as_ref(), refresh);
+            ctx.behind.settle();
+        }
+        ctx.starting.take_if(|start| start.is_over());
         if input.controls.text != text_on {
             text_on = input.controls.text;
             gfx.set_text_input(text_on);
@@ -595,6 +597,11 @@ fn screenshot(mut nav: Nav, mut ctx: Ctx, mut launcher: Launcher, shot: Screensh
             if let Some(game) = ctx.launch.take() {
                 launcher.start(&game, nav, ctx);
             }
+            if shot.screen == Some(ShotScreen::Starting)
+                && let Some(play) = ctx.play.take()
+            {
+                ctx.starting = Some(Starting::new(&mut gfx, ctx, play).held());
+            }
             if let Some(play) = ctx.play.take() {
                 sdl::start(
                     &play,
@@ -698,11 +705,29 @@ struct View {
     pointer: Option<(f32, f32)>,
 }
 
-/// Draws a frame (without presenting it) and returns where its clickable chrome went.
+/// Draws a frame (without presenting it) and returns where its clickable chrome went: a Game that is
+/// starting over the menus, or over the Game itself.
 fn draw(gfx: &mut Gfx<'_>, nav: &mut Nav, ctx: &Ctx, view: &View, clock: &str) -> Hits {
+    let hits = draw_under(gfx, nav, ctx, view, clock);
+    match &ctx.starting {
+        Some(starting) => {
+            starting.draw(gfx, ctx.behind.look());
+            Hits::default()
+        }
+        None => hits,
+    }
+}
+
+/// Draws a frame without a Game that is starting.
+fn draw_under(gfx: &mut Gfx<'_>, nav: &mut Nav, ctx: &Ctx, view: &View, clock: &str) -> Hits {
     // The menus, and what is drawn over a running Game, fill the window's shape (ADR 0018, 0020).
     gfx.fit();
-    let covers = nav.modal().map(|modal| modal.covers());
+    // Panels and dialogs go at once when a Game starts.
+    let starts = starts(ctx);
+    let covers = nav
+        .modal()
+        .map(|modal| modal.covers())
+        .filter(|&covers| covers == Covers::All || !starts);
     ctx.behind.set_covered(covers == Some(Covers::Side));
     if !nav.base().chrome() {
         gfx.clear(BLACK);
@@ -715,14 +740,14 @@ fn draw(gfx: &mut Gfx<'_>, nav: &mut Nav, ctx: &Ctx, view: &View, clock: &str) -
         // The Pause Menu over a running Game.
         modal.draw(gfx, ctx);
         let look = ctx.behind.look();
-        let hints = bay::hintbar(
-            gfx,
-            &modal.hints(),
-            view.kind,
-            ctx.button_style,
-            view.pointer,
-            look,
-        );
+        let come = Layer {
+            opacity: ctx.behind.words(),
+            ..Layer::NONE
+        };
+        let hints = modal.hints();
+        let hints = gfx.with_layer(come, |gfx| {
+            bay::hintbar(gfx, &hints, view.kind, ctx.button_style, view.pointer, look)
+        });
         return Hits {
             hints,
             ..Hits::default()
@@ -755,7 +780,7 @@ fn draw(gfx: &mut Gfx<'_>, nav: &mut Nav, ctx: &Ctx, view: &View, clock: &str) -
     let bars = ctx.behind.bars();
     let top = gfx.with_layer(bars, |gfx| bay::topbar(gfx, &bar, look));
     if let Some(modal) = nav.modal()
-        && covers != Some(Covers::All)
+        && matches!(covers, Some(Covers::Middle | Covers::Side))
     {
         modal.draw(gfx, ctx);
     }
@@ -834,6 +859,11 @@ fn presses(feed: &Feed) -> bool {
     }
 }
 
+/// Whether a Game is on its way from the menus to its Core.
+fn starts(ctx: &Ctx) -> bool {
+    ctx.play.is_some() || ctx.starting.as_ref().is_some_and(Starting::is_waiting)
+}
+
 /// Handles a frame's `feeds` in order. Each is read in the text mode the top screen wants once the
 /// ones before it are handled: Enter on Rename then F in the same frame types (or drops) the F,
 /// never acts on it. Likewise each takes the button style as it is by then, so switching it flips
@@ -855,7 +885,8 @@ fn feed(
         controls.style = ctx.button_style;
         let repeat = matches!(feed, Feed::Repeat(_));
         let opening = ctx.behind.is_opening();
-        if opening && presses(&feed) {
+        let is_press = presses(&feed);
+        if opening && is_press {
             ctx.behind.skip_opening();
         }
         match feed {
@@ -872,7 +903,7 @@ fn feed(
             }
             Feed::SideWheel { dx, x, y } => {
                 controls.kind = InputKind::Keyboard;
-                if !sdl::playing(nav) && !ctx.behind.is_opening() {
+                if !sdl::playing(nav) && !ctx.behind.is_opening() && !starts(ctx) {
                     nav.top().side_wheel(dx, x, y, ctx);
                 }
             }
@@ -882,9 +913,24 @@ fn feed(
             // The menus weren't there yet, so none of it was meant for them.
             inputs.clear();
         }
+        if let Some(starting) = ctx.starting.as_mut().filter(|start| start.is_waiting()) {
+            match Press::of(&inputs, is_press) {
+                Some(Press::Cancel) => {
+                    ctx.starting = None;
+                    ctx.behind.catch();
+                }
+                Some(Press::Hurry) => starting.hurry(),
+                None => {}
+            }
+            inputs.clear();
+        }
         for input in inputs.drain(..) {
             // A running Game takes no menu input: it reads the keyboard itself.
             if sdl::playing(nav) {
+                continue;
+            }
+            // Nor do the menus once they have asked to play a Game.
+            if ctx.play.is_some() {
                 continue;
             }
             // A Paste hint click is resolved here, before `Nav::handle`, which would otherwise
@@ -1584,6 +1630,51 @@ mod tests {
             );
             assert_eq!(ctx.behind.is_opening(), !ends);
             assert!(log.borrow().is_empty(), "{:?}", log.borrow());
+        }
+    }
+
+    /// While a Game starts, a press is for the start and no screen gets it: Back stops it, anything else
+    /// makes it load at once.
+    #[test]
+    fn a_press_while_a_game_starts_stops_or_hurries_it_and_reaches_no_screen() {
+        let key = |key| ControlEvent::KeyDown {
+            key,
+            repeat: false,
+            ctrl: false,
+            shift: false,
+        };
+        // How many pictures later the Game loads: at once, after the whole way, or never.
+        for (press, loads) in [
+            (Feed::Control(0, key(Keycode::Return)), Some(2)),
+            (Feed::Control(0, key(Keycode::Escape)), None),
+            (
+                Feed::Control(0, ControlEvent::KeyUp { key: Keycode::Return }),
+                Some(97),
+            ),
+        ] {
+            let log = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+            let mut nav = Nav::single(Box::new(Probe(log.clone())));
+            let mut ctx = Ctx::empty();
+            ctx.starting = Some(Starting::for_tests(true));
+            let mut controls = Controls::new(InputKind::Keyboard);
+            feed(
+                &mut controls,
+                [press],
+                &mut nav,
+                &Hits::default(),
+                &mut ctx,
+                String::new,
+                |_, _| {},
+            );
+            assert!(log.borrow().is_empty(), "{:?}", log.borrow());
+            let pictures = ctx
+                .starting
+                .as_mut()
+                .and_then(|s| (1..200_usize).find(|_| s.step(1.0 / 60.0).is_some()));
+            match loads {
+                Some(n) => assert!(pictures.is_some_and(|p| p.abs_diff(n) <= 2), "{pictures:?}"),
+                None => assert!(ctx.starting.is_none()),
+            }
         }
     }
 

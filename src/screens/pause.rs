@@ -4,7 +4,7 @@
 //! session beneath it carries out saving, loading and quitting (see `session::sdl`).
 
 use crate::ctx::Ctx;
-use crate::screens::behind::{self, middle_dy};
+use crate::screens::behind::{self, Fold, middle_dy};
 use crate::session::states::{Rgb, SLOTS};
 use crate::ui::bay::{Palette, names, words};
 use crate::ui::cover::ellipsize;
@@ -92,6 +92,9 @@ pub struct PauseMenu {
     /// The Game on the handheld, and its last picture until that is handed to `Gfx`.
     paused: Paused,
     picture: Option<Rgb>,
+    /// The picture's way from the window to the handheld, and for how many seconds it has been on it.
+    fold: Option<Fold>,
+    folded: f32,
 }
 
 impl PauseMenu {
@@ -113,6 +116,8 @@ impl PauseMenu {
             confirm_hits: Vec::new(),
             paused: Paused::new(title, 1.0),
             picture: None,
+            fold: None,
+            folded: 0.0,
         };
         for (i, info) in slots.into_iter().enumerate() {
             menu.slots.push(Slot {
@@ -140,11 +145,18 @@ impl PauseMenu {
         self
     }
 
-    /// The same menu with the Game's last `picture` on the handheld, `aspect` times as wide as tall.
-    pub fn with_picture(mut self, picture: Rgb, aspect: f32) -> PauseMenu {
-        self.paused = Paused::new(&self.title, aspect);
+    /// The same menu with the Game's last `picture` on the handheld, which gets there by `fold`.
+    pub fn with_picture(mut self, picture: Rgb, fold: Fold) -> PauseMenu {
+        self.paused = fold.paused.clone();
+        self.fold = Some(fold);
         self.picture = Some(picture);
         self
+    }
+
+    /// For how many seconds the Game's picture has been on its way to the handheld: 0 while the window
+    /// shows it, and without animations.
+    pub fn folded(&self) -> f32 {
+        self.folded
     }
 
     /// The available item after `from` in direction `step` (±1), or `from` when there is none.
@@ -342,9 +354,23 @@ impl Screen for PauseMenu {
         if let Some(picture) = self.picture.take() {
             gfx.set_image(Paused::IMAGE, Some(&picture));
         }
-        let moment = ctx.behind.paused(ctx);
-        behind::draw_paused(gfx, ctx, &moment.frame, &Lcd::Paused(self.paused.clone()));
+        let moment = ctx.behind.paused(ctx, false);
+        if ctx.animate && gfx.has_scene() {
+            self.folded = (self.folded + moment.dt).min(Fold::LASTS);
+        } else {
+            self.fold = None;
+        }
+        let fold = self.fold.as_ref().filter(|_| self.folded < Fold::LASTS);
+        let paused = if fold.is_some() {
+            self.paused.away()
+        } else {
+            self.paused.clone()
+        };
+        behind::draw_paused(gfx, ctx, &moment.frame, &Lcd::Paused(paused));
         let look = moment.look;
+        if let Some(fold) = fold {
+            fold.draw(gfx, &moment.frame, self.folded);
+        }
         gfx.with_layer(moment.words, |gfx| self.draw_words(gfx, look));
         if self.view == View::ConfirmRestart {
             self.draw_restart_confirm(gfx, look);
