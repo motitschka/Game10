@@ -67,7 +67,7 @@ impl PortDevice {
 /// address window kept free for the maps it places within reach of its image when it loads a Game
 /// (LRPS2's, see `window`). With `clear_below`, nothing is ever mapped in the 5 GB below the library
 /// (swigino's, see `window::load_clear_below`). With `boot_before_unload`, the Game has shown a picture before it is
-/// unloaded, for a Core that can hang for good when a Game goes while it still boots
+/// unloaded, for a Core that can hang for good or crash when a Game goes while it still boots
 /// ([`Core::finish_booting`]). `leftover_thread` names a thread the Core can leave running over freed
 /// memory once the Game is unloaded; it is then stopped for good (swigino's, see `park`).
 #[derive(Debug, Clone, Copy)]
@@ -752,6 +752,9 @@ impl Core {
     /// the service being stopped never gets to run. They start in turn, before any of them answers
     /// the Game, so a picture means they have all started. (Until its first picture, swigino sends
     /// black frames of its own; it repeats a frame only after one the Game drew.)
+    ///
+    /// PPSSPP crashes instead: it finishes booting inside `retro_unload_game`, and sets up its drawing
+    /// with the context that `context_destroy` has just taken away.
     fn finish_booting(&mut self) {
         let until = std::time::Instant::now() + BOOT_TIME;
         while self.ran < BOOT_FRAMES
@@ -768,9 +771,6 @@ impl Core {
     fn shut_down(&mut self) {
         if !self.initialised {
             return;
-        }
-        if self.boot_before_unload && self.game_loaded {
-            self.finish_booting();
         }
         // SAFETY: `retro_init` ran in `load` and `retro_deinit` hasn't, and `retro_load_game`
         // succeeded when `game_loaded` is set; libretro.h orders unload, then deinit. The library
@@ -793,6 +793,10 @@ impl Core {
 
 impl Drop for Core {
     fn drop(&mut self) {
+        // Not after `context_destroy`: a Core that still boots may need its context to go on.
+        if self.boot_before_unload && self.game_loaded {
+            self.finish_booting();
+        }
         // An OpenGL Core gets `context_destroy` first, and shuts down with its context current.
         match self.hw.take() {
             Some(hw) => hw.stop(|| self.shut_down()),

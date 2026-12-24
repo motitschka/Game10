@@ -945,11 +945,20 @@ mod tests {
         core_call("reset");
     }
 
-    #[test]
-    fn a_cores_state_and_reset_calls_run_with_its_context_current() {
+    unsafe extern "C" fn fake_run() {
+        core_call("run");
+    }
+    unsafe extern "C" fn unload_noted() {
+        core_call("unload");
+    }
+    unsafe extern "C" fn destroy_noted() {
+        core_call("context_destroy");
+    }
+
+    /// A fake Core on [`Tracking`]'s OpenGL host with a Game loaded; [`CORE_CALLS`] starts empty.
+    fn tracked_core(boot_before_unload: bool) -> super::super::Core {
         use super::super::{Claim, Core, Frame, ffi::Api};
 
-        let _serial = crate::libretro::tests::serial();
         FBO_FAIL_AT.store(0, Ordering::SeqCst);
         CURRENT.set("frontend");
         CORE_CALLS.with(|c| c.borrow_mut().clear());
@@ -966,7 +975,7 @@ mod tests {
             stencil: false,
             bottom_left_origin: true,
             context_reset: None,
-            context_destroy: None,
+            context_destroy: Some(destroy_noted),
         };
         let hw = Hw::start(request, 640, 480, || panic!("the FBO builds")).expect("the FBO builds");
         let api = Api {
@@ -983,17 +992,17 @@ mod tests {
             get_system_info: fake_system_info,
             get_system_av_info: fake_av_info,
             reset: fake_reset,
-            run: fake_nothing,
+            run: fake_run,
             serialize_size: fake_serialize_size,
             serialize: fake_serialize,
             unserialize: fake_unserialize,
             load_game: fake_load_game,
-            unload_game: fake_nothing,
+            unload_game: unload_noted,
             get_memory_data: fake_memory_data,
             get_memory_size: fake_memory_size,
         };
         // Dropping it stops `hw` and removes the callbacks' state.
-        let mut core = Core {
+        Core {
             api,
             initialised: true,
             game_loaded: true,
@@ -1002,7 +1011,7 @@ mod tests {
             ran: 0,
             duped: false,
             reread_timing: false,
-            boot_before_unload: false,
+            boot_before_unload,
             leftover_thread: None,
             audio: Vec::new(),
             game_path: c"/game".into(),
@@ -1010,7 +1019,29 @@ mod tests {
             lib: None,
             claim: Claim::take().expect("no other Core is loaded"),
             _not_send: std::marker::PhantomData,
-        };
+        }
+    }
+
+    /// PPSSPP crashes when its context goes while a Game still boots (`Core::finish_booting`).
+    #[test]
+    fn a_core_finishes_booting_before_its_context_goes() {
+        let _serial = crate::libretro::tests::serial();
+        drop(tracked_core(true));
+        assert_eq!(
+            CORE_CALLS.with(|c| c.take()),
+            [("run", "core"), ("context_destroy", "core"), ("unload", "core")]
+        );
+        drop(tracked_core(false));
+        assert_eq!(
+            CORE_CALLS.with(|c| c.take()),
+            [("context_destroy", "core"), ("unload", "core")]
+        );
+    }
+
+    #[test]
+    fn a_cores_state_and_reset_calls_run_with_its_context_current() {
+        let _serial = crate::libretro::tests::serial();
+        let mut core = tracked_core(false);
 
         let saved = core.serialize().expect("the fake Core serializes");
         assert_eq!(
@@ -1038,6 +1069,8 @@ mod tests {
                 ("serialize", "core"),
                 ("unserialize", "core"),
                 ("reset", "core"),
+                ("context_destroy", "core"),
+                ("unload", "core"),
             ]
         );
     }

@@ -906,9 +906,10 @@ impl CoreInfo {
 
     /// Whether a Game on this Core must have shown a picture before it is unloaded
     /// ([`crate::libretro::CoreSetup::boot_before_unload`]): swigino, which can hang for good when
-    /// a Game goes while suyu's emulated services still start.
+    /// a Game goes while suyu's emulated services still start, and PPSSPP, which crashes when one goes
+    /// before its own start is done.
     pub fn boots_before_unload(&self) -> bool {
-        std::ptr::eq(self, &SWIGINO)
+        [&SWIGINO, &PPSSPP].iter().any(|core| std::ptr::eq(self, *core))
     }
 
     /// The name of a thread this Core can leave running once its Game is unloaded
@@ -1897,7 +1898,8 @@ mod tests {
             assert_eq!(core.rereads_timing(), core.name == "Dolphin", "{}", system.id);
             assert_eq!(core.needs_address_window(), system.id == "ps2", "{}", system.id);
             assert_eq!(core.needs_clear_below(), system.id == "switch", "{}", system.id);
-            assert_eq!(core.boots_before_unload(), system.id == "switch", "{}", system.id);
+            let boots = ["psp", "switch"].contains(&system.id);
+            assert_eq!(core.boots_before_unload(), boots, "{}", system.id);
             assert_eq!(
                 core.leftover_thread().is_some(),
                 system.id == "switch",
