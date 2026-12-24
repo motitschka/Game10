@@ -8,6 +8,7 @@
 //! [`ROWS`]th of the window's height, and scaled up in whole pixels. The covers are then laid into
 //! the same space at the window's resolution, hidden by the small picture's depth.
 
+use std::collections::HashMap;
 use std::ffi::{CStr, CString, c_char, c_int, c_void};
 use std::ptr;
 
@@ -428,7 +429,7 @@ pub struct Stage<'tc> {
     clouds: u32,
     land: u32,
     /// The covers by number, as [`super::Card::cover`] names them.
-    covers: Vec<Option<u32>>,
+    covers: HashMap<u64, u32>,
     corners: u32,
     vertices: u32,
     no_vertices: u32,
@@ -517,7 +518,7 @@ impl<'tc> Stage<'tc> {
             card,
             clouds,
             land,
-            covers: Vec::new(),
+            covers: HashMap::new(),
             corners,
             vertices: arrays[0],
             no_vertices: arrays[1],
@@ -529,21 +530,29 @@ impl<'tc> Stage<'tc> {
     }
 
     /// Sets the picture of the cover `number`: `rgba` pixels of the size `w` by `h`.
-    pub fn set_cover(&mut self, number: usize, (w, h): (u32, u32), rgba: &[u8]) -> Result<(), String> {
-        if self.covers.len() <= number {
-            self.covers.resize(number + 1, None);
-        }
-        let old = self.covers[number].take();
+    pub fn set_cover(&mut self, number: u64, (w, h): (u32, u32), rgba: &[u8]) -> Result<(), String> {
+        let old = self.covers.get(&number).copied();
         let gl = &self.gl;
-        self.covers[number] = Some(self.contexts.inside(|| {
+        let id = self.contexts.inside(|| {
             let id = old.unwrap_or_else(|| gl.texture(LINEAR_MIPMAP_LINEAR, LINEAR, CLAMP_TO_EDGE));
             gl.bind(0, id);
             gl.image((w, h), Some(rgba));
             // SAFETY: the scene's context is current.
             unsafe { (gl.generate_mipmap)(TEXTURE_2D) };
             id
-        })?);
+        })?;
+        self.covers.insert(number, id);
         Ok(())
+    }
+
+    /// Drops the picture of the cover `number`.
+    pub fn forget_cover(&mut self, number: u64) -> Result<(), String> {
+        let Some(id) = self.covers.remove(&number) else {
+            return Ok(());
+        };
+        // SAFETY: the scene's context is current, and the texture was made in it by `set_cover`.
+        self.contexts
+            .inside(|| unsafe { (self.gl.delete_textures)(1, &id) })
     }
 
     /// Draws `frame` for a window of `w` by `h` pixels. The texture is the window's size.
@@ -785,7 +794,7 @@ impl<'tc> Stage<'tc> {
         gl.set(card, c"cover", 0);
         gl.set(card, c"view", &self.view(frame, (1.0, 1.0)));
         for c in &frame.cards {
-            let Some(cover) = self.covers.get(c.cover).copied().flatten() else {
+            let Some(cover) = self.covers.get(&c.cover).copied() else {
                 continue;
             };
             gl.bind(0, cover);
@@ -800,7 +809,7 @@ impl<'tc> Stage<'tc> {
 impl Drop for Stage<'_> {
     fn drop(&mut self) {
         let mut textures = vec![self.clouds, self.land, self.small.colour, self.small.depth];
-        textures.extend(self.covers.iter().flatten());
+        textures.extend(self.covers.values());
         let gl = &self.gl;
         // Shared objects outlive the scene's context, so they are deleted one by one.
         let done = self.contexts.inside(|| {

@@ -669,6 +669,9 @@ License](LICENSE) for more details.
 The libretro Cores and Standalone Emulators that Panthalassa uses are separate projects under their own
 licenses. Panthalassa downloads or starts them, but doesn't ship them.
 
+The fonts built into the app, Gabarito and M PLUS Rounded 1c, are under the
+[SIL Open Font License](assets/fonts/OFL.txt).
+
 ## Trademarks
 
 The System logos on the Carousel and the Console Pages are trademarks of Nintendo and of Sony Interactive

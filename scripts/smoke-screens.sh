@@ -42,6 +42,7 @@ shot() {
     mkdir -p "$data"
     ln -s "$testdata/data/cores" "$data/cores"
     ln -s "$testdata/data/system" "$data/system"
+    [ -z "${library:-}" ] || cp -r "$library/." "$data"
     if "$bin" --screenshot "$out/$name.bmp" --config "$cfg" --data-dir "$data" --actions "$actions" "$@" \
         >"$out/$name.log" 2>&1; then
         magick "$out/$name.bmp" -resize 50% "$out/$name.png" && rm "$out/$name.bmp"
@@ -56,6 +57,10 @@ shot m1-no-config "$root/missing.toml" ""
 shot m1-home-empty "$root/empty.toml" ""
 shot m1-home "$root/cfg.toml" ""
 shot m1-see-all "$root/cfg.toml" "left,confirm"
+shot r4-home-see-all "$root/cfg.toml" "left"
+shot r4-home-16x10 "$root/cfg.toml" "down,right" --size 1920x1200
+"$repo/scripts/sample-library.py" "$root/sample" "$bin" > /dev/null
+library=$root/sample/data shot r4-home-covers "$root/sample/config.toml" "right,right" --artwork
 shot m1-carousel "$root/cfg.toml" "nexttab,right,right"
 shot m1-console-page "$root/cfg.toml" "nexttab,right,right,confirm,sort,down,confirm"
 # D2: the sort list open on a Console Page (on A–Z, Down to Z–A), and Newest release picked through it

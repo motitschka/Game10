@@ -2,6 +2,7 @@
 //! pushed sub-screens.
 
 use super::anim::{Eased, FADE_TAU};
+use super::bay::Palette;
 use super::gfx::Gfx;
 use super::input::{Action, Input, Pointer};
 use super::{Rect, hit};
@@ -67,6 +68,11 @@ pub trait Screen {
     fn side_wheel(&mut self, dx: f32, _x: f32, _y: f32, ctx: &mut Ctx) {
         // The wheel scrolls; it never opens or closes a screen.
         let _ = self.handle(Input::Pointer(Pointer::Wheel { dy: -dx }), ctx);
+    }
+    /// The colours of the top bar and the hint bar round it, if it has the Checker Bay look; the
+    /// screens that don't yet have the dark ones ([`super::chrome`]).
+    fn bay(&self) -> Option<Palette> {
+        None
     }
     /// The Pause Menu, if it is one.
     fn pause_menu(&mut self) -> Option<&mut PauseMenu> {

@@ -1,5 +1,5 @@
 //! Settings → Display (`screen_settings_display` in the mockups): Startup window mode, Motion,
-//! Games per row (FR-UI-7) and Show Playtime (FR-UI-8), then the Screens group with each two-screen System's layout (FR-DS-1,
+//! Games per row (FR-UI-7), Show Playtime (FR-UI-8) and Day and evening (FR-UI-4), then the Screens group with each two-screen System's layout (FR-DS-1,
 //! FR-NEW-2), all cycled choices like Controls' Menu button style.
 
 use super::{Row, Section};
@@ -14,8 +14,9 @@ const MODE: usize = 0;
 const MOTION: usize = 1;
 const PER_ROW: usize = 2;
 const PLAYTIME: usize = 3;
+const DAYLIGHT: usize = 4;
 /// The rows before the Screens group.
-const LEADING: usize = 4;
+const LEADING: usize = 5;
 
 /// The Systems with two screens, in System Order: one layout row each, after Startup window mode.
 fn two_screen_systems() -> impl Iterator<Item = (&'static System, &'static ScreenLayouts)> {
@@ -44,12 +45,15 @@ impl Section for Display {
         let playtime = Row::new("Show Playtime")
             .choice(ctx.show_playtime.label())
             .sub("Under the selected cover");
+        let daylight = Row::new("Day and evening")
+            .choice(ctx.daylight.label())
+            .sub("The evening starts at 19:00");
         let layouts = two_screen_systems().enumerate().map(|(i, (system, layouts))| {
             let layout = ctx.screen_layout(system);
             let row = Row::new(layouts.label).choice(layout.label()).sub(layout.sub());
             if i == 0 { row.group("Screens") } else { row }
         });
-        [mode, motion, per_row, playtime]
+        [mode, motion, per_row, playtime, daylight]
             .into_iter()
             .chain(layouts)
             .collect()
@@ -106,6 +110,10 @@ fn cycle(i: usize, forward: bool, ctx: &mut Ctx) -> bool {
     if i == PLAYTIME {
         let show = ctx.show_playtime;
         ctx.set_show_playtime(if forward { show.next() } else { show.prev() });
+        return true;
+    }
+    if i == DAYLIGHT {
+        ctx.set_daylight(ctx.daylight.step(if forward { 1 } else { -1 }));
         return true;
     }
     let Some((system, _)) = two_screen_systems().nth(i - LEADING) else {
@@ -193,13 +201,14 @@ mod tests {
                 ("Motion", Some("Reduced"), None),
                 ("Games per row", Some("8"), None),
                 ("Show Playtime", Some("Grids"), None),
+                ("Day and evening", Some("Follow the clock"), None),
                 ("DS layout", Some("Large and small"), Some("Screens")),
                 ("3DS layout", Some("Large and small"), None),
             ]
         );
         assert!(rows.iter().all(|r| r.choice));
         assert_eq!(rows[3].sub, Some("Under the selected cover"));
-        assert_eq!(rows[4].sub, Some(ScreenLayout::LargeAndSmall.sub()));
+        assert_eq!(rows[5].sub, Some(ScreenLayout::LargeAndSmall.sub()));
     }
 
     /// Down to the DS layout row and Right, Left or Confirm cycle and save DS's layout, which the
@@ -217,13 +226,14 @@ mod tests {
                 Action::Down,
                 Action::Down,
                 Action::Down,
+                Action::Down,
                 Action::Right,
             ],
         );
         assert_eq!(saved(ctx, "nds"), ScreenLayout::SideBySide);
         assert_eq!(saved(ctx, "3ds"), ScreenLayout::LargeAndSmall);
-        assert_eq!(Display.rows(ctx)[4].value.as_deref(), Some("Side by side"));
-        assert_eq!(Display.rows(ctx)[4].sub, Some(ScreenLayout::SideBySide.sub()));
+        assert_eq!(Display.rows(ctx)[5].value.as_deref(), Some("Side by side"));
+        assert_eq!(Display.rows(ctx)[5].sub, Some(ScreenLayout::SideBySide.sub()));
         act(&mut nav, ctx, &[Action::Confirm]);
         assert_eq!(saved(ctx, "nds"), ScreenLayout::OneScreen);
         act(&mut nav, ctx, &[Action::Right]);
@@ -254,6 +264,26 @@ mod tests {
         act(&mut nav, ctx, &[Action::Confirm]);
         assert!(!ctx.animate, "Confirm flips it too");
         assert_eq!(ctx.window_mode, WindowMode::RememberLast, "untouched");
+    }
+
+    #[test]
+    fn the_day_and_evening_row_steps_through_its_choices_and_is_saved() {
+        use crate::ui::bay::Daylight;
+        let mut nav = nav();
+        let ctx = &mut Ctx::empty();
+        act(&mut nav, ctx, &[Action::Down; 4]);
+        for daylight in [Daylight::Day, Daylight::Evening, Daylight::Clock] {
+            act(&mut nav, ctx, &[Action::Right]);
+            assert_eq!(ctx.daylight, daylight);
+            assert_eq!(ctx.library.daylight().unwrap(), daylight);
+        }
+        act(&mut nav, ctx, &[Action::Left, Action::Confirm]);
+        assert_eq!(ctx.daylight, Daylight::Clock, "back and on again");
+        assert_eq!(
+            ctx.show_playtime,
+            crate::ui::cover::ShowPlaytime::Grids,
+            "untouched"
+        );
     }
 
     /// The Games per row row steps from 6 to 10 with Right and Confirm, back with Left, wraps round

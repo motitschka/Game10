@@ -11,6 +11,7 @@ use crate::library::db::{DbError, GameRow, HomeShelves, Library};
 use crate::library::scan;
 use crate::session::input::PadState;
 use crate::systems::{SYSTEMS, System};
+use crate::ui::bay::Daylight;
 use crate::ui::cover::ShowPlaytime;
 use crate::ui::gfx::WindowMode;
 use crate::ui::grid;
@@ -76,6 +77,11 @@ pub struct Ctx {
     pub revision: u64,
     /// Whether screens animate. Off in screenshot mode and tests, so they draw the settled state.
     pub animate: bool,
+    /// When it is evening in the menus (FR-UI-4); `app.rs` loads it from the library at start.
+    pub daylight: Daylight,
+    /// Whether it is evening now; `app.rs` sets it every frame. Screenshot mode and tests don't
+    /// look at the clock: there it is evening only if `daylight` always is.
+    pub evening: bool,
     /// What the player last used, so screens can show matching glyphs in their own text.
     pub input_kind: InputKind,
     /// The menus' button style; `app.rs` loads it from the library at start and hands it to the
@@ -155,6 +161,8 @@ impl Ctx {
             config_path: PathBuf::new(),
             revision: 0,
             animate: false,
+            daylight: Daylight::default(),
+            evening: false,
             input_kind: InputKind::Controller,
             button_style: ButtonStyle::default(),
             window_mode: WindowMode::default(),
@@ -227,7 +235,14 @@ impl Ctx {
         }
     }
 
-    /// Switches the startup window mode (US-33) and saves it; it applies from the next start.
+    /// Switches when it is evening in the menus (FR-UI-4) and saves it.
+    pub fn set_daylight(&mut self, daylight: Daylight) {
+        self.daylight = daylight;
+        if let Err(e) = self.library.set_daylight(daylight) {
+            eprintln!("panthalassa: can't save the day and evening setting: {e}");
+        }
+    }
+
     /// Turns motion (fades, slides, gliding) on or off for good: `Ctx::animate`, saved as the
     /// player's Reduced motion choice.
     pub fn set_reduced_motion(&mut self, reduced: bool) {
@@ -237,6 +252,7 @@ impl Ctx {
         }
     }
 
+    /// Switches the startup window mode (US-33) and saves it; it applies from the next start.
     pub fn set_window_mode(&mut self, mode: WindowMode) {
         self.window_mode = mode;
         if let Err(e) = self.library.set_window_mode(mode) {
@@ -319,6 +335,9 @@ mod tests {
         ctx.set_show_playtime(ShowPlaytime::GridsAndHome);
         assert_eq!(ctx.show_playtime, ShowPlaytime::GridsAndHome);
         assert_eq!(ctx.library.show_playtime().unwrap(), ShowPlaytime::GridsAndHome);
+        ctx.set_daylight(Daylight::Evening);
+        assert_eq!(ctx.daylight, Daylight::Evening);
+        assert_eq!(ctx.library.daylight().unwrap(), Daylight::Evening);
         let shelves = HomeShelves::showing(&[crate::library::db::Shelf::MostPlayed]).unwrap();
         ctx.set_home_shelves(shelves);
         assert_eq!(ctx.home_shelves, shelves);

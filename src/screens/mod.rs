@@ -41,7 +41,7 @@ pub fn start(config: Result<Option<Config>, ConfigError>, setup_root: &Path, ctx
     match config {
         Ok(Some(_config)) => Nav::with_tabs(vec![
             ("Home", Box::new(Home::new())),
-            ("Consoles", Box::new(Carousel::new(&ctx.library))),
+            ("Systems", Box::new(Carousel::new(&ctx.library))),
         ])
         .with_entries(entries()),
         Ok(None) => Nav::single(Box::new(Setup::new(setup_root.to_path_buf()))),
@@ -73,7 +73,7 @@ mod tests {
             Path::new("/c.toml"),
             &Ctx::empty(),
         );
-        assert_eq!(nav.tab_labels(), Some(vec!["Home", "Consoles"]));
+        assert_eq!(nav.tab_labels(), Some(vec!["Home", "Systems"]));
         assert_eq!(nav.top().title(), "Home");
         assert!(nav.has_library(), "with Search and Settings");
     }

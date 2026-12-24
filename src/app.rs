@@ -26,6 +26,7 @@ use crate::moved;
 use crate::screens;
 use crate::session::input::{self, Mouse, Ports};
 use crate::session::sdl;
+use crate::ui::bay::{self, Daylight};
 use crate::ui::chrome::{self, TopBar};
 use crate::ui::controls::{ControlEvent, Controls, StickAxis};
 use crate::ui::cover::ShowPlaytime;
@@ -154,6 +155,10 @@ fn open_library(ctx: &mut Ctx, config: &Config) -> Result<(), String> {
     ctx.home_shelves = ctx.library.home_shelves().unwrap_or_else(|e| {
         eprintln!("panthalassa: can't read Home's Shelves: {e}");
         HomeShelves::DEFAULT
+    });
+    ctx.daylight = ctx.library.daylight().unwrap_or_else(|e| {
+        eprintln!("panthalassa: can't read the day and evening setting: {e}");
+        Daylight::default()
     });
     ctx.load_screen_layouts();
     Ok(())
@@ -432,6 +437,7 @@ fn interactive(
             sdl.mouse().show_cursor(cursor);
         }
         ctx.input_kind = input.controls.kind;
+        ctx.evening = ctx.daylight.is_evening(sdl::now_local().map(|now| now.hour));
         hits = draw(&mut gfx, &mut nav, &ctx, &input.view(), &clock());
         gfx.present();
         if !vsync && let Some(left) = FRAME.checked_sub(frame_start.elapsed()) {
@@ -569,7 +575,7 @@ fn screenshot(mut nav: Nav, mut ctx: Ctx, mut launcher: Launcher, shot: Screensh
         pointer: None,
     };
     let clock = clock();
-    let mut hits = draw_settled(&mut gfx, &mut nav, &ctx, &view, &clock);
+    let mut hits = draw_settled(&mut gfx, &mut nav, &mut ctx, &view, &clock);
     gfx.present();
     'steps: for step in shot.steps {
         let done = shot_inputs(step.inputs(), &mut nav, &mut ctx, &hits, &mut view, |nav, ctx| {
@@ -628,7 +634,7 @@ fn screenshot(mut nav: Nav, mut ctx: Ctx, mut launcher: Launcher, shot: Screensh
                 }
             }
             ctx.input_kind = view.kind;
-            hits = draw_settled(&mut gfx, &mut nav, &ctx, &view, &clock);
+            hits = draw_settled(&mut gfx, &mut nav, &mut ctx, &view, &clock);
             gfx.present();
         }
     }
@@ -642,7 +648,7 @@ fn screenshot(mut nav: Nav, mut ctx: Ctx, mut launcher: Launcher, shot: Screensh
             Mouse::default(),
             |_| false,
         );
-        draw_settled(&mut gfx, &mut nav, &ctx, &view, &clock);
+        draw_settled(&mut gfx, &mut nav, &mut ctx, &view, &clock);
         if frame < shot.frames {
             gfx.present();
         }
@@ -655,7 +661,8 @@ fn screenshot(mut nav: Nav, mut ctx: Ctx, mut launcher: Launcher, shot: Screensh
 /// Draws a screenshot frame. Artwork the frame asks for (`--artwork`) loads in the background:
 /// wait for it and draw the frame again once it has arrived, so the screenshot is deterministic,
 /// with a cap in case it never does. Without `--artwork` nothing is ever loading.
-fn draw_settled(gfx: &mut Gfx<'_>, nav: &mut Nav, ctx: &Ctx, view: &View, clock: &str) -> Hits {
+fn draw_settled(gfx: &mut Gfx<'_>, nav: &mut Nav, ctx: &mut Ctx, view: &View, clock: &str) -> Hits {
+    ctx.evening = ctx.daylight.is_evening(None);
     let mut hits = draw(gfx, nav, ctx, view, clock);
     let mut drawn = Instant::now();
     let deadline = drawn + Duration::from_secs(60);
@@ -720,6 +727,7 @@ fn draw(gfx: &mut Gfx<'_>, nav: &mut Nav, ctx: &Ctx, view: &View, clock: &str) -
     let pill = nav.base().search_pill();
     let search = library && pill;
     let shows_clock = nav.base().clock();
+    let look = nav.base().bay();
     let bar = TopBar {
         // The Search screen's field takes the tabs' place too.
         tabs: labels.as_deref().filter(|_| pill).map(|l| (l, nav.active_tab())),
@@ -731,12 +739,19 @@ fn draw(gfx: &mut Gfx<'_>, nav: &mut Nav, ctx: &Ctx, view: &View, clock: &str) -
         style: ctx.button_style,
         pointer: view.pointer,
     };
-    let top = chrome::topbar(gfx, &bar);
+    let top = match look {
+        Some(look) => bay::topbar(gfx, &bar, look),
+        None => chrome::topbar(gfx, &bar),
+    };
     // A modal dims everything below it, top bar included.
     if let Some(modal) = nav.modal() {
         modal.draw(gfx, ctx);
     }
-    let hints = chrome::hintbar(gfx, &nav.top().hints(), view.kind, ctx.button_style, view.pointer);
+    let hints = nav.top().hints();
+    let hints = match nav.top().bay() {
+        Some(look) => bay::hintbar(gfx, &hints, view.kind, ctx.button_style, view.pointer, look),
+        None => chrome::hintbar(gfx, &hints, view.kind, ctx.button_style, view.pointer),
+    };
     Hits {
         tabs: top.tabs,
         back: top.back,
@@ -1155,7 +1170,7 @@ mod tests {
         let games = ctx.library.system_games("nes", Default::default()).unwrap();
         let titles: Vec<_> = games.iter().map(|g| g.title.as_str()).collect();
         assert_eq!(titles, ["Dummy"]);
-        assert_eq!(nav.tab_labels(), Some(vec!["Home", "Consoles"]));
+        assert_eq!(nav.tab_labels(), Some(vec!["Home", "Systems"]));
         assert_eq!(nav.top().title(), "Home");
         assert!(nav.has_library(), "with Search and Settings");
     }

@@ -5,6 +5,7 @@
 //! messages over a running Game, fill a 16:10 screen. A Game's picture is drawn in window pixels.
 
 pub mod anim;
+pub mod bay;
 pub mod chrome;
 pub mod controls;
 pub mod cover;

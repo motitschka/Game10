@@ -378,7 +378,7 @@ impl Carousel {
 
 impl Screen for Carousel {
     fn title(&self) -> &str {
-        "Consoles"
+        "Systems"
     }
 
     /// A sideways wheel or swipe moves through the Systems as the wheel does, a System a notch:

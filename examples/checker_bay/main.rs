@@ -118,9 +118,9 @@ fn main() -> Result<(), String> {
     for (i, (name, data)) in COVERS.iter().enumerate() {
         let picture = image::load_from_memory(data).map_err(|e| format!("{name}: {e}"))?;
         let picture = picture.to_rgba8();
-        stage.set_cover(i, picture.dimensions(), &picture)?;
+        stage.set_cover(i as u64, picture.dimensions(), &picture)?;
     }
-    let number = |name: &str| COVERS.iter().position(|(n, _)| *n == name);
+    let number = |name: &str| COVERS.iter().position(|(n, _)| *n == name).map(|i| i as u64);
     let shelves = SHELVES.map(|s| s.split(' ').filter_map(number).collect());
     let mut still = false;
     let mut scene = Scene::new(shelves.to_vec(), false, still);

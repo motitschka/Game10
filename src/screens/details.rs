@@ -146,6 +146,18 @@ pub fn day_label(then: Local, now: Local) -> String {
     }
 }
 
+/// When a Game was last played, in unix seconds, as a day relative to today, or "Never".
+pub fn last_played_label(last_played: Option<i64>) -> String {
+    match last_played.map(local) {
+        None => "Never".to_owned(),
+        Some(then) => match (then, now_local()) {
+            (Some(then), Some(now)) => day_label(then, now),
+            (Some(then), None) => date_label(then),
+            (None, _) => String::new(),
+        },
+    }
+}
+
 /// Unix seconds in local time.
 fn local(secs: i64) -> Option<Local> {
     local_time(secs.saturating_mul(1_000_000_000))
@@ -258,14 +270,7 @@ impl DetailsPage {
     }
 
     fn load_record(&mut self, ctx: &Ctx) {
-        self.last_played = match self.game.last_played.map(local) {
-            None => "Never".to_owned(),
-            Some(then) => match (then, now_local()) {
-                (Some(then), Some(now)) => day_label(then, now),
-                (Some(then), None) => date_label(then),
-                (None, _) => String::new(),
-            },
-        };
+        self.last_played = last_played_label(self.game.last_played);
         self.added = local(self.game.date_added).map_or_else(String::new, date_label);
         self.save_states = save_state_count(&ctx.games_root, &self.game, self.system);
     }

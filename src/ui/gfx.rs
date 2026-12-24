@@ -7,16 +7,17 @@ use std::collections::HashMap;
 use std::hash::Hash;
 use std::path::Path;
 
-use sdl3::pixels::FColor;
+use sdl3::pixels::{FColor, PixelFormat};
 use sdl3::render::{BlendMode, FPoint, FRect, Texture, TextureCreator, Vertex, VertexIndices, WindowCanvas};
 use sdl3::sys::render::SDL_RendererLogicalPresentation;
 use sdl3::video::{WindowContext, WindowFlags};
 
 use super::Rect;
-use super::text::{Fonts, Weight};
+use super::text::{Family, Fonts, Weight};
 use super::theme::Colour;
 use crate::artwork::Picture;
 use crate::libretro;
+use crate::scene::{self, gpu::Stage};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Align {
@@ -31,11 +32,22 @@ pub struct TextStyle {
     pub size: u16,
     pub weight: Weight,
     pub colour: Colour,
+    pub family: Family,
 }
 
 impl TextStyle {
+    /// Text in the system's font.
     pub const fn new(size: u16, weight: Weight, colour: Colour) -> TextStyle {
-        TextStyle { size, weight, colour }
+        TextStyle {
+            size,
+            weight,
+            colour,
+            family: Family::System,
+        }
+    }
+
+    pub const fn family(self, family: Family) -> TextStyle {
+        TextStyle { family, ..self }
     }
 }
 
@@ -97,6 +109,7 @@ struct TextKey {
     text: String,
     size: u16,
     weight: Weight,
+    family: Family,
 }
 
 impl TextKey {
@@ -105,6 +118,7 @@ impl TextKey {
             text: text.to_owned(),
             size: style.size,
             weight: style.weight,
+            family: style.family,
         }
     }
 }
@@ -271,6 +285,8 @@ impl Layer {
 }
 
 pub struct Gfx<'tc> {
+    /// The scene behind the menus. Declared first: it goes before the renderer it draws beside.
+    backdrop: Backdrop<'tc>,
     canvas: WindowCanvas,
     creator: &'tc TextureCreator<WindowContext>,
     fonts: Fonts,
@@ -297,6 +313,35 @@ pub struct Gfx<'tc> {
     /// When each Artwork picture was first drawn, so it fades in over [`ARTWORK_FADE_SECS`].
     arrived: HashMap<u64, std::time::Instant>,
 }
+
+/// The scene behind the menus, made when a screen first shows it (ADR 0025). Kept here for the same
+/// reason as the running Game's frame.
+enum Backdrop<'tc> {
+    Unused,
+    /// There is no OpenGL (said on stderr), so screens draw something plain.
+    Missing,
+    Ready {
+        stage: Box<Stage<'tc>>,
+        /// What each cover shows, and the frame it was last asked for in.
+        covers: HashMap<u64, (CoverLook, u64)>,
+        frame: u64,
+    },
+}
+
+/// A cover of the scene not asked for in this many frames is dropped.
+const COVER_FRAMES: u64 = 300;
+
+/// What a cover in the scene shows, for telling whether it has to change.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CoverLook {
+    /// The Artwork picture with this id.
+    Picture(u64),
+    /// Something drawn from these words.
+    Drawn(String),
+}
+
+/// A cover's pixels: its size, and RGBA8 rows from top to bottom.
+pub type Pixels = ((u32, u32), Vec<u8>);
 
 /// How long Artwork takes to fade in over its placeholder when it arrives.
 const ARTWORK_FADE_SECS: f32 = 0.18;
@@ -381,6 +426,16 @@ fn in_window_pixels<T>(
     out
 }
 
+/// Draws `texture` over the whole window at the opacity of `layer`.
+fn over_the_window(canvas: &mut WindowCanvas, layer: Layer, texture: &Texture<'_>) {
+    use sdl3::sys::render::SDL_SetTextureAlphaMod;
+    in_window_pixels(canvas, layer, |canvas, layer| {
+        // SAFETY: the texture is alive.
+        unsafe { SDL_SetTextureAlphaMod(texture.raw(), layer.alpha(255)) };
+        let _ = canvas.copy(texture, None, None);
+    });
+}
+
 struct GameTexture<'tc> {
     texture: Texture<'tc>,
     width: u32,
@@ -461,7 +516,7 @@ fn render<'tc>(
     style: TextStyle,
 ) -> Option<CachedText<'tc>> {
     let face = fonts
-        .face(style.weight, style.size)
+        .face(style.family, style.weight, style.size)
         .map_err(|e| eprintln!("{e}"))
         .ok()?;
     let ascent = face.ascent() as f32;
@@ -534,6 +589,7 @@ impl<'tc> Gfx<'tc> {
     ) -> Gfx<'tc> {
         canvas.set_blend_mode(BlendMode::Blend);
         Gfx {
+            backdrop: Backdrop::Unused,
             canvas,
             creator,
             fonts,
@@ -685,12 +741,105 @@ impl<'tc> Gfx<'tc> {
         });
     }
 
-    /// Draws `texture` over the whole window, past the logical canvas: the scene behind the menus,
-    /// which [`crate::scene::gpu::Stage`] draws at the window's size.
+    /// Draws `texture` over the whole window, past the logical canvas, at the layer's opacity.
     pub fn draw_backdrop(&mut self, texture: &Texture<'_>) {
-        in_window_pixels(&mut self.canvas, self.layer, |canvas, _| {
-            let _ = canvas.copy(texture, None, None);
+        over_the_window(&mut self.canvas, self.layer, texture);
+    }
+
+    /// Whether there is a scene to draw ([`Gfx::draw_scene`]): not without OpenGL.
+    pub fn has_scene(&mut self) -> bool {
+        if let Backdrop::Unused = self.backdrop {
+            let made = self
+                .gl_context()
+                .ok_or_else(|| "no OpenGL".to_owned())
+                .and_then(|(window, context)| Stage::new(self.creator, window, context));
+            self.backdrop = match made {
+                Ok(stage) => Backdrop::Ready {
+                    stage: Box::new(stage),
+                    covers: HashMap::new(),
+                    frame: 0,
+                },
+                Err(e) => {
+                    eprintln!("panthalassa: the menus have a plain background: {e}");
+                    Backdrop::Missing
+                }
+            };
+        }
+        matches!(self.backdrop, Backdrop::Ready { .. })
+    }
+
+    /// Sees to it that the cover `number` of the scene shows `look`, whose pixels come from `make`
+    /// if it doesn't yet. Call it for every cover in view, every frame: one not asked for in a
+    /// while is dropped.
+    pub fn scene_cover(&mut self, number: u64, look: CoverLook, make: impl FnOnce(&mut Self) -> Pixels) {
+        if !self.has_scene() {
+            return;
+        }
+        if let Backdrop::Ready { covers, frame, .. } = &mut self.backdrop
+            && let Some((shown, asked)) = covers.get_mut(&number)
+            && *shown == look
+        {
+            *asked = *frame;
+            return;
+        }
+        let (size, rgba) = make(self);
+        if let Backdrop::Ready { stage, covers, frame } = &mut self.backdrop {
+            if let Err(e) = stage.set_cover(number, size, &rgba) {
+                eprintln!("panthalassa: can't put a cover into the scene: {e}");
+            }
+            covers.insert(number, (look, *frame));
+        }
+    }
+
+    /// Draws the scene over the whole window; returns whether there is one.
+    pub fn draw_scene(&mut self, frame: &scene::Frame) -> bool {
+        if !self.has_scene() {
+            return false;
+        }
+        let (w, h) = self.output_size();
+        let Backdrop::Ready { stage, .. } = &mut self.backdrop else {
+            return false;
+        };
+        match stage.draw(frame, w, h) {
+            Ok(texture) => {
+                over_the_window(&mut self.canvas, self.layer, texture);
+                true
+            }
+            Err(e) => {
+                eprintln!("panthalassa: can't draw the scene, the menus have a plain background: {e}");
+                self.backdrop = Backdrop::Missing;
+                false
+            }
+        }
+    }
+
+    /// Draws with `draw` into a picture of `w` by `h` pixels instead of onto the window, on which a
+    /// logical pixel is one of its own.
+    pub fn paint(&mut self, w: u32, h: u32, draw: impl FnOnce(&mut Self)) -> Result<Pixels, String> {
+        use sdl3::sys::render::SDL_SetRenderTarget;
+        let target = self
+            .creator
+            .create_texture_target(PixelFormat::RGBA32, w, h)
+            .map_err(|e| e.to_string())?;
+        // SAFETY: the renderer and the texture are alive until the target is the window again.
+        if !unsafe { SDL_SetRenderTarget(self.canvas.raw(), target.raw()) } {
+            return Err(sdl3::get_error().to_string());
+        }
+        let layer = std::mem::replace(&mut self.layer, Layer::NONE);
+        draw(self);
+        self.layer = layer;
+        let read = self.canvas.read_pixels(None).map_err(|e| e.to_string());
+        // SAFETY: the renderer is alive; no target means the window.
+        unsafe { SDL_SetRenderTarget(self.canvas.raw(), std::ptr::null_mut()) };
+        let picture = read?
+            .convert_format(PixelFormat::RGBA32)
+            .map_err(|e| e.to_string())?;
+        let (pitch, row) = (picture.pitch() as usize, w as usize * 4);
+        let rgba = picture.with_lock(|bytes| {
+            let rows = bytes.chunks(pitch).take(h as usize);
+            rows.flat_map(|r| &r[..row]).copied().collect()
         });
+        Ok(((w, h), rgba))
     }
 
     /// Sets the image drawn for `key` from RGB pixels, or forgets it for `None`.
@@ -1127,7 +1276,7 @@ impl<'tc> Gfx<'tc> {
         let fonts = &mut self.fonts;
         *self.widths.get_or_insert_with(TextKey::new(text, style), || {
             match fonts
-                .face(style.weight, style.size)
+                .face(style.family, style.weight, style.size)
                 .and_then(|face| face.width(text))
             {
                 Ok(w) => w as f32,
@@ -1138,6 +1287,16 @@ impl<'tc> Gfx<'tc> {
                 }
             }
         })
+    }
+
+    /// The baseline of a line of text in `style` centred, as a browser does it, in a line `h` tall
+    /// whose top is at `top`.
+    pub fn baseline(&mut self, top: f32, h: f32, style: TextStyle) -> f32 {
+        let (up, down) = match self.fonts.face(style.family, style.weight, style.size) {
+            Ok(face) => (face.ascent() as f32, face.descent() as f32),
+            Err(_) => (style.size as f32, style.size as f32 * 0.25),
+        };
+        top + (h - up - down) / 2.0 + up
     }
 
     /// Draws one line of text with its baseline at `y`, aligned on `x`. Returns its width.
@@ -1199,6 +1358,16 @@ impl<'tc> Gfx<'tc> {
         self.texts.end_frame();
         self.widths.end_frame();
         self.pictures.end_frame();
+        if let Backdrop::Ready { stage, covers, frame } = &mut self.backdrop {
+            *frame += 1;
+            covers.retain(|&number, (_, asked)| {
+                let used = *frame - *asked < COVER_FRAMES;
+                if !used && let Err(e) = stage.forget_cover(number) {
+                    eprintln!("panthalassa: {e}");
+                }
+                used
+            });
+        }
     }
 
     /// Writes the current frame (before `present`) as a BMP: the whole window, a running Game's

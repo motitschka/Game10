@@ -15,6 +15,7 @@ use unicode_normalization::char::is_combining_mark;
 use super::FoundGame;
 use crate::cores::{ScreenLayout, WiiController};
 use crate::systems;
+use crate::ui::bay::Daylight;
 use crate::ui::cover::ShowPlaytime;
 use crate::ui::gfx::WindowMode;
 use crate::ui::grid;
@@ -873,6 +874,20 @@ impl Library {
 
     pub fn set_show_playtime(&self, show: ShowPlaytime) -> Result<(), DbError> {
         self.set_setting("show_playtime", show.id())
+    }
+
+    /// When it is evening in the menus (FR-UI-4); by the clock until changed, or if the stored
+    /// choice is unknown.
+    pub fn daylight(&self) -> Result<Daylight, DbError> {
+        Ok(self
+            .setting("daylight")?
+            .as_deref()
+            .and_then(Daylight::from_id)
+            .unwrap_or_default())
+    }
+
+    pub fn set_daylight(&self, daylight: Daylight) -> Result<(), DbError> {
+        self.set_setting("daylight", daylight.id())
     }
 
     /// Home's Shelves, in order, each on or off (FR-HOME-2); all four on in their default order
@@ -1788,6 +1803,18 @@ mod tests {
         }
         lib.set_setting("window_mode", "kiosk").unwrap();
         assert_eq!(lib.window_mode().unwrap(), WindowMode::RememberLast);
+    }
+
+    #[test]
+    fn daylight_follows_the_clock_until_changed_and_round_trips() {
+        let lib = Library::open_in_memory().unwrap();
+        assert_eq!(lib.daylight().unwrap(), Daylight::Clock);
+        for daylight in Daylight::ALL {
+            lib.set_daylight(daylight).unwrap();
+            assert_eq!(lib.daylight().unwrap(), daylight);
+        }
+        lib.set_setting("daylight", "noon").unwrap();
+        assert_eq!(lib.daylight().unwrap(), Daylight::Clock);
     }
 
     #[test]

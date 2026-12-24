@@ -9,7 +9,8 @@ pkgrel=1
 pkgdesc='Game library for Nintendo and Sony Systems, with libretro Cores built in'
 arch=('x86_64')
 url='https://github.com/motitschka/Panthalassa'
-license=('GPL-3.0-or-later')
+# OFL-1.1 is for the two fonts built into the app.
+license=('GPL-3.0-or-later AND OFL-1.1')
 # gcc-libs and zlib are for the libretro Cores Panthalassa downloads.
 depends=('adwaita-fonts' 'fontconfig' 'gcc-libs' 'glibc' 'hicolor-icon-theme' 'libgl' 'sdl3'
          'sdl3_ttf' 'zlib')
@@ -47,4 +48,5 @@ package() {
     install -Dm644 -t "$pkgdir/usr/share/metainfo" data/io.github.motitschka.Panthalassa.metainfo.xml
     install -Dm644 -t "$pkgdir/usr/share/icons/hicolor/scalable/apps" data/panthalassa.svg
     install -Dm644 -t "$pkgdir/usr/share/doc/$pkgname" README.md CHANGELOG.md config.example.toml
+    install -Dm644 -t "$pkgdir/usr/share/licenses/$pkgname" assets/fonts/OFL.txt
 }

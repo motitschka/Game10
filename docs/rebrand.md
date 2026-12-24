@@ -33,8 +33,8 @@ can still be borrowed. How the look is drawn is in ADR 0025.
 |---|---|---|
 | R1 | The name in code, texts and packages | Done 2026-12-23 |
 | R2 | The Checker Bay prototype, then designs for the screens it lacks | Done 2026-12-24, with the owner's changes; the owner said to build it |
-| R3 | The drawing toolkit: the scene, palette, font, shapes | Started 2026-12-24: the island, the shark and the covers run in Rust (ADR 0025) and wait for the owner's look; palette, font and panels are next |
-| R4 | Home, the Systems scroll and the Details Page | Not started |
+| R3 | The drawing toolkit: the scene, palette, font, shapes | Done 2026-12-24 for Home: `src/scene/` (ADR 0025) and `src/ui/bay.rs`; the scene's other parts come with their screens |
+| R4 | Home, the Systems scroll and the Details Page | Started 2026-12-24: Home is in the app and waits for the owner's look; Systems and the Details Page are next |
 | R5 | Every other screen | Not started |
 | R6 | Opening, Play and page transitions; Reduced motion; speed | Not started |
 | R7 | Icon, README, docs, screenshots, full checks | Not started |
@@ -78,7 +78,14 @@ message for a failed download, which uses the same dialog. **The owner sees thes
 **The scene (R3's first part) is in `src/scene/`:** `cargo run --release --example checker_bay` shows it by itself, with the
 prototype's sample covers. It has Home's island, shark, handheld and covers by day and in the evening, and every move
 between Games and Shelves. The Systems' things, the desk of the Details Page and the opening's letters come with their
-screens in R4 and R6. The app itself doesn't use the scene yet.
+screens in R4 and R6.
+
+**Home is in the app.** `scripts/sample-library.py target/scratch/sample target/release/panthalassa` makes a library of
+invented Games to try it with, and prints how to start it. What differs from the prototype: the keys for Search and
+Settings show under their buttons, a Shelf ends with its See all card as before, and going past an end with a press goes
+round. A screen has the look once its `Screen::bay` says so; the others keep the dark bars until then, and so does what
+opens over Home. Left for later: "Grids and Home" under Settings → Display → Show Playtime no longer changes anything on
+Home, whose box always shows it, and goes in R5.
 
 What holds for all of them:
 

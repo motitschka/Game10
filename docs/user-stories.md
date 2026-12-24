@@ -64,9 +64,9 @@ Two people use Panthalassa:
 - Home shows my choice as soon as I go back to it, and after a restart.
 - *Covers FR-HOME-2*
 
-**US-47 Big covers, whole Shelves.** As a player, I want Home to use the whole screen for two Shelves, so covers are easy to see from the couch.
-- One screen shows exactly two Shelves, at 1920×1080 and at 1920×1200.
-- Up, down and the mouse wheel move one whole Shelf; Home never stops on half a Shelf.
+**US-47 One Shelf at a time.** As a player, I want Home to show one Shelf with its chosen Game large, so covers are easy to see from the couch.
+- The chosen Game's cover is the largest thing with letters on the screen, and a box says what it is.
+- Up, down and the mouse wheel go to another Shelf, whose names are always all there.
 - *Covers FR-HOME-5, FR-HOME-7*
 
 ## Epic 3: Browse by console
