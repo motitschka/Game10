@@ -38,7 +38,7 @@ nav a:focus-visible{outline-color:var(--ground);outline-offset:-6px}
 </style>
 </head>
 <body>
-<header><h1>Panthalassa</h1><p>Your four designs, sorted by part. Rest the pointer on a picture to see it move, or click it to try the whole design. The Games are made up.</p></header>
+<header><h1>Panthalassa</h1><p>Your designs, sorted by part. Rest the pointer on a picture to see it move, or click it to try the whole design. The Games are made up.</p></header>
 <nav></nav>
 <main></main>
 <script>
@@ -50,6 +50,12 @@ const DESIGNS = [
     'The cover stands half in the water, with Play above and the facts below the surface.',
     'A ribbon of water rises and forms a P, and the red shark leaps through it.',
     'A ribbon in the colours of the cover wraps around it, then water drops run over the screen.'],
+  ['30-lagoon-current?pixel', 'Lagoon Current in pixels',
+    'The same lagoon in chunky pixels, with puffy clouds and a checkered floor. Covers and text stay sharp. Y switches the look.',
+    'The glossy balls stay sharp, everything around them turns into pixels.',
+    'The cover stands in a pixel sea under a bright blue sky.',
+    'The red shark leaps through the P over a yellow and green checkered lagoon.',
+    'The pixels grow until the picture dissolves, then it comes back.'],
   ['09-seafloor', 'Seafloor',
     'Every Game is an underwater mountain. Each line is one hour you played.',
     'All 19 as mountains on one map, in a Nintendo and a Sony basin.',
@@ -75,7 +81,10 @@ const main = document.querySelector('main'), nav = document.querySelector('nav')
 PARTS.forEach(([pic, title, live], part) => {
   const s = document.createElement('section');
   s.id = pic + '-part';
-  const card = ([f, n, line]) => `<a href="${f}.html${live || (live === null ? '#details' : '')}" data-live="${live === null ? '' : f + '.html' + live}"><div class="shot"><img src="thumbs/${f}-${pic}.webp" alt="" loading="lazy"></div><h4><i>${+f.slice(0, 2)}</i>${n}</h4><p>${line}</p></a>`;
+  const card = ([f, n, line]) => {
+    const page = f.replace(/(\?|$)/, '.html$1'), at = page + (live ?? '#details');
+    return `<a href="${at}" data-live="${live === null ? '' : at}"><div class="shot"><img src="thumbs/${f.replace('?', '-')}-${pic}.webp" alt="" loading="lazy"></div><h4><i>${+f.slice(0, 2)}</i>${n}</h4><p>${line}</p></a>`;
+  };
   s.innerHTML = `<h2>${title}</h2><div class="grid">${DESIGNS.map((d) => card([d[0], d[1], d[2 + part]])).join('')}</div>`;
   main.append(s);
   nav.insertAdjacentHTML('beforeend', `<a href="#${s.id}">${title}</a>`);

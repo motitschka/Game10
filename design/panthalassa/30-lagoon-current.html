@@ -7,6 +7,8 @@
   Lagoon Current: White Current (28) and Lagoon (17) as one design. The ribbons ARE the lagoon: a current lifts sheets of
   clear water out of it and lets them flow through bright air. The wide front ribbon is a cut through deep water with fish
   and corals; the title stands on it. The red shark rides a ribbon to the next Shelf, leaps and dives. Systems are orbs in rings.
+  The pixel look (Y, or ?pixel in the address) shows the same scene in big cells with few shades, puffy clouds and a checkered lagoon
+  floor; covers, orbs and text stay sharp (a stencil marks them).
   Palette: air #FBFDFE / #CFE6F2, water #19C3CF / #0E8FB8 / #0672A6, deep #04304A, white, ink #0B2A3C; #5FD02A / #126B0B for Play only.
   Font: Familjen Grotesk (variable 400-700) alone. SDL3: ribbon mesh (vertex shader evaluates a B-spline), blurred shadow map,
   half-size mirror pass, water, glass and cut shaders that sample a copy of the scene, a lofted shark mesh; no ray marching.
@@ -112,7 +114,7 @@ class Spring {
 }
 
 // ---- GL ------------------------------------------------------------------------------------------
-const cv = $('#gl'), gl = cv.getContext('webgl2', { antialias: true, alpha: false, powerPreference: 'high-performance' });
+const cv = $('#gl'), gl = cv.getContext('webgl2', { antialias: true, alpha: false, stencil: true, powerPreference: 'high-performance' });
 const floatOK = gl.getExtension('EXT_color_buffer_float') && gl.getExtension('OES_texture_float_linear');
 const aniso = gl.getExtension('EXT_texture_filter_anisotropic');
 const HEAD = `#version 300 es
@@ -290,9 +292,15 @@ void main(){ if(vW.y<uClip) discard;
   c=mix(c,vec3(.985,1.,1.),clamp(foam,0.,1.));
   float f=smoothstep(12.,34.,distance(uEye,vW))*uFog; c=mix(c,air(),f); o=vec4(calmed(mix(c,vec3(1),uGlow)),1);}`));
 // bright air, mist on the horizon, one faint island
-const pAir = mk(FULL, FRAG + `float hill(float x,float c,float w){x=(x-c)/w;return exp(-x*x*x*x)*.5+exp(-x*x)*.5;}
+const pAir = mk(FULL, FRAG + `uniform float uPix; // the pixel look has a bluer sky with puffs and with clouds that are only an outline
+float puff(vec2 p,float s){p/=s; float d=length(p-vec2(-.62,-.06))-.36; d=min(d,length(p-vec2(-.18,.20))-.46); d=min(d,length(p-vec2(.36,.08))-.40); d=min(d,length(p-vec2(.74,-.10))-.27); d=max(min(d,max(abs(p.x)-.74,abs(p.y+.13)-.13)),-.26-p.y); return d*s;}
+float hill(float x,float c,float w){x=(x-c)/w;return exp(-x*x*x*x)*.5+exp(-x*x)*.5;}
 void main(){vec3 d=ray(),c=air(); float e=d.y; c=mix(c,vec3(.965,.99,.998),exp(-abs(e)*7.));
   c=mix(c,vec3(.60,.83,.93),smoothstep(.02,.45,e)*.30);
+  if(uPix>.5){ c=mix(vec3(.97,1.,1.),mix(vec3(.42,.88,1.),vec3(.13,.62,1.),smoothstep(.16,.46,e)),smoothstep(.0,.20,e)); float x=d.x-uEye.x*.02,m=uT*.004;
+    float w=min(min(puff(vec2(mod(x+m+.9,1.9)-.95+.42,e-.115),.13),puff(vec2(mod(x+m+.2,1.7)-.85,e-.17),.085)),puff(vec2(mod(x+m*1.4+.55,2.1)-1.05,e-.055),.07));
+    c=mix(c,mix(vec3(.80,.93,1.),vec3(1),smoothstep(-.012,-.03,w)),step(w,0.));
+    float l=min(puff(vec2(mod(x-m+.20,2.3)-1.15,e-.125),.19),puff(vec2(mod(x-m+1.72,2.3)-1.15,e-.10),.10)); c=mix(c,vec3(1),step(abs(l),.0036)); }
   float n=sin(d.x*310.)*.0011+sin(d.x*173.+1.)*.0014+sin(d.x*760.)*.0005;
   float h=.026*hill(d.x,-.425,.055)+.013*hill(d.x,-.335,.045)+n*step(-.5,d.x)*step(d.x,-.28);
   float is=smoothstep(h,h-.0016,e)*step(.0005,h)*smoothstep(-.52,-.47,d.x)*smoothstep(-.27,-.31,d.x)*step(-.002,e);
@@ -300,7 +308,7 @@ void main(){vec3 d=ray(),c=air(); float e=d.y; c=mix(c,vec3(.965,.99,.998),exp(-
 // the lagoon: ripples, a true mirror of the scene, sunlit sand below; rings around the feet of the slabs
 const pLag = samplers(mk(HEAD + `uniform mat4 uVP; uniform vec4 uBox; uniform float uY; out vec3 vW;
 void main(){vec2 p=vec2(gl_VertexID&1,gl_VertexID>>1);vW=vec3(mix(uBox.x,uBox.z,p.x),uY,mix(uBox.y,uBox.w,p.y));gl_Position=uVP*vec4(vW,1);}`, FRAG + `
-in vec3 vW; uniform vec4 uFeet[7]; uniform float uMirOn,uA; uniform sampler2D uMirT;
+in vec3 vW; uniform vec4 uFeet[7]; uniform float uMirOn,uA,uPix; uniform sampler2D uMirT;
 void main(){
   vec3 I=normalize(vW-uEye); float ds=distance(vW,uEye); vec2 p=vW.xz;
   vec2 s=(texture(uWave,p*.085+uT*vec2(.010,.006)).rg-.5)+(texture(uWave,p.yx*.23-uT*vec2(.013,.008)).rg-.5)*.55+(texture(uWave,p*.71+uT*vec2(.02,-.03)).rg-.5)*.22;
@@ -315,7 +323,8 @@ void main(){
   float dp=.34+1.5*smoothstep(-1.5,-15.,p.y); vec3 T=refract(I,n,.75); vec2 b=p+T.xz/max(-T.y,.25)*dp;
   float ca=texture(uCaus,b*.27).r*.75+texture(uCaus,b.yx*.13+.4).r*.45, sh=shade(vW);
   vec3 sand=vec3(.97,.955,.87)*(.74+.62*ca*sh)*(1.+.10*(texture(uWave,b*vec2(.55,1.4)).b-.5));
-  float pl=dp/max(-T.y,.3); vec3 tr=exp(-pl*vec3(1.75,.36,.25)*1.25);
+  if(uPix>.5){ vec2 q=floor((p+(b-p)*.30+s*.25)*.55); sand=mix(vec3(1.,.97,.50),vec3(.60,.90,.36),mod(q.x+q.y,2.))*(.86+.30*ca*sh); }
+  float pl=dp/max(-T.y,.3); vec3 tr=exp(-pl*vec3(1.75,.36,.25)*mix(1.25,.55,uPix));
   vec3 c=sand*tr+vec3(.05,.60,.73)*(1.-exp(-pl*.62)); c*=mix(vec3(.55,.76,.82),vec3(1.),sh);
   vec3 R=reflect(I,n); R.y=abs(R.y); vec3 re=sky(R);
   vec4 m=texture(uMirT,clamp(gl_FragCoord.xy/uRes+vec2(n.x*.055,-n.z*.10-abs(n.x)*.03)*min(1.,9./ds),.002,.998)); m.rgb/=max(m.a,.01); m.a*=uMirOn;
@@ -390,6 +399,13 @@ const pShkS = mk(SV, `#version 300 es
 precision highp float; out vec4 o; void main(){float z=gl_FragCoord.z,e=exp(30.*(z+.004));o=vec4(e,e*e,0,1);}`);
 const VQ = `#version 300 es
 out vec2 v; void main(){vec2 p=vec2((gl_VertexID<<1)&2,gl_VertexID&2);v=p;gl_Position=vec4(p*2.-1.,0,1);}`;
+// the pixel look: the finished picture again in big cells with few shades; what must stay sharp is marked in the stencil
+const pPix = samplers(mk(FULL, `#version 300 es
+precision highp float; uniform sampler2D uScene; uniform float uCell; out vec4 o;
+void main(){ vec2 s=vec2(textureSize(uScene,0)),c=floor(gl_FragCoord.xy/uCell),p=(c+.5)*uCell; float q=uCell*.22; vec3 a=vec3(0);
+  for(int i=0;i<4;i++) a+=texture(uScene,min(p+vec2(i&1,i>>1)*q*2.-q,s-.5)/s).rgb*.25;
+  a=clamp(mix(vec3(dot(a,vec3(.3,.59,.11))),a,1.32),0.,1.); a=mix(a,a*a*(3.-2.*a),.35);
+  ivec2 b=ivec2(c)&1; float d=(float(b.x*2+b.y*3-4*b.x*b.y)+.5)/4.-.5; o=vec4(floor(a*17.+.5+d*.7)/17.,1); }`));
 const pBlur = samplers(mk(FULL, `#version 300 es
 precision highp float; uniform highp sampler2D uTex; uniform vec2 uD; out vec4 o;
 void main(){vec2 u=gl_FragCoord.xy/float(textureSize(uTex,0).x); vec2 s=texture(uTex,u).rg*.2270270;
@@ -839,6 +855,7 @@ function act(a) {
   if (!ready) return;
   if (introT < INTRO && !PX.skipIntro) { endIntro(); return; }
   if (playT >= 0) return;
+  if (a === 'y') { pix = !pix; return; }
   if (a === 'l1' || a === 'r1') return go(home === 'home' ? 'systems' : 'home');
   if (view === 'details') {
     if (menu >= 0) { if (a === 'up' || a === 'down') { menu = clamp(menu + (a === 'up' ? -1 : 1), 0, 2); drawOpts(); } else if (a === 'a') optAct(); else if (a === 'b') { menu = -1; drawOpts(); } return; }
@@ -1001,6 +1018,7 @@ function resizeMirror() {
   gl.bindRenderbuffer(gl.RENDERBUFFER, mir.r); gl.renderbufferStorage(gl.RENDERBUFFER, gl.DEPTH_COMPONENT24, mir.w, mir.h); gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, mir.r); gl.bindFramebuffer(gl.FRAMEBUFFER, null);
 }
 addEventListener('resize', () => { resize(); resizeMirror(); });
+let pix = /[?&]pixel/.test(location.search); // the Y button changes the look
 const grab = () => { bind(2, scene); gl.copyTexSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 0, 0, cv.width, cv.height); };
 
 function endIntro() { introT = Math.max(introT, INTRO + .2); pods.length = 0; cutUp.to = 1; $('.logo').classList.remove('big', 'wait'); shelves.concat(sysL).forEach((l) => l.cards.forEach((c) => (c.b.to = 1))); RB.forEach((r) => (r.open.to = 1)); dim.to = 0; chrome(); }
@@ -1125,10 +1143,11 @@ function frame(dt) {
   gl.bindFramebuffer(gl.FRAMEBUFFER, null);
 
   // main pass: air, silk, lagoon
-  gl.viewport(0, 0, cv.width, cv.height); gl.clear(gl.DEPTH_BUFFER_BIT); gl.depthMask(false); put(pAir, G); tri(); gl.depthMask(true);
+  gl.viewport(0, 0, cv.width, cv.height); gl.clear(gl.DEPTH_BUFFER_BIT); gl.depthMask(false); put(pAir, { ...G, uPix: +pix }); tri(); gl.depthMask(true);
+  const keep = (on) => gl.stencilFunc(gl.ALWAYS, +on, 255); if (pix) { gl.enable(gl.STENCIL_TEST); gl.stencilOp(gl.KEEP, gl.KEEP, gl.REPLACE); gl.clear(gl.STENCIL_BUFFER_BIT); keep(0); }
   silk(G); blend(1); gl.bindVertexArray(none);
   const early = cutUp.x < .97, feet = new Float32Array(28); slabs.filter((p) => p.l.y === yn && p.x < 6).slice(-7).forEach((p, i) => feet.set([p.x, p.z, p.ry, p.a * clamp(1 - (p.y - p.l.y) * 3, 0, 1) * (1 - .45 * p.k)], i * 4)); if (wrapFoot) feet.set(wrapFoot, 20);
-  for (let k = -1; k < 4; k++) { const y = -k * LV; if (Math.abs(y - cam.y) > 13.5) continue; put(pLag, { ...G, uY: fl(y), uBox: [-190, -330, 190, early ? 6.2 : 2.25], uFeet: y === yn ? feet : new Float32Array(28), uMirOn: y === yn ? mirOn : 0, uA: 1 }); gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4); }
+  for (let k = -1; k < 4; k++) { const y = -k * LV; if (Math.abs(y - cam.y) > 13.5) continue; put(pLag, { ...G, uY: fl(y), uBox: [-190, -330, 190, early ? 6.2 : 2.25], uFeet: y === yn ? feet : new Float32Array(28), uMirOn: y === yn ? mirOn : 0, uA: 1, uPix: +pix }); gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4); }
   gl.depthMask(false);
   for (const p of slabs) if (p.dd < .5) { // contact and the cover's colours, thrown on the water through the glass
     bind(1, texOf.get(p.g && p.g.id)); gl.bindVertexArray(none); const a = p.a * (1 - p.dd * 2) * clamp(1 - (p.y - p.l.y) * 3, 0, 1), y = p.l.y + .004;
@@ -1137,9 +1156,9 @@ function frame(dt) {
   }
   gl.depthMask(true); blend(0);
   grab(); waters(G, 1, 1); blend(1);
-  let grabbed = false; for (const p of slabs) { const front = p.k < .5; if (front && !grabbed) { grab(); grabbed = true; } slab(G, p, front ? 1 : 0, p.k * Math.min(.05 + Math.abs(p.o) * .018, .16)); }
+  keep(1); let grabbed = false; for (const p of slabs) { const front = p.k < .5; if (front && !grabbed) { grab(); grabbed = true; } slab(G, p, front ? 1 : 0, p.k * Math.min(.05 + Math.abs(p.o) * .018, .16)); }
   if (ringPos.length) { if (!grabbed) grab(); rings_(G); }
-  blend(0); sharks(G);
+  keep(0); blend(0); sharks(G);
   // in front: the thin stream, the riser with the shark inside, the P of the opening
   grab(); waters(G, 2, 1); for (const u of riser) water(G, u, SEA[0], 1, { uSoft: .85 }); if (riseP) water(G, heroU, SEA[0], 1);
   if (wrap && playT < 1.5) { bind(1, texOf.get(star.g && star.g.id)); const [c0, c1, c2] = SILK[1]; put(pRib, { ...G, ...wrap, c0, c1, c2, uGlow: 0, uCov: 1, uFog: .6 }); draw(mRib); }
@@ -1149,7 +1168,7 @@ function frame(dt) {
   if (cutUp.x > .01) for (let k = -1; k < 4; k++) {
     const y = -k * LV; if (Math.abs(y - cam.y) > 6.5) continue; if (first) { grab(); first = false; } blend(1); if (early) gl.disable(gl.DEPTH_TEST);
     const g = { ...G, uCut: cutOf(y), uBot: y + bot }; put(pCut, { ...g, uA: 1, uDz: cutZ }); tri();
-    if (y === here && dd > .02 && star) { gl.depthRange(0, .965); slab(g, { ...star, a: star.a * smooth(.02, .3, dd) }, 0, 0, { uSea: 1 }); gl.depthRange(0, 1); }
+    if (y === here && dd > .02 && star) { gl.depthRange(0, .965); keep(1); slab(g, { ...star, a: star.a * smooth(.02, .3, dd) }, 0, 0, { uSea: 1 }); keep(0); gl.depthRange(0, 1); }
     gl.depthRange(0, .975); gl.depthMask(false); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA); gl.bindVertexArray(none);
     const spr = (o) => { put(pSpr, { ...g, ...o, uC: [o.uC[0], o.uC[1] + y, ZC + .02] }); gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4); }, up = 1.9 * (1 - clamp(cutUp.x, 0, 1));
     bind(6, tReef); const sway = { uRo: 0, uFl2: 0, uPh2: 0 };
@@ -1166,6 +1185,10 @@ function frame(dt) {
   if (playT > .5 && star) {
     const [x, y] = project(star.x, star.y + 1.6, star.z), r = cv.width / W, R = smooth(.5, 1.15, playT) + smooth(2.1, 2.8, playT);
     gl.disable(gl.DEPTH_TEST); bind(1, texOf.get(star.g.id)); put(pWash, { ...G, uC: [x * r, (H - y) * r], uR: R, uTw: playT, uDrops: smooth(1.0, 1.35, playT), uPx: U * r }); tri();
+  }
+  if (pix) { // starting a Game: the cells grow until the picture is gone, then come back
+    const cell = Math.max(2, Math.round(cv.height / 216)) * (playT > 0 ? 1 + Math.round(7 * smooth(.35, 1.1, playT) * (1 - smooth(1.9, 2.6, playT))) : 1);
+    grab(); blend(0); gl.disable(gl.DEPTH_TEST); gl.stencilFunc(playT > .35 && playT < 2.7 ? gl.ALWAYS : gl.EQUAL, 0, 255); put(pPix, { uCell: cell }); tri(); gl.disable(gl.STENCIL_TEST);
   }
   gl.disable(gl.BLEND);
 }
