@@ -1,8 +1,10 @@
 //! The screens, and which ones Panthalassa starts on (FR-CFG-1).
 
 pub mod artwork_picker;
+mod behind;
 mod carousel;
 pub mod confirm;
+mod console_page;
 pub mod controller_test;
 pub mod core_queue;
 pub mod details;
@@ -25,6 +27,8 @@ use crate::config::{Config, ConfigError};
 use crate::ctx::Ctx;
 use crate::ui::nav::{Entries, Nav};
 
+use behind::Behind;
+
 pub use carousel::Carousel;
 pub use controller_test::ControllerTest;
 pub use game_grid::GameGrid;
@@ -39,11 +43,15 @@ pub use stub::Stub;
 /// proposing `setup_root` as the Games Root.
 pub fn start(config: Result<Option<Config>, ConfigError>, setup_root: &Path, ctx: &Ctx) -> Nav {
     match config {
-        Ok(Some(_config)) => Nav::with_tabs(vec![
-            ("Home", Box::new(Home::new())),
-            ("Systems", Box::new(Carousel::new(&ctx.library))),
-        ])
-        .with_entries(entries()),
+        Ok(Some(_config)) => {
+            // Both are places in the same world.
+            let behind = Behind::default();
+            Nav::with_tabs(vec![
+                ("Home", Box::new(Home::new(behind.clone()))),
+                ("Systems", Box::new(Carousel::new(&ctx.library, behind))),
+            ])
+            .with_entries(entries())
+        }
         Ok(None) => Nav::single(Box::new(Setup::new(setup_root.to_path_buf()))),
         Err(e) => Nav::single(Box::new(NoConfig::unreadable(&e))),
     }

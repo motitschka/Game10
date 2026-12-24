@@ -83,19 +83,19 @@ Two people use Panthalassa:
 - The Details Page shows the release year when it is known.
 - *Covers FR-CAR-5, FR-ART-5, FR-DET-2*
 
-**US-50 Recognise each System.** As a player, I want each System shown with its own logo, so I find it at a glance.
-- Carousel cards and Console Page headers show the System's logo in its official colours.
+**US-50 Recognise each System.** As a player, I want each System to have a look of its own, so I find it at a glance.
+- Every System has an islet in its colour with something of its own on it, and its name in large letters when chosen.
 - *Covers FR-CAR-2, FR-CAR-3*
 
 **US-10 Browse a console.** As a player, I want to pick a console from a themed carousel and see all its games, so I can browse the way I think about my collection.
 - L1/R1 or the tabs switch between Home and Carousel.
-- All 19 Systems are listed in System Order: Nintendo first, then Sony, each by European release year, which is shown on each card.
-- The background colour changes as I move between Systems.
-- Selecting a System opens a grid of tall covers.
+- All 19 Systems are listed in System Order: Nintendo first, then Sony, each by European release year, which is shown under the chosen System's name.
+- The shark jumps from islet to islet as I move between Systems.
+- Selecting a System shows its Games as a row of covers; X shows them all in a grid.
 - *Covers FR-CAR-1, FR-CAR-2, FR-CAR-3*
 
 **US-11 Know where files go.** As a new player, I want consoles without games to tell me where to put files, so I can fill my library.
-- A System with no Games stays in its usual place in the Carousel, slightly dimmed.
+- A System with no Games stays in its usual place in the Carousel, with a pale thing on its islet.
 - Its Console Page shows the exact folder path.
 - *Covers FR-CAR-4*
 
@@ -113,8 +113,8 @@ Two people use Panthalassa:
 - *Covers FR-CAR-6, FR-CAR-7, FR-CAR-8*
 
 **US-39 Know when an emulator is missing.** As a player, I want to see which consoles need an emulator installed and how to fix it, so I'm never stuck pressing Play on something that can't start.
-- An External System without its Standalone Emulator is dimmed in the Carousel and shows a warning badge.
-- Its Console Page shows a notice naming the emulator, the `flatpak install` command with a copy button, and a Check again button.
+- An External System without its Standalone Emulator has a yellow notice in the Carousel, and its name tag beside its neighbour a warning.
+- Its Console Page names the emulator; X opens the grid with a notice, the `flatpak install` command with a copy button, and a Check again button.
 - After installing, Check again clears the notice without restarting Panthalassa.
 - Until then I can browse, favorite, rename and pick art, but Play is disabled.
 - A game's Details Page greys out Play and tells me which emulator is missing and where to find the install command.

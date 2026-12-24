@@ -129,6 +129,8 @@ pub enum Transition {
     None,
     Push(Box<dyn Screen>),
     Pop,
+    /// Switches to the first tab.
+    Home,
     /// Pops this screen and pushes another in its place.
     Replace(Box<dyn Screen>),
     Quit,
@@ -182,6 +184,8 @@ pub struct Nav {
     /// a screen opened, closed back to or switched to fades in.
     appear: Eased,
     shown: Option<usize>,
+    /// Whether that one has the Checker Bay look.
+    shown_bay: bool,
 }
 
 impl Nav {
@@ -200,6 +204,7 @@ impl Nav {
             active: 0,
             entries: None,
             appear: Eased::new(1.0),
+            shown_bay: false,
             shown: None,
         }
     }
@@ -258,14 +263,18 @@ impl Nav {
     }
 
     /// How far the base screen has faded in, 0 to 1, stepping its fade: a different base screen
-    /// than last time starts from 0. The first screen shown starts faded in.
+    /// than last time starts from 0. The first screen shown starts faded in, and so does one with the
+    /// Checker Bay look after another: the scene behind them goes on.
     pub fn base_appearance(&mut self, animate: bool) -> f32 {
         let i = self.base_index();
         let id = self.tabs[self.active].stack[i].as_ref() as *const dyn Screen as *const () as usize;
         if self.shown != Some(id) {
-            self.appear.jump(if self.shown.is_some() { 0.0 } else { 1.0 });
+            let bay = self.tabs[self.active].stack[i].bay().is_some();
+            let goes_on = self.shown.is_none() || (bay && self.shown_bay);
+            self.appear.jump(if goes_on { 1.0 } else { 0.0 });
             self.appear.set(1.0);
             self.shown = Some(id);
+            self.shown_bay = bay;
         }
         self.appear.step(animate, FADE_TAU)
     }
@@ -345,14 +354,15 @@ impl Nav {
     /// Hands `input` to the top screen and carries out its transition.
     fn apply(&mut self, input: Input, ctx: &mut Ctx) -> Flow {
         let transition = self.top().handle(input, ctx);
-        self.follow(transition)
+        self.follow(transition, ctx)
     }
 
-    fn follow(&mut self, transition: Transition) -> Flow {
+    fn follow(&mut self, transition: Transition, ctx: &Ctx) -> Flow {
         match transition {
             Transition::None => {}
             Transition::Push(screen) => self.push(screen),
             Transition::Pop => self.pop(),
+            Transition::Home => self.switch_to(0, ctx),
             Transition::Replace(screen) => {
                 self.pop();
                 self.push(screen);
@@ -376,7 +386,7 @@ impl Nav {
             screen.tick_covered(ctx);
         }
         let transition = self.top().tick(ctx);
-        self.follow(transition)
+        self.follow(transition, ctx)
     }
 
     fn switch_to(&mut self, tab: usize, ctx: &Ctx) {
@@ -605,6 +615,63 @@ mod tests {
             1,
             "a click outside the chrome reaches the screen"
         );
+    }
+
+    #[test]
+    fn a_screen_can_lead_to_the_first_tab() {
+        let log = Log::default();
+        let probe = |title, on_confirm| -> Box<dyn Screen> {
+            Box::new(Probe {
+                title,
+                log: Rc::clone(&log),
+                on_confirm,
+            })
+        };
+        let mut nav = Nav::with_tabs(vec![
+            ("Home", probe("home", || Transition::None)),
+            ("Systems", probe("systems", || Transition::Home)),
+        ]);
+        let mut ctx = Ctx::empty();
+        nav.handle(Input::Action(Action::NextTab), &Hits::default(), &mut ctx);
+        assert_eq!(nav.active_tab(), 1);
+        nav.handle(Input::Action(Action::Confirm), &Hits::default(), &mut ctx);
+        assert_eq!(nav.active_tab(), 0);
+    }
+
+    /// A screen with the Checker Bay look, or without.
+    struct Look(bool);
+
+    impl Screen for Look {
+        fn title(&self) -> &str {
+            "look"
+        }
+        fn handle(&mut self, _: Input, _: &mut Ctx) -> Transition {
+            Transition::None
+        }
+        fn draw(&mut self, _: &mut Gfx<'_>, _: &Ctx) {}
+        fn hints(&self) -> Vec<Hint> {
+            Vec::new()
+        }
+        fn bay(&self) -> Option<Palette> {
+            self.0.then(|| Palette::at(0.0))
+        }
+    }
+
+    /// The scene goes on behind them, so the shark's way from one to the other is in full view.
+    #[test]
+    fn screens_in_the_scene_follow_each_other_without_a_fade() {
+        let mut nav = Nav::with_tabs(vec![
+            ("Home", Box::new(Look(true)) as Box<dyn Screen>),
+            ("Systems", Box::new(Look(true))),
+        ]);
+        let mut ctx = Ctx::empty();
+        assert_eq!(nav.base_appearance(true), 1.0);
+        nav.handle(Input::Action(Action::NextTab), &Hits::default(), &mut ctx);
+        assert_eq!(nav.base_appearance(true), 1.0);
+        nav.push(Box::new(Look(false)));
+        assert!(nav.base_appearance(true) < 1.0, "out of the scene");
+        nav.pop();
+        assert!(nav.base_appearance(true) < 1.0, "back into it");
     }
 
     #[test]

@@ -5,6 +5,8 @@ uniform vec3 eye, sun, tile_a, tile_b, sea, haze, white, foam, things;
 uniform vec4 island; // where it is, and its radius
 uniform vec4 tint;
 uniform float time, edge, evening;
+uniform vec4 shores[SHORES]; // the islands in the water: where they are, and their radii
+uniform int shore_count;
 uniform float open_sea; // 1 = the water goes on to the horizon
 uniform float shadow;   // 1 = draws the shark's shadow
 
@@ -38,8 +40,16 @@ vec3 floor_tiles() {
 
 // A foam edge, a thin second line, then the sea's colour that runs out into the haze.
 vec3 water() {
-    vec2 q = at.xz - island.xz;
-    float e = length(q) - island.w;
+    vec2 q = vec2(0);
+    float e = 1e3; // how far it is to the nearest shore
+    for (int i = 0; i < shore_count; i++) {
+        vec2 k = at.xz - shores[i].xz;
+        float l = length(k) - shores[i].w;
+        if (l < e) {
+            e = l;
+            q = k;
+        }
+    }
     float w = .5 + .5 * sin(atan(q.y, q.x) * 9. + sin(time * .7) * 2.);
     vec3 c = mix(sea, mix(sea, white, .45), step(bayer(gl_FragCoord.xy) * .98, smoothstep(.4, 2.4, e)));
     c = mix(c, haze, smoothstep(1.8, open_sea > .5 ? 9. : 4., e));
@@ -68,6 +78,8 @@ void main() {
         o = vec4(mix(water(), haze, away), .84);
         return;
     } else if (mat == 4) {
+        // Dissolves in the distance, where there is only sky behind it.
+        if (away > bayer(gl_FragCoord.xy)) discard;
         float k = floor(atan(at.x - island.x, at.z - island.z) * island.w * 5.);
         float y = fract(at.y * .16 + time * (.5 + .4 * hash(vec2(k, 1.))) + hash(vec2(k, 2.)));
         c = mix(sea, white, y < .55 ? .82 : .62);

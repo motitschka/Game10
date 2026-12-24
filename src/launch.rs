@@ -572,7 +572,7 @@ mod tests {
         ctx.library.sync_system("wiiu", &[found], 0).unwrap();
         let game = ctx.library.system_games("wiiu", SortOrder::AZ).unwrap().remove(0);
         let nav = Nav::with_tabs(vec![
-            ("Home", Box::new(Home::new())),
+            ("Home", Box::new(Home::default())),
             ("Consoles", Box::new(Stub::new("Consoles"))),
         ]);
         let mut launcher = Launcher::new(Box::new(Shell(script)), dir.path().join("data/logs"));

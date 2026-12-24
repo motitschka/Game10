@@ -30,7 +30,8 @@ use sdl3::video::{Window, WindowContext};
 use super::build::Corner;
 use super::math::*;
 use super::models::{Models, Part};
-use super::{FOCAL, Frame, Island, POOL, WATER, island_radius, paint};
+use super::world::WATER;
+use super::{FOCAL, Frame, Island, POOL, SHORES, paint};
 use crate::libretro::{ProcAddress, gl_functions};
 
 /// The height of the small picture, about: the window's height is a whole number of times this.
@@ -240,7 +241,7 @@ fn info_log(read: impl FnOnce(c_int, *mut c_int, *mut c_char)) -> String {
 impl Gl {
     fn program(&self, name: &str, vertex: &str, fragment: &str) -> Result<Program, String> {
         let head = format!(
-            "{}const float NEAR = {NEAR:?}, FAR = {FAR:?};\n",
+            "{}const float NEAR = {NEAR:?}, FAR = {FAR:?};\nconst int SHORES = {SHORES};\n",
             include_str!("shaders/common.glsl")
         );
         // SAFETY: the scene's context is current, as for every method here; the strings end in
@@ -366,6 +367,11 @@ impl Uniform for [f32; 4] {
 impl Uniform for &[V3] {
     fn set(self, gl: &Gl, place: c_int) {
         unsafe { (gl.uniform_3fv)(place, self.len() as c_int, self.as_ptr().cast()) };
+    }
+}
+impl Uniform for &[[f32; 4]] {
+    fn set(self, gl: &Gl, place: c_int) {
+        unsafe { (gl.uniform_4fv)(place, self.len() as c_int, self.as_ptr().cast()) };
     }
 }
 impl Uniform for &M4 {
@@ -660,8 +666,7 @@ impl<'tc> Stage<'tc> {
         gl.set(sky, c"volcanoes", paint::VOLCANOES.as_slice());
         gl.set(sky, c"time", frame.time);
         gl.set(sky, c"evening", frame.evening);
-        // The names of the Shelves are on the left of Home.
-        gl.set(sky, c"words", 0.185);
+        gl.set(sky, c"words", frame.words);
         unsafe { (gl.draw_arrays)(TRIANGLES, 0, 3) };
 
         unsafe {
@@ -708,13 +713,13 @@ impl<'tc> Stage<'tc> {
         }
         gl.set(world, c"tint", [0.0; 4]);
         gl.set(world, c"edge", 0.0);
-        for island in &frame.islands {
-            let [x, y, z] = island.at;
-            let radius = if island.last { 110.0 } else { POOL };
-            gl.set(world, c"island", [x, y, z, island_radius()]);
-            gl.set(world, c"open_sea", if island.last { 1.0 } else { 0.0 });
-            gl.set(world, c"sea", island.tones[5]);
-            self.put(Part::Water, &mul(&shift(x, y - WATER, z), &scale(radius)));
+        for water in &frame.waters {
+            let count = water.shores.len().min(SHORES);
+            gl.set(world, c"shores", &water.shores[..count]);
+            gl.set(world, c"shore_count", count as c_int);
+            gl.set(world, c"open_sea", if water.open { 1.0 } else { 0.0 });
+            gl.set(world, c"sea", water.colour);
+            self.put(Part::Water, &mul(&shift_to(water.at), &scale(water.radius)));
         }
         unsafe { (gl.disable)(BLEND) };
     }
@@ -722,13 +727,13 @@ impl<'tc> Stage<'tc> {
     fn draw_island(&self, island: &Island) {
         let (gl, world) = (&self.gl, &self.world);
         let [x, y, z] = island.at;
-        let r = island_radius();
+        let r = island.radius;
         gl.set(world, c"island", [x, y, z, r]);
         gl.set(world, c"tile_a", island.tones[3]);
         gl.set(world, c"tile_b", island.tones[4]);
         gl.set(world, c"sea", island.tones[5]);
         self.put(Part::Island, &mul(&shift_to(island.at), &stretch(r, 1.0, r)));
-        if !island.last {
+        if island.fall {
             gl.set(world, c"island", [x, y - WATER, z, POOL]);
             let fall = mul(&shift(x, y - 0.5, z), &stretch(POOL - 0.1, 12.0, POOL - 0.1));
             self.put(Part::Waterfall, &fall);
@@ -738,7 +743,10 @@ impl<'tc> Stage<'tc> {
     /// The shark's shadow, darkening each pixel once.
     fn draw_shadow(&self, frame: &Frame) {
         let (gl, world) = (&self.gl, &self.world);
-        let [x, y, z] = frame.shadow.island;
+        let Some(shadow) = &frame.shadow else {
+            return;
+        };
+        let [x, y, z] = shadow.island;
         // SAFETY: the scene's context is current and these take plain numbers.
         unsafe {
             (gl.enable)(BLEND);
@@ -749,10 +757,10 @@ impl<'tc> Stage<'tc> {
             (gl.depth_mask)(0);
         }
         gl.set(world, c"shadow", 1.0);
-        gl.set(world, c"island", [x, y, z, island_radius()]);
-        gl.set(world, c"tile_b", frame.shadow.colour);
+        gl.set(world, c"island", [x, y, z, shadow.radius]);
+        gl.set(world, c"tile_b", shadow.colour);
         for draw in &frame.list.draws[..frame.shark] {
-            self.put(draw.part, &mul(&frame.shadow.flat, &draw.at));
+            self.put(draw.part, &mul(&shadow.flat, &draw.at));
         }
         gl.set(world, c"shadow", 0.0);
         unsafe {

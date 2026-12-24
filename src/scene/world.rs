@@ -4,6 +4,7 @@
 use super::math::*;
 use super::models::{Part, WHITE, rgb};
 use super::{DrawList, TINTLESS};
+use crate::systems::SYSTEMS;
 
 /// The radius of a Shelf's island.
 pub const ISLAND: f32 = 3.3;
@@ -27,6 +28,27 @@ pub fn island(shelf: usize) -> Place {
     Place {
         at: [i * 9.0, i * -4.0, i * 12.0],
         yaw: 0.0,
+    }
+}
+
+/// The radius of a System's islet, and of the ring they stand in.
+pub const ISLET: f32 = 1.75;
+const RING: f32 = 14.2;
+/// How far under an island's floor the water is.
+pub const WATER: f32 = 0.45;
+
+/// The middle of the ring of islets, on the open sea round the last of the `shelves` islands.
+pub fn ring(shelves: usize) -> V3 {
+    let last = island(shelves.max(1) - 1).at;
+    add(last, [-61.0, -WATER, 26.0], 1.0)
+}
+
+/// Where the islet of the `system`-th System is. It faces out of the ring.
+pub fn islet(system: usize, shelves: usize) -> Place {
+    let yaw = system as f32 / SYSTEMS.len() as f32 * std::f32::consts::TAU;
+    Place {
+        at: add(ring(shelves), [yaw.sin() * RING, WATER, yaw.cos() * RING], 1.0),
+        yaw,
     }
 }
 
@@ -63,6 +85,24 @@ const EVENING: [Tones; 4] = colours([
 pub fn tones(shelf: usize, evening: f32) -> Tones {
     let i = shelf % DAY.len();
     std::array::from_fn(|k| mix(DAY[i][k], EVENING[i][k], evening))
+}
+
+/// The sky over the Systems and their sea; the islets have their own floors.
+const SYSTEMS_DAY: [u32; 6] = [0x35b4ff, 0xa4e6ff, 0xffffff, 0xffffff, 0xffffff, 0x35d3e0];
+const SYSTEMS_EVENING: [u32; 6] = [0x0c1440, 0x1f3a94, 0x4660a8, 0xffffff, 0xffffff, 0x1c59a6];
+
+/// The colours round the islet of the `system`-th System.
+pub fn islet_tones(system: usize, evening: f32) -> Tones {
+    let mut tones: Tones =
+        std::array::from_fn(|k| mix(rgb(SYSTEMS_DAY[k]), rgb(SYSTEMS_EVENING[k]), evening));
+    let c = rgb(SYSTEMS[system % SYSTEMS.len()].colour);
+    let night = [
+        mix(mix(c, [0.5, 0.55, 0.95], 0.5), WHITE, 0.25),
+        mix(c, [0.08, 0.10, 0.34], 0.45),
+    ];
+    tones[3] = mix(mix(c, WHITE, 0.82), night[0], evening);
+    tones[4] = mix(mix(c, WHITE, 0.3), night[1], evening);
+    tones
 }
 
 /// The colours that follow from an island's tones and the hour, as the sky and world shaders take
@@ -150,9 +190,26 @@ pub fn draw_island_life(list: &mut DrawList, shelf: usize, last: bool, grown: f3
         turn_y(1.15 + (t * 0.21 + 1.6).sin() * 0.3),
         scale(0.95),
     ]);
-    let t = t + i * 2.0;
+    draw_swimmer(list, swim, t + i * 2.0);
+}
+
+/// The swimmers that go round in the middle of the ring of islets.
+pub fn draw_ring_life(list: &mut DrawList, shelves: usize, t: f32) {
+    let [x, y, z] = ring(shelves);
+    for (k, size, far) in [(0.0, 1.05, 7.4), (2.4, 0.72, 8.6), (4.4, 0.85, 6.2)] {
+        let a = t * 0.07 + k;
+        let swim = mm([
+            shift(x + a.sin() * far, y - 0.1, z + a.cos() * far),
+            turn_y(a + 1.571),
+            scale(size),
+        ]);
+        draw_swimmer(list, swim, t + k * 3.0);
+    }
+}
+
+fn draw_swimmer(list: &mut DrawList, at: M4, t: f32) {
     let body = mm([
-        swim,
+        at,
         shift(0.0, (t * 0.9).sin() * 0.07, 0.0),
         turn_x((t * 0.9 + 1.0).sin() * 0.04),
     ]);

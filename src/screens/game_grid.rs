@@ -114,8 +114,58 @@ const RESORT_GAP: Duration = Duration::from_secs(1);
 
 /// Whether `order` sorts by Release Date, so a grid in it asks SteamGridDB for the missing ones
 /// (FR-ART-5).
-fn is_release(order: SortOrder) -> bool {
+pub fn is_release(order: SortOrder) -> bool {
     matches!(order, SortOrder::NewestRelease | SortOrder::OldestRelease)
+}
+
+/// The Release Dates of a list of Games in a release order: asking for the missing ones, and when to
+/// sort the Games again because some arrived.
+#[derive(Default)]
+pub struct Dating {
+    /// `Artwork::dates_stored` when the Games were loaded.
+    seen: u64,
+    /// When the Games were last re-sorted for Release Dates that arrived, to do it at most once
+    /// every [`RESORT_GAP`].
+    pub resorted: Option<Instant>,
+    /// The `Artwork::release_order_shown` round in which the Release Dates were last asked for: in
+    /// another, they are asked for again.
+    round: Option<u64>,
+    /// The Games whose Release Dates were not stored when they were last asked for, by library id,
+    /// for "Getting release dates… n of N" (FR-ART-5); N is `total`.
+    ids: HashSet<i64>,
+    total: usize,
+}
+
+impl Dating {
+    /// The Games were loaded from the library just now.
+    pub fn loaded(&mut self, ctx: &Ctx) {
+        self.seen = ctx.artwork.dates_stored();
+    }
+
+    /// Asks for the missing Release Dates again at the next [`Dating::keep`].
+    pub fn ask_again(&mut self) {
+        self.round = None;
+    }
+
+    /// Keeps the Release Dates of `games` coming while they are drawn in a release order: tells
+    /// Artwork every frame (`now` is the current time), and asks for them again once Artwork dropped
+    /// them unasked (no release order showed for a while, or another list asked) or was replaced (an
+    /// API key entered in Settings).
+    pub fn keep(&mut self, ctx: &Ctx, games: &[GameRow], now: Instant) {
+        if self.round != Some(ctx.artwork.release_order_shown(now)) {
+            ctx.artwork.ask_release_dates(&ctx.library, games);
+            self.ids = games.iter().map(|g| g.id).collect();
+            self.total = ctx.artwork.dates_waiting(&self.ids);
+            // Asking may have dropped another list's Release Dates, which starts a new round.
+            self.round = Some(ctx.artwork.release_order_shown(now));
+        }
+    }
+
+    /// Whether to sort the Games again.
+    pub fn is_due(&self, ctx: &Ctx, now: Instant) -> bool {
+        let rested = self.resorted.is_none_or(|at| now >= at + RESORT_GAP);
+        rested && ctx.artwork.dates_stored() != self.seen
+    }
 }
 
 /// Where focus goes from the notice or the grid combined (US-39): Left/Right move between the
@@ -264,19 +314,7 @@ pub struct GameGrid {
     notice_hits: Option<(Rect, Rect)>,
     /// Transient feedback on a notice button after it's pressed, and until when (US-39).
     feedback: Option<(NoticeFocus, &'static str, Instant)>,
-    /// `Artwork::dates_stored` when the Games were loaded: a change re-sorts a grid in a release
-    /// order.
-    dates_seen: u64,
-    /// When the Games were last re-sorted for Release Dates that arrived, to do it at most once
-    /// every [`RESORT_GAP`].
-    resorted: Option<Instant>,
-    /// The `Artwork::release_order_shown` round in which this grid last asked for its Games'
-    /// Release Dates: in another, it asks again.
-    dating_round: Option<u64>,
-    /// This grid's Games whose Release Dates were not stored when it last asked for them, by
-    /// library id, for "Getting release dates… n of N" (FR-ART-5); N is `dating_total`.
-    dating_ids: HashSet<i64>,
-    dating_total: usize,
+    dating: Dating,
     /// The list of orders, while open: which row has focus (an index into `SortOrder::ALL`).
     sort_list: Option<usize>,
     /// Where the list's rows were last drawn, for the mouse.
@@ -306,11 +344,7 @@ impl GameGrid {
             notice_focus: None,
             notice_hits: None,
             feedback: None,
-            dates_seen: 0,
-            resorted: None,
-            dating_round: None,
-            dating_ids: HashSet::new(),
-            dating_total: 0,
+            dating: Dating::default(),
             sort_list: None,
             list_hits: Vec::new(),
         }
@@ -369,24 +403,14 @@ impl GameGrid {
     /// Release Date is missing (FR-ART-5), which the player's choice of that order allows.
     fn reload(&mut self, ctx: &Ctx) {
         self.load(ctx);
-        self.dating_round = None;
+        self.dating.ask_again();
         self.keep_dating(ctx, Instant::now());
     }
 
-    /// In a release order, keeps this grid's Release Dates coming while it is drawn (FR-ART-5):
-    /// tells Artwork every frame (`now` is the current time), and asks for them again once Artwork
-    /// dropped them unasked (no grid in a release order showed for a while, or another grid asked)
-    /// or was replaced (an API key entered in Settings).
+    /// In a release order, keeps this grid's Release Dates coming while it is drawn (FR-ART-5).
     fn keep_dating(&mut self, ctx: &Ctx, now: Instant) {
-        if !self.is_sortable() || !is_release(self.sort_order) {
-            return;
-        }
-        if self.dating_round != Some(ctx.artwork.release_order_shown(now)) {
-            ctx.artwork.ask_release_dates(&ctx.library, &self.games);
-            self.dating_ids = self.games.iter().map(|g| g.id).collect();
-            self.dating_total = ctx.artwork.dates_waiting(&self.dating_ids);
-            // Asking may have dropped another grid's Release Dates, which starts a new round.
-            self.dating_round = Some(ctx.artwork.release_order_shown(now));
+        if self.is_sortable() && is_release(self.sort_order) {
+            self.dating.keep(ctx, &self.games, now);
         }
     }
 
@@ -408,7 +432,7 @@ impl GameGrid {
             self.list_hits.clear();
         }
         self.revision = Some(ctx.revision);
-        self.dates_seen = ctx.artwork.dates_stored();
+        self.dating.loaded(ctx);
         // The previous frame's hit rects may point at Games that moved or went: drop them until the
         // next draw.
         self.hits.clear();
@@ -427,18 +451,13 @@ impl GameGrid {
     /// [`RESORT_GAP`] (`now` is the current time), keeping focus on the same Game, and keeping it in
     /// view only if it was: the player may have scrolled away from it.
     fn resort_if_dated(&mut self, ctx: &Ctx, now: Instant) {
-        let due = self.resorted.is_none_or(|at| now >= at + RESORT_GAP);
-        if self.is_sortable()
-            && is_release(self.sort_order)
-            && ctx.artwork.dates_stored() != self.dates_seen
-            && due
-        {
+        if self.is_sortable() && is_release(self.sort_order) && self.dating.is_due(ctx, now) {
             let (in_view, before) = (self.focus_in_view(), self.scroll);
             self.load(ctx);
             if !in_view {
                 self.scroll = scroll::clamp(before, self.content_h(), bottom() - self.top_y());
             }
-            self.resorted = Some(now);
+            self.dating.resorted = Some(now);
         }
     }
 
@@ -610,9 +629,9 @@ impl GameGrid {
         if !ctx.artwork.online() {
             return Some(STOPPED_NOTE.to_owned());
         }
-        let waiting = ctx.artwork.dates_waiting(&self.dating_ids);
+        let waiting = ctx.artwork.dates_waiting(&self.dating.ids);
         (waiting > 0).then(|| {
-            let total = self.dating_total.max(waiting);
+            let total = self.dating.total.max(waiting);
             format!("Getting release dates… {} of {total}", total - waiting)
         })
     }
@@ -2108,9 +2127,9 @@ mod tests {
             let scrolled = grid.scroll;
             assert!(scrolled > 0.0 && !grid.focus_in_view());
 
-            grid.dates_seen += 1; // as if a Release Date arrived
+            grid.dating.seen += 1; // as if a Release Date arrived
             grid.resort_if_dated(&ctx, Instant::now());
-            assert!(grid.resorted.is_some(), "re-sorted");
+            assert!(grid.dating.resorted.is_some(), "re-sorted");
             assert_eq!(grid.scroll, scrolled);
         }
 
@@ -2124,7 +2143,7 @@ mod tests {
                 ctx.library.set_release_date(game.id, Some(i as i64)).unwrap();
             }
 
-            grid.dates_seen += 1; // as if a Release Date arrived
+            grid.dating.seen += 1; // as if a Release Date arrived
             grid.resort_if_dated(&ctx, Instant::now());
             assert_eq!(grid.focus, 49);
             assert!(grid.focus_in_view());

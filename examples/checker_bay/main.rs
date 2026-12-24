@@ -3,8 +3,9 @@
 //!
 //!     cargo run --release --example checker_bay
 //!
-//! Up and down change the Shelf, left and right the Game, N switches between day and evening, R is
-//! Reduced motion, F11 fullscreen, Esc quits. A controller's D-pad works too.
+//! Up and down change the Shelf, left and right the Game or the System. Tab goes to the Systems and
+//! back, Return opens the chosen one and Backspace closes it. N switches between day and evening, R is
+//! Reduced motion, F11 fullscreen, Esc quits. A controller works too.
 //!
 //!     cargo run --example checker_bay -- --shot out.bmp --size 1280x720 day wait:2.5 down wait:0.3
 //!
@@ -15,6 +16,7 @@ use std::time::{Duration, Instant};
 
 use panthalassa::scene::Scene;
 use panthalassa::scene::gpu::Stage;
+use panthalassa::systems::SYSTEMS;
 use panthalassa::ui::gfx::Gfx;
 use panthalassa::ui::text::Fonts;
 use sdl3::event::Event;
@@ -76,22 +78,75 @@ fn options() -> Result<Options, String> {
     Ok(options)
 }
 
-fn act(scene: &mut Scene, still: &mut bool, action: &str) -> Result<(), String> {
-    match action {
-        "up" => scene.shelf_by(-1),
-        "down" => scene.shelf_by(1),
-        "left" => scene.move_by(-1),
-        "right" => scene.move_by(1),
-        "day" => scene.set_evening(false),
-        "evening" => scene.set_evening(true),
-        "light" => scene.set_evening(!scene.is_evening()),
-        "still" => {
-            *still = !*still;
-            scene.set_still(*still);
+/// What is shown.
+#[derive(Clone, Copy, PartialEq)]
+enum Page {
+    Home,
+    Systems,
+    /// A System's Games, with this one chosen.
+    Console(usize),
+}
+
+struct Demo {
+    scene: Scene,
+    shelves: Vec<Vec<u64>>,
+    still: bool,
+    page: Page,
+}
+
+impl Demo {
+    fn act(&mut self, action: &str) -> Result<(), String> {
+        let scene = &mut self.scene;
+        let by = match action {
+            "left" | "up" => -1,
+            _ => 1,
+        };
+        match action {
+            "up" | "down" if self.page == Page::Home => scene.shelf_by(by),
+            "up" | "down" => scene.stumble(),
+            "left" | "right" => match self.page {
+                Page::Home => scene.move_by(by),
+                Page::Systems => {
+                    let count = SYSTEMS.len() as i32;
+                    let to = (scene.system() as i32 + by).rem_euclid(count);
+                    scene.show_systems(to as usize);
+                }
+                Page::Console(game) => {
+                    let game = game.saturating_add_signed(by as isize);
+                    self.page = Page::Console(game.min(self.shelves[0].len() - 1));
+                }
+            },
+            "systems" if self.page == Page::Home => self.page = Page::Systems,
+            "systems" => self.page = Page::Home,
+            "open" if self.page == Page::Systems => self.page = Page::Console(0),
+            "back" => {
+                self.page = match self.page {
+                    Page::Console(_) => Page::Systems,
+                    _ => Page::Home,
+                };
+            }
+            "open" => {}
+            "day" => scene.set_evening(false),
+            "evening" => scene.set_evening(true),
+            "light" => scene.set_evening(!scene.is_evening()),
+            "still" => {
+                self.still = !self.still;
+                scene.set_still(self.still);
+            }
+            _ => return Err(format!("unknown step {action}")),
         }
-        _ => return Err(format!("unknown step {action}")),
+        let scene = &mut self.scene;
+        match self.page {
+            Page::Home => {
+                let mut chosen = vec![0; self.shelves.len()];
+                chosen[scene.shelf()] = scene.chosen();
+                scene.show(&self.shelves, scene.shelf(), &chosen);
+            }
+            Page::Systems => scene.show_systems(scene.system()),
+            Page::Console(game) => scene.show_console(scene.system(), &self.shelves[0], game),
+        }
+        Ok(())
     }
-    Ok(())
 }
 
 fn main() -> Result<(), String> {
@@ -122,15 +177,19 @@ fn main() -> Result<(), String> {
     }
     let number = |name: &str| COVERS.iter().position(|(n, _)| *n == name).map(|i| i as u64);
     let shelves = SHELVES.map(|s| s.split(' ').filter_map(number).collect());
-    let mut still = false;
-    let mut scene = Scene::new(shelves.to_vec(), false, still);
+    let mut demo = Demo {
+        scene: Scene::new(shelves.to_vec(), false, false),
+        shelves: shelves.to_vec(),
+        still: false,
+        page: Page::Home,
+    };
 
     if options.time {
         const PICTURES: u32 = 300;
         let (w, h) = gfx.window_size();
         let start = Instant::now();
         for _ in 0..PICTURES {
-            let frame = scene.step(STEP);
+            let frame = demo.scene.step(STEP);
             gfx.draw_backdrop(stage.draw(&frame, w as u32, h as u32)?);
             gfx.present();
         }
@@ -138,16 +197,16 @@ fn main() -> Result<(), String> {
         return Ok(());
     }
     if let Some(out) = options.shot {
-        let mut frame = scene.step(STEP);
+        let mut frame = demo.scene.step(STEP);
         for step in &options.steps {
             match step.strip_prefix("wait:") {
                 Some(seconds) => {
                     let seconds: f32 = seconds.parse().map_err(|_| format!("bad step {step}"))?;
                     for _ in 0..(seconds / STEP).round() as u32 {
-                        frame = scene.step(STEP);
+                        frame = demo.scene.step(STEP);
                     }
                 }
-                None => act(&mut scene, &mut still, step)?,
+                None => demo.act(step)?,
             }
         }
         let (w, h) = gfx.window_size();
@@ -178,6 +237,9 @@ fn main() -> Result<(), String> {
                     Keycode::Down => "down",
                     Keycode::Left => "left",
                     Keycode::Right => "right",
+                    Keycode::Tab => "systems",
+                    Keycode::Return => "open",
+                    Keycode::Backspace => "back",
                     Keycode::N => "light",
                     Keycode::R => "still",
                     _ => continue,
@@ -192,18 +254,21 @@ fn main() -> Result<(), String> {
                     Button::DPadLeft => "left",
                     Button::DPadRight => "right",
                     Button::North => "light",
+                    Button::LeftShoulder | Button::RightShoulder => "systems",
+                    Button::East => "open",
+                    Button::South => "back",
                     _ => continue,
                 },
                 _ => continue,
             };
-            act(&mut scene, &mut still, action)?;
+            demo.act(action)?;
         }
         // No longer than a tenth of a second at once, should the window have been held up.
         let dt = start.duration_since(last).as_secs_f32().min(0.1);
         last = start;
         gfx.fit();
         let (w, h) = gfx.window_size();
-        let frame = scene.step(dt);
+        let frame = demo.scene.step(dt);
         gfx.draw_backdrop(stage.draw(&frame, w as u32, h as u32)?);
         gfx.present();
         if !vsync {

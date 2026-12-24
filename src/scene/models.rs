@@ -5,6 +5,8 @@ use std::ops::Range;
 
 use super::build::{Builder, Corner, Material, circle};
 use super::math::*;
+use super::relics::RELICS;
+use crate::systems::SYSTEMS;
 
 /// A colour from 0xRRGGBB.
 pub const fn rgb(c: u32) -> V3 {
@@ -21,23 +23,23 @@ const DEEP: V3 = rgb(0xb8121f);
 const STRIPE: V3 = rgb(0x9c0f22);
 const BELLY: V3 = rgb(0xfff1e4);
 const CREAM: V3 = rgb(0xffd9b8);
-const INK: V3 = rgb(0x0b2350);
+pub const INK: V3 = rgb(0x0b2350);
 const MOUTH: V3 = rgb(0x5d0b22);
 const TONGUE: V3 = rgb(0xff7d8c);
 const CYAN: V3 = rgb(0x22c3ee);
-const YELLOW: V3 = rgb(0xffd21f);
+pub const YELLOW: V3 = rgb(0xffd21f);
 const AMBER: V3 = rgb(0xf2a900);
-const LIME: V3 = rgb(0xb7f03c);
+pub const LIME: V3 = rgb(0xb7f03c);
 const LCD: V3 = rgb(0x9be36a);
-const WOOD: V3 = rgb(0xb8743a);
-const DARK: V3 = rgb(0x7c4a22);
+pub const WOOD: V3 = rgb(0xb8743a);
+pub const DARK: V3 = rgb(0x7c4a22);
 const GREEN: V3 = rgb(0x38b85a);
 const LEAF: V3 = rgb(0x7fdc4a);
 const BRASS: V3 = rgb(0xd99a2b);
-const BONE: V3 = rgb(0xfff3d6);
-const BONE2: V3 = rgb(0xdcc394);
-const STONE: V3 = rgb(0x9b93b8);
-const LAVA: V3 = rgb(0xff7a1f);
+pub const BONE: V3 = rgb(0xfff3d6);
+pub const BONE2: V3 = rgb(0xdcc394);
+pub const STONE: V3 = rgb(0x9b93b8);
+pub const LAVA: V3 = rgb(0xff7a1f);
 const CORD: V3 = rgb(0x7a4a2a);
 const FLIER: V3 = rgb(0x4b3f8f);
 const FLIER2: V3 = rgb(0x8f7fd6);
@@ -48,10 +50,23 @@ macro_rules! parts {
     ($($part:ident = $build:expr;)*) => {
         /// A model, or a part of one that moves on its own.
         #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-        pub enum Part { $($part),* }
+        pub enum Part {
+            $($part,)*
+            /// What stands on the islet of the System with this number in System Order.
+            Relic(usize),
+        }
 
         impl Part {
             const BUILD: &[fn(&mut Builder)] = &[$($build),*];
+
+            /// Its place in [`Models`].
+            fn number(self) -> usize {
+                enum Number { $($part),* }
+                match self {
+                    $(Part::$part => Number::$part as usize,)*
+                    Part::Relic(i) => Part::BUILD.len() + i,
+                }
+            }
         }
     };
 }
@@ -82,15 +97,15 @@ parts! {
     HandheldTop = handheld_top;
     HandheldBottom = handheld_bottom;
     Signal = signal;
-    Fern = |b| fern(b, 1.0);
+    Fern = |b| fern(b, 1.0, GREEN, LEAF);
     Cycad = cycad;
     Reeds = |b| {
         for (x, z, n) in [(0.0, 0.0, 5), (0.3, 0.16, 3), (-0.24, 0.22, 4)] {
-            reed(b, x, z, n);
+            reed(b, x, z, n, GREEN, LEAF);
         }
     };
     Rock = rock;
-    Trilobite = trilobite;
+    Trilobite = |b| trilobite(b, WOOD, BRASS);
     Flier = flier;
     Wing = |b| {
         b.face(&[[0.0, 0.0, 0.22], [0.95, 0.03, 0.34], [0.95, 0.0, -0.16], [0.0, 0.0, -0.3]], &FLIER2);
@@ -123,23 +138,30 @@ pub struct Models {
 
 impl Models {
     pub fn build() -> Models {
-        let mut corners = Vec::new();
-        let ranges = Part::BUILD
-            .iter()
-            .map(|build| {
-                let mut b = Builder::default();
-                build(&mut b);
-                let start = corners.len();
-                corners.extend(b.corners);
-                start..corners.len()
-            })
-            .collect();
-        Models { corners, ranges }
+        let mut models = Models {
+            corners: Vec::new(),
+            ranges: Vec::new(),
+        };
+        for build in Part::BUILD {
+            models.add(build);
+        }
+        for (build, system) in RELICS.iter().zip(&SYSTEMS) {
+            models.add(|b| build(b, rgb(system.colour)));
+        }
+        models
+    }
+
+    fn add(&mut self, build: impl FnOnce(&mut Builder)) {
+        let mut b = Builder::default();
+        build(&mut b);
+        let start = self.corners.len();
+        self.corners.extend(b.corners);
+        self.ranges.push(start..self.corners.len());
     }
 
     /// The corners of `part` in the list.
     pub fn range(&self, part: Part) -> Range<usize> {
-        self.ranges[part as usize].clone()
+        self.ranges[part.number()].clone()
     }
 }
 
@@ -545,7 +567,7 @@ fn signal(b: &mut Builder) {
 // ---- the old sea and its animals ----
 
 /// Nine fronds that bend down, each with leaflets on both sides of its rib.
-fn fern(b: &mut Builder, size: f32) {
+pub fn fern(b: &mut Builder, size: f32, dark: V3, light: V3) {
     const RIB: [[f32; 2]; 5] = [[0.05, 0.0], [0.3, 0.34], [0.6, 0.42], [0.86, 0.26], [1.0, 0.02]];
     for i in 0..9 {
         let odd = (i % 2) as f32;
@@ -555,7 +577,7 @@ fn fern(b: &mut Builder, size: f32) {
                 let ([d0, h0], [d1, h1]) = (RIB[j - 1], RIB[j]);
                 let (h0, h1) = (h0 + odd * 0.1, h1 + odd * 0.1);
                 let w = [0.12, 0.2, 0.19, 0.12][j - 1];
-                let paint = if (i + j) % 2 == 1 { GREEN } else { LEAF };
+                let paint = if (i + j) % 2 == 1 { dark } else { light };
                 for s in [-1.0, 1.0] {
                     b.face(
                         &[[d0, h0, 0.0], [d1, h1, 0.0], [d1 - 0.02, h1 - 0.09, s * w]],
@@ -581,16 +603,16 @@ fn cycad(b: &mut Builder) {
         );
     }
     b.put(shift(0.0, 1.35, 0.0), |b| {
-        fern(b, 1.25);
+        fern(b, 1.25, GREEN, LEAF);
         b.ball([0.0, 0.1, 0.0], [0.15, 0.24, 0.15], LAVA, 6, 4);
     });
 }
 
 /// A horsetail of `n` pieces.
-fn reed(b: &mut Builder, x: f32, z: f32, n: usize) {
+pub fn reed(b: &mut Builder, x: f32, z: f32, n: usize, dark: V3, light: V3) {
     for i in 0..n {
         let k = i as f32;
-        let paint = if i % 2 == 1 { LEAF } else { GREEN };
+        let paint = if i % 2 == 1 { light } else { dark };
         b.pillar(
             [x, k * 0.3, z],
             0.07 - k * 0.006,
@@ -603,14 +625,14 @@ fn reed(b: &mut Builder, x: f32, z: f32, n: usize) {
             let (s, c) = (q as f32 / 7.0 * TAU + k).sin_cos();
             let d = 0.3 - k * 0.035;
             let tip = [x + c * d, k * 0.3 + 0.44, z + s * d];
-            b.rod([x, k * 0.3 + 0.28, z], tip, 0.022, 0.01, LEAF, 3);
+            b.rod([x, k * 0.3 + 0.28, z], tip, 0.022, 0.01, light, 3);
         }
     }
     b.ball([x, n as f32 * 0.3 + 0.06, z], [0.07, 0.12, 0.07], BRASS, 5, 3);
 }
 
 /// An ammonite, turned round once per ten pieces.
-fn spiral(b: &mut Builder) {
+pub fn spiral(b: &mut Builder, one: V3, other: V3) {
     let point = |i: i32| {
         let a = i as f32 * 0.52;
         let d = 0.1 * (a * 0.155).exp();
@@ -618,7 +640,7 @@ fn spiral(b: &mut Builder) {
     };
     for i in 1..27 {
         let ((from, _), (to, d)) = (point(i - 1), point(i));
-        let paint = if i % 2 == 1 { BONE } else { BONE2 };
+        let paint = if i % 2 == 1 { one } else { other };
         b.rod(from, to, d * 0.3, d * 0.34, paint, 6);
     }
 }
@@ -626,20 +648,22 @@ fn spiral(b: &mut Builder) {
 fn rock(b: &mut Builder) {
     let paint = |_: f32, y: f32, _: f32| if y > 0.5 { mix(STONE, WHITE, 0.3) } else { STONE };
     b.ball([0.0, 0.3, 0.0], [0.62, 0.48, 0.42], paint, 8, 4);
-    b.put(mm([shift(-0.04, 0.42, 0.36), turn_x(-0.18), scale(0.36)]), spiral);
+    b.put(mm([shift(-0.04, 0.42, 0.36), turn_x(-0.18), scale(0.36)]), |b| {
+        spiral(b, BONE, BONE2);
+    });
 }
 
-fn trilobite(b: &mut Builder) {
+pub fn trilobite(b: &mut Builder, one: V3, other: V3) {
     let shield = [[0.34, 0.02], [0.3, 0.1], [0.12, 0.17]]
         .map(|[d, y]| circle(10, 0.0, |c, s, _| [c * d, y, 0.34 + s * d * 0.8]));
-    b.loft(&shield, WOOD);
+    b.loft(&shield, one);
     for s in [-1.0, 1.0] {
         b.ball([s * 0.17, 0.15, 0.42], [0.06, 0.05, 0.06], INK, 5, 3);
     }
     for i in 0..8 {
         let k = i as f32;
         let (w, z) = (0.3 - k * 0.026, 0.12 - k * 0.095);
-        let (back, side) = if i % 2 == 1 { (WOOD, BRASS) } else { (BRASS, WOOD) };
+        let (back, side) = if i % 2 == 1 { (one, other) } else { (other, one) };
         b.block([0.0, 0.09, z], [w * 0.5, 0.15 - k * 0.008, 0.085], back, 0.02);
         for s in [-1.0, 1.0] {
             b.put(mul(&shift(s * w * 0.62, 0.07, z), &turn_z(-s * 0.35)), |b| {
@@ -758,6 +782,7 @@ mod tests {
             assert!(!r.is_empty() && r.len() % 3 == 0, "part {i}: {r:?}");
         }
         assert!(models.corners.iter().flatten().all(|v| v.is_finite()));
-        assert_eq!(models.range(Part::Cube).end, models.corners.len());
+        let last = models.range(Part::Relic(SYSTEMS.len() - 1));
+        assert_eq!(last.end, models.corners.len());
     }
 }

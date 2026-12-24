@@ -152,8 +152,8 @@ The Switch controller in PlayStation Games is checked in section 5.
       Save States and a date shows six boxes, all inside the screen.
 - [ ] Settings → Display → Show Playtime: Grids shows a played Game's Playtime only under the selected
       cover on a Console Page; Grids and Home also on Home; Off shows it nowhere.
-- [ ] Each of the 19 Carousel cards and its Console Page header shows that System's logo, readable on
-      its background.
+- [ ] Each of the 19 islets on the Carousel has something of its own on it, and the System's name is
+      readable by day and in the evening.
 
 ## 12. Games fill the screen (ADR 0020)
 

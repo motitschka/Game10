@@ -81,11 +81,11 @@ A horizontal row of up to 20 Games on Home, built by a fixed rule (Favorites, Co
 _Avoid_: Row, rail, category
 
 **Carousel**:
-The view that lists every System, themed per System, as the way into a Console Page.
+The view that lists every System, each on an islet of its own, as the way into a Console Page. Its tab reads "Systems".
 _Avoid_: System picker, console menu
 
 **Console Page**:
-The grid of all Games for one System.
+All Games of one System: a row of covers, and a grid one button away.
 _Avoid_: System view, game list
 
 **Details Page**:

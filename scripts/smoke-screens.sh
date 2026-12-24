@@ -62,15 +62,19 @@ shot r4-home-16x10 "$root/cfg.toml" "down,right" --size 1920x1200
 "$repo/scripts/sample-library.py" "$root/sample" "$bin" > /dev/null
 library=$root/sample/data shot r4-home-covers "$root/sample/config.toml" "right,right" --artwork
 shot m1-carousel "$root/cfg.toml" "nexttab,right,right"
-shot m1-console-page "$root/cfg.toml" "nexttab,right,right,confirm,sort,down,confirm"
+shot m1-console-page "$root/cfg.toml" "nexttab,right,right,sort,sort,down,confirm"
 # D2: the sort list open on a Console Page (on A–Z, Down to Z–A), and Newest release picked through it
 # with no SteamGridDB API key (the note under the header)
-shot d2-sort-list "$root/cfg.toml" "nexttab,right,right,confirm,sort,down"
-shot d2-release-no-key "$root/cfg.toml" "nexttab,right,right,confirm,sort,down,down,down,down,down,confirm"
+shot d2-sort-list "$root/cfg.toml" "nexttab,right,right,sort,sort,down"
+shot d2-release-no-key "$root/cfg.toml" "nexttab,right,right,sort,sort,down,down,down,down,down,confirm"
+shot r4-system-row "$root/cfg.toml" "nexttab,right,right,confirm"
+library=$root/sample/data shot r4-system-row-covers "$root/sample/config.toml" "nexttab,left,left,left,left,left,left,left,left,confirm,right" --artwork
+shot r4-system-missing "$root/cfg.toml" "nexttab,left,left,left,left,left,left,left,left,left,confirm" --missing-emulators wiiu
+shot r4-back-home "$root/cfg.toml" "nexttab,right,confirm,back,back"
 shot m1-console-empty "$root/cfg.toml" "nexttab,left,left,left,confirm"
 # M2: missing-emulator badge and notice, launching, messages
 shot m2-carousel-missing "$root/cfg.toml" "nexttab,left,left,left,left,left,left,left,left,left" --missing-emulators wiiu
-shot m2-notice "$root/cfg.toml" "nexttab,left,left,left,left,left,left,left,left,left,confirm" --missing-emulators wiiu
+shot m2-notice "$root/cfg.toml" "nexttab,left,left,left,left,left,left,left,left,left,sort" --missing-emulators wiiu
 shot m5-details-missing "$root/cfg.toml" \
     "nexttab,left,left,left,left,left,left,left,left,left,confirm,down,confirm,left" --missing-emulators wiiu
 shot m2-playing "$root/cfg.toml" "nexttab,left,left,left,left,left,left,left,left,left,confirm,confirm,confirm"
@@ -102,10 +106,10 @@ shot m4-ds "$root/cfg.toml" "nexttab,right,right,right,right,right,right,right,c
     --frames 300
 shot m4-psp "$root/cfg.toml" "nexttab,left,left,left,left,confirm,confirm,confirm" --frames 900
 shot m4-ps1-no-bios "$root/cfg.toml" "nexttab,left,left,left,left,left,left,confirm,confirm,confirm"
-# M8: DS side by side, chosen in Settings → Display first (each shot has its own library): four downs
-# past Startup window mode, Motion, Games per row and Show Playtime reach the DS layout row
+# M8: DS side by side, chosen in Settings → Display first (each shot has its own library): five downs
+# past the rows above it reach the DS layout row
 shot m8-ds-side-by-side "$root/cfg.toml" \
-    "settings$(printf ',down%.0s' {1..6}),right$(printf ',down%.0s' {1..4}),right,back,back,nexttab$(printf ',right%.0s' {1..7}),confirm,confirm,confirm" \
+    "settings$(printf ',down%.0s' {1..6}),right$(printf ',down%.0s' {1..5}),right,back,back,nexttab$(printf ',right%.0s' {1..7}),confirm,confirm,confirm" \
     --frames 300
 # M8: PS2 without a BIOS; 3DS running ftpd on Azahar, the top screen large and the touch screen small;
 # GameCube and Wii running FCE Ultra GX on Dolphin, its menu showing
@@ -197,10 +201,10 @@ shot m6-settings-xbox "$root/cfg.toml" "settings,down,down,down,down,right,right
 shot m6-settings-display "$root/cfg.toml" "settings$(printf ',down%.0s' {1..6}),right"
 # M8: Settings Display's Screens group, as in the mockup: the DS layout row (below Startup window
 # mode, Motion, Games per row and Show Playtime) switched to Side by side
-shot m8-settings-display-screens "$root/cfg.toml" "settings$(printf ',down%.0s' {1..6}),right$(printf ',down%.0s' {1..4}),right"
+shot m8-settings-display-screens "$root/cfg.toml" "settings$(printf ',down%.0s' {1..6}),right$(printf ',down%.0s' {1..5}),right"
 # D1: SNES's Console Page of 20 dummy Games at 10 and at 6 Games per row, set in Settings → Display
 # opened over it
-per_row="nexttab,right,right,confirm,settings$(printf ',down%.0s' {1..6}),right,down,down"
+per_row="nexttab,right,right,sort,settings$(printf ',down%.0s' {1..6}),right,down,down"
 shot d1-console-page-10 "$root/grid.toml" "$per_row,right,right,back,back"
 shot d1-console-page-6 "$root/grid.toml" "$per_row,left,left,back,back"
 # D1: Home one Shelf up from where a new library opens it (Recently added, D2): it moves by one
@@ -231,7 +235,7 @@ tall=(--size 1920x1200)
 shot tall-home "$root/cfg.toml" "" "${tall[@]}"                                         # m1-home
 shot tall-home-lower "$root/cfg.toml" "up" "${tall[@]}"                         # d1-home-lower
 shot tall-carousel "$root/cfg.toml" "nexttab,right,right" "${tall[@]}"                  # m1-carousel
-shot tall-console-page "$root/cfg.toml" "nexttab,right,right,confirm,sort,down,confirm" "${tall[@]}" # m1-console-page
+shot tall-console-page "$root/cfg.toml" "nexttab,right,right,sort,sort,down,confirm" "${tall[@]}" # m1-console-page
 shot tall-details "$root/cfg.toml" "nexttab,right,right,confirm,confirm" "${tall[@]}"   # m5-details
 shot tall-options "$root/cfg.toml" "options" "${tall[@]}"                    # m5-options
 shot tall-choose-artwork "$root/cfg.toml" "options,down,down,down,confirm" \
@@ -248,7 +252,7 @@ shot tall-setup "$root/missing.toml" "" "${tall[@]}"                            
 shot tall-setup-folders "$root/missing.toml" \
     "confirm,down,right,right,right,confirm,right,confirm,down,left,left,confirm,settings,settings,confirm" \
     --missing-emulators ps3 "${tall[@]}"                                          # m6-setup-folders
-shot tall-notice "$root/cfg.toml" "nexttab,left,left,left,left,left,left,left,left,left,confirm" \
+shot tall-notice "$root/cfg.toml" "nexttab,left,left,left,left,left,left,left,left,left,sort" \
     --missing-emulators wiiu "${tall[@]}"                                                # m2-notice
 shot tall-rename "$root/cfg.toml" \
     "options,down,down,down,down,confirm$(printf ',options%.0s' {1..40}),down,down,confirm,$(printf 'right,%.0s' {1..7})confirm,up,left,confirm,sort,up" \

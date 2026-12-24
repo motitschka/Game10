@@ -3,26 +3,24 @@
 //! Shelf is an island, and the shark on it holds the chosen Game.
 
 use std::path::Path;
-use std::sync::Arc;
-use std::time::Instant;
 
-use super::details::{DetailsPage, last_played_label};
+use super::behind::{
+    self, BOX, BOX_LEFT, BOX_W, Behind, Face, Jolt, Moment, Page, box_with_title, fact_box, middle_dy,
+};
+use super::details::DetailsPage;
 use super::game_grid::GameGrid;
 use super::options::OptionsMenu;
-use crate::artwork::Art;
 use crate::ctx::Ctx;
 use crate::library::db::{GameRow, SHELF_SIZE, Shelf};
-use crate::scene::{Card, Frame, Scene};
-use crate::systems;
+use crate::scene::Scene;
 use crate::ui::anim::Eased;
-use crate::ui::bay::{self, NAVY, Palette, STEP, YELLOW, names, words};
-use crate::ui::cover::{self, ellipsize, fit_lines};
-use crate::ui::gfx::{Align, CoverLook, Gfx, Layer};
+use crate::ui::bay::{self, NAVY, Palette, STEP, YELLOW, words};
+use crate::ui::cover::fit_lines;
+use crate::ui::gfx::{Align, Gfx};
 use crate::ui::input::{Action, Input, Pointer, glyph_label};
 use crate::ui::nav::{Hint, Screen, Transition};
 use crate::ui::scroll::Notches;
 use crate::ui::text::Weight;
-use crate::ui::theme::Colour;
 use crate::ui::{Rect, hit};
 
 /// The most Shelves Home shows: the per-Shelf arrays are this long, and only the first
@@ -39,25 +37,8 @@ const NAME_MOVES: f32 = 12.0;
 /// How fast a name takes its place.
 const NAME_TAU: f32 = 0.07;
 
-/// The box about the chosen Game: its place on the 1080 design, and the space inside it.
-const BOX: Rect = Rect::new(1170.0, 594.0, 690.0, 270.0);
-const BOX_LEFT: f32 = 44.0;
-const BOX_TOP: f32 = 34.0;
-const BOX_BOTTOM: f32 = 32.0;
-const BOX_W: f32 = BOX.w - 2.0 * BOX_LEFT;
-/// The Display Title's largest size, and the one at which it goes over two lines instead.
-const TITLE: u16 = 60;
-const TITLE_LEAST: u16 = 40;
-/// From one fact in the box to the next.
-const FACT_GAP: f32 = 50.0;
-
 /// The number of the card that opens a Shelf's See all: no Game has one so high.
 const SEE_ALL: u64 = 1 << 63;
-
-/// How far down everything is that sits in the middle of the 1080 design, on a taller canvas.
-fn middle_dy() -> f32 {
-    ((crate::ui::h() - crate::ui::H) / 2.0).round()
-}
 
 pub fn name(shelf: Shelf) -> &'static str {
     match shelf {
@@ -183,35 +164,6 @@ enum Target {
     Shelf(usize),
 }
 
-/// The jolt the box gives when what it shows changes: it starts `from` its place and springs back.
-#[derive(Debug, Clone, Copy)]
-struct Jolt {
-    from: (f32, f32),
-    /// In seconds.
-    age: f32,
-}
-
-impl Jolt {
-    const LASTS: f32 = 0.34;
-    const REST: Jolt = Jolt {
-        from: (0.0, 0.0),
-        age: Jolt::LASTS,
-    };
-
-    /// How much of `from` is left: 1 at first, a little the other way in the middle, then none.
-    fn left(self) -> f32 {
-        let k = (self.age / Jolt::LASTS).min(1.0);
-        let out = |k: f32| 1.0 - (1.0 - k) * (1.0 - k);
-        const TURN: f32 = 0.55;
-        const PAST: f32 = -0.16;
-        if k < TURN {
-            1.0 + (PAST - 1.0) * out(k / TURN)
-        } else {
-            PAST * (1.0 - out((k - TURN) / (1.0 - TURN)))
-        }
-    }
-}
-
 pub struct Home {
     /// The Shelves shown, in `Ctx::home_shelves`' order as last seen.
     shelves: Vec<ShelfRow>,
@@ -226,30 +178,27 @@ pub struct Home {
     /// small ones.
     notches: Notches,
     side_notches: Notches,
-    /// What is behind Home. Made on the first draw, and anew when Home should stand somewhere at
-    /// once, without the shark jumping there.
-    scene: Option<Scene>,
-    /// When it was last drawn.
-    drawn: Option<Instant>,
+    behind: Behind,
     /// Whether the end of the Shelf, or of the Shelves, has already jolted the scene in this hold.
     at_the_end: bool,
     /// How chosen each Shelf's name looks, from 0 to 1.
     chosen: [Eased; SHELVES],
     jolt: Jolt,
-    /// How far it is evening, 0 to 1, as last drawn.
-    evening: f32,
+    /// The colours it was last drawn in.
+    look: Palette,
     hits: Vec<(Rect, Target)>,
 }
 
 impl Default for Home {
     fn default() -> Self {
-        Home::new()
+        Home::new(Behind::default())
     }
 }
 
 impl Home {
-    /// The Shelves load from the library on first use, in `Ctx::home_shelves`' order.
-    pub fn new() -> Home {
+    /// Home before the scene `behind`. The Shelves load from the library on first use, in
+    /// `Ctx::home_shelves`' order.
+    pub fn new(behind: Behind) -> Home {
         Home {
             shelves: Shelf::ALL
                 .into_iter()
@@ -264,12 +213,11 @@ impl Home {
             focus: Focus::default(),
             notches: Notches::default(),
             side_notches: Notches::default(),
-            scene: None,
-            drawn: None,
+            behind,
             at_the_end: false,
             chosen: std::array::from_fn(|_| Eased::new(0.0)),
             jolt: Jolt::REST,
-            evening: 0.0,
+            look: Palette::at(0.0),
             hits: Vec::new(),
         }
     }
@@ -316,7 +264,7 @@ impl Home {
         // Loads the Shelves new to Home, and reloads the others, keeping each one's Game.
         self.revision = None;
         self.hits.clear();
-        self.scene = None;
+        self.behind.forget();
     }
 
     /// Reloads if `ctx.revision` changed since the last load. The previous frame's hit rects may
@@ -361,7 +309,7 @@ impl Home {
         }
         if let Some(i) = self.shelves.iter().position(|row| !row.games.is_empty()) {
             self.focus.shelf = i;
-            self.scene = None;
+            self.behind.forget();
         }
     }
 
@@ -395,14 +343,9 @@ impl Home {
         if self.focus.step(dir, &self.counts(), repeat) {
             self.at_the_end = false;
             self.moved(x, y);
-        } else if !std::mem::replace(&mut self.at_the_end, true)
-            && let Some(scene) = &mut self.scene
-        {
-            if y == 0 {
-                scene.bump(x);
-            } else {
-                scene.stumble();
-            }
+        } else if !std::mem::replace(&mut self.at_the_end, true) {
+            self.behind
+                .with(|scene| if y == 0 { scene.bump(x) } else { scene.stumble() });
         }
     }
 
@@ -410,10 +353,7 @@ impl Home {
     fn moved(&mut self, x: i32, y: i32) {
         // The Games arriving later don't move the player any more (FR-HOME-8).
         self.opened = true;
-        self.jolt = Jolt {
-            from: (x as f32 * 24.0, y as f32 * 30.0),
-            age: 0.0,
-        };
+        self.jolt = Jolt::from(x, y);
     }
 
     /// Gives the target of a click focus; returns whether it already had it.
@@ -455,110 +395,34 @@ impl Home {
     }
 
     /// Moves the scene on to now and to what has focus.
-    fn step_scene(&mut self, ctx: &Ctx) -> Frame {
+    fn step_scene(&mut self, ctx: &Ctx) -> Moment {
         let covers: Vec<Vec<u64>> = self.shelves.iter().map(ShelfRow::covers).collect();
         let (shelf, cols) = (self.focus.shelf, &self.focus.cols[..covers.len()]);
-        let now = Instant::now();
-        // No longer than a tenth of a second at once, should the window have been held up.
-        let dt = self.drawn.map_or(0.0, |then| (now - then).as_secs_f32().min(0.1));
-        self.drawn = Some(now);
-        self.jolt.age += if ctx.animate { dt } else { Jolt::LASTS };
-        let scene = self.scene.get_or_insert_with(|| {
+        let chosen = &mut self.chosen;
+        let make = || {
             let mut scene = Scene::new(covers.clone(), ctx.evening, !ctx.animate);
             scene.settle(shelf, cols);
-            for (i, chosen) in self.chosen.iter_mut().enumerate() {
+            for (i, chosen) in chosen.iter_mut().enumerate() {
                 chosen.jump(if i == shelf { 1.0 } else { 0.0 });
             }
             scene
-        });
-        scene.set_still(!ctx.animate);
-        scene.set_evening(ctx.evening);
-        scene.show(&covers, shelf, cols);
-        let frame = scene.step(dt);
-        self.evening = scene.evening();
-        frame
+        };
+        let moment = self
+            .behind
+            .step(ctx, Page::Home, make, |scene| scene.show(&covers, shelf, cols));
+        self.jolt.step(ctx, moment.dt);
+        self.look = moment.look;
+        moment
     }
 
-    /// The Game with the scene's `cover`, if it is one's.
-    fn game(&self, cover: u64) -> Option<&GameRow> {
+    /// What the scene's `cover` shows, if it is on one of the Shelves.
+    fn face(&self, cover: u64) -> Option<Face<'_>> {
+        if let Some(row) = self.shelves.iter().find(|r| SEE_ALL | r.shelf as u64 == cover) {
+            let (title, count) = see_all_label(row.shelf, row.total);
+            return Some(Face::Title(title, count));
+        }
         let mut games = self.shelves.iter().flat_map(|row| &row.games);
-        games.find(|g| g.id as u64 == cover)
-    }
-
-    /// Draws the scene with its covers.
-    fn draw_scene(&self, gfx: &mut Gfx<'_>, ctx: &Ctx, frame: &Frame) {
-        // The nearest first: Artwork that isn't there yet arrives in this order.
-        let arts: Vec<(&Card, Art)> = frame
-            .cards
-            .iter()
-            .rev()
-            .map(|card| {
-                let art = self.game(card.cover);
-                let art = art.map_or(Art::Placeholder, |g| ctx.artwork.cover(&ctx.library, g));
-                (card, art)
-            })
-            .collect();
-        if gfx.has_scene() {
-            for (card, art) in &arts {
-                self.dress(gfx, card.cover, art);
-            }
-            if gfx.draw_scene(frame) {
-                return;
-            }
-        }
-        // Without OpenGL: the covers in their places before a plain sky.
-        let sky = |c: [f32; 3]| {
-            let [r, g, b] = c.map(|v| (v.clamp(0.0, 1.0) * 255.0).round() as u8);
-            Colour { r, g, b, a: 255 }
-        };
-        gfx.fill_window(sky(frame.tones[1]));
-        for (card, art) in arts.iter().rev() {
-            let r = place(frame, card);
-            gfx.fill_rect(
-                r.inset(-5.0),
-                if card.border < 0.001 { YELLOW } else { bay::WHITE },
-            );
-            match (self.game(card.cover), art) {
-                (Some(_), Art::Ready(picture)) => gfx.draw_picture(picture, r, 0.0),
-                (Some(game), _) => cover::draw(gfx, r, game, art, false, false),
-                (None, _) => {
-                    gfx.fill_rect(r, YELLOW);
-                    let style = words(28, Weight::Bold, NAVY);
-                    let base = gfx.baseline(r.y, r.h, style);
-                    gfx.text(r.x + r.w / 2.0, base, "See all", style, Align::Centre);
-                }
-            }
-        }
-    }
-
-    /// Sees to it that the scene's `cover` shows its Game's Artwork, or a drawn cover until it
-    /// arrives and for Games without any (FR-ART-3), or See all.
-    fn dress(&self, gfx: &mut Gfx<'_>, cover: u64, art: &Art) {
-        if let Art::Ready(picture) = art {
-            let picture = Arc::clone(picture);
-            gfx.scene_cover(cover, CoverLook::Picture(picture.id), |_| {
-                bay::picture_cover(&picture)
-            });
-            return;
-        }
-        let (title, tag, colour) = match self.game(cover) {
-            Some(game) => {
-                let system = systems::by_id(&game.system);
-                let colour = Colour::hex(system.map_or(0x5B6477, |s| s.colour));
-                (
-                    game.title.clone(),
-                    system.map_or("", |s| s.short).to_owned(),
-                    colour,
-                )
-            }
-            None => {
-                let row = self.shelves.iter().find(|r| SEE_ALL | r.shelf as u64 == cover);
-                let (title, count) = row.map_or(("", String::new()), |r| see_all_label(r.shelf, r.total));
-                (title.to_owned(), count, YELLOW)
-            }
-        };
-        let look = CoverLook::Drawn(format!("{title}\n{tag}\n{colour:?}"));
-        gfx.scene_cover(cover, look, |gfx| bay::drawn_cover(gfx, &title, &tag, colour));
+        games.find(|g| g.id as u64 == cover).map(Face::Game)
     }
 
     /// Draws the Shelves' names, the chosen one on yellow.
@@ -588,25 +452,10 @@ impl Home {
 
     /// Draws the box about what has focus.
     fn draw_box(&self, gfx: &mut Gfx<'_>, ctx: &Ctx, look: Palette) {
-        let left = self.jolt.left();
-        let layer = Layer {
-            dx: (self.jolt.from.0 * left).round(),
-            dy: (self.jolt.from.1 * left).round() + middle_dy(),
-            opacity: 1.0,
-        };
-        gfx.with_layer(layer, |gfx| {
+        gfx.with_layer(self.jolt.layer(middle_dy()), |gfx| {
             let row = self.row();
             match self.item() {
-                Item::Game(i) => {
-                    let game = &row.games[i];
-                    let system = systems::by_id(&game.system);
-                    let facts = [
-                        ("Playtime", playtime(game.playtime_secs)),
-                        ("Last played", last_played_label(game.last_played)),
-                    ];
-                    let system = system.map(|s| (Some(Colour::hex(s.colour)), s.name));
-                    fact_box(gfx, look, &game.title, system, &facts);
-                }
+                Item::Game(i) => behind::game_box(gfx, look, &row.games[i]),
                 Item::SeeAll => {
                     let (title, count) = see_all_label(row.shelf, row.total);
                     let label = row.shelf.see_all_order().map_or("Shelf", |_| "In the order of");
@@ -653,97 +502,6 @@ impl Home {
                 }
             }
         }
-    }
-}
-
-/// Where `card` shows on the canvas.
-fn place(frame: &Frame, card: &Card) -> Rect {
-    let [x, y, w, h] = frame.place(card, crate::ui::h());
-    Rect::new(x, y, w, h)
-}
-
-/// A playtime as the box shows it: "14 h 20 min".
-fn playtime(secs: u64) -> String {
-    match (secs / 3600, secs / 60 % 60) {
-        (0, 0) if secs == 0 => "None yet".to_owned(),
-        (0, 0) => "Under a minute".to_owned(),
-        (0, m) => format!("{m} min"),
-        (h, m) => format!("{h} h {m:02} min"),
-    }
-}
-
-/// `title`'s lines and their size, at most [`TITLE`] large: smaller to fit the box, or over two lines
-/// at [`TITLE_LEAST`].
-fn title_lines(gfx: &mut Gfx<'_>, title: &str) -> (Vec<String>, u16) {
-    let w = gfx.measure(title, names(TITLE, NAVY));
-    let size = if w <= BOX_W {
-        TITLE
-    } else {
-        (TITLE as f32 * BOX_W / w).floor() as u16
-    };
-    if size >= TITLE_LEAST {
-        return (vec![title.to_owned()], size);
-    }
-    let style = names(TITLE_LEAST, NAVY);
-    let lines = fit_lines(title, BOX_W, 2, |s| gfx.measure(s, style));
-    (lines, TITLE_LEAST)
-}
-
-/// Draws the box with `title` at its top and `below` of space under that; returns where the space
-/// starts.
-fn box_with_title(gfx: &mut Gfx<'_>, look: Palette, title: &str, below: f32) -> f32 {
-    let (lines, size) = title_lines(gfx, title);
-    let line_h = size as f32 * 1.08;
-    let title_h = lines.len() as f32 * line_h;
-    let h = (BOX_TOP + title_h + below + BOX_BOTTOM).max(BOX.h);
-    bay::panel(gfx, Rect::new(BOX.x, BOX.y, BOX.w, h), STEP, look.ink, look.paper);
-    // The corner that points at the shark.
-    let (x, y) = (BOX.x - 32.0, BOX.y + 80.0);
-    gfx.fill_rect(Rect::new(x, y + 12.0, 12.0, 16.0), look.ink);
-    gfx.fill_rect(Rect::new(x + 8.0, y + 8.0, 24.0, 24.0), look.ink);
-    gfx.fill_rect(Rect::new(x + 16.0, y + 12.0, 24.0, 16.0), look.paper);
-    let style = names(size, look.ink);
-    let mut y = BOX.y + BOX_TOP;
-    for line in lines {
-        let base = gfx.baseline(y, line_h, style);
-        gfx.text(BOX.x + BOX_LEFT, base, &line, style, Align::Left);
-        y += line_h;
-    }
-    y
-}
-
-/// Draws the box with a title, a line under it, which may have a colour's square before it, and
-/// facts next to each other.
-fn fact_box(
-    gfx: &mut Gfx<'_>,
-    look: Palette,
-    title: &str,
-    line: Option<(Option<Colour>, &str)>,
-    facts: &[(&str, String)],
-) {
-    const LINE_H: f32 = 38.0;
-    const LABEL_H: f32 = 29.0;
-    let mut y = box_with_title(gfx, look, title, 6.0 + LINE_H + 18.0 + LABEL_H + LINE_H) + 6.0;
-    let strong = words(30, Weight::Bold, look.ink);
-    let left = BOX.x + BOX_LEFT;
-    if let Some((colour, text)) = line {
-        let mut x = left;
-        if let Some(colour) = colour {
-            x += bay::swatch(gfx, x, y + LINE_H / 2.0, colour, look) + 12.0;
-        }
-        let base = gfx.baseline(y, LINE_H, strong);
-        gfx.text(x, base, text, strong, Align::Left);
-    }
-    y += LINE_H + 18.0;
-    let quiet = words(23, Weight::Medium, look.soft);
-    let mut x = left;
-    for (label, fact) in facts {
-        let fact = ellipsize(fact, (left + BOX_W - x).max(0.0), |s| gfx.measure(s, strong));
-        let base = gfx.baseline(y, LABEL_H, quiet);
-        let label_w = gfx.text(x, base, label, quiet, Align::Left);
-        let base = gfx.baseline(y + LABEL_H, LINE_H, strong);
-        let fact_w = gfx.text(x, base, &fact, strong, Align::Left);
-        x += label_w.max(fact_w) + FACT_GAP;
     }
 }
 
@@ -805,18 +563,18 @@ impl Screen for Home {
 
     fn draw(&mut self, gfx: &mut Gfx<'_>, ctx: &Ctx) {
         self.sync(ctx);
-        let frame = self.step_scene(ctx);
-        self.draw_scene(gfx, ctx, &frame);
-        let look = Palette::at(self.evening);
+        let Moment {
+            frame, look, words, ..
+        } = self.step_scene(ctx);
+        behind::draw_scene(gfx, ctx, &frame, |cover| self.face(cover));
         self.hits.clear();
-        self.draw_names(gfx, ctx, look);
-        self.draw_box(gfx, ctx, look);
-        // The nearest cover first, only those of the focused Shelf.
+        gfx.with_layer(words, |gfx| {
+            self.draw_names(gfx, ctx, look);
+            self.draw_box(gfx, ctx, look);
+        });
         let covers = self.row().covers();
-        for card in frame.cards.iter().rev() {
-            if let Some(c) = covers.iter().position(|&cover| cover == card.cover) {
-                self.hits.push((place(&frame, card), Target::Item(c)));
-            }
+        for (r, c) in behind::covers_at(&frame, &covers) {
+            self.hits.push((r, Target::Item(c)));
         }
     }
 
@@ -831,7 +589,7 @@ impl Screen for Home {
     }
 
     fn bay(&self) -> Option<Palette> {
-        Some(Palette::at(self.evening))
+        Some(self.look)
     }
 
     fn hints(&self) -> Vec<Hint> {
@@ -884,7 +642,7 @@ mod tests {
     /// Search, Settings and switching the view are in the top bar.
     #[test]
     fn the_hints_are_what_the_buttons_do_with_what_has_focus() {
-        let mut home = Home::new();
+        let mut home = Home::default();
         assert_eq!(home.hints(), [], "an empty Shelf");
         home.shelves[0].games = rows([1, 2]);
         let see_all = Hint::new(&[Action::Sort], "See all");
@@ -949,7 +707,7 @@ mod tests {
         let mut ctx = Ctx::empty();
         let many: Vec<_> = (0..20).map(found).collect();
         ctx.library.sync_system("snes", &many, 0).unwrap();
-        let mut home = Home::new();
+        let mut home = Home::default();
         home.handle(Input::Pointer(Pointer::Move { x: -1.0, y: -1.0 }), &mut ctx); // initial load
         let recently_added = 2; // Shelf::ALL's index for Shelf::RecentlyAdded
         assert_eq!((home.focus.shelf, home.focus.col()), (recently_added, 0));
@@ -1060,7 +818,7 @@ mod tests {
         let mut ctx = Ctx::empty();
         let many: Vec<_> = (0..20).map(found).collect();
         ctx.library.sync_system("snes", &many, 0).unwrap();
-        let mut home = Home::new();
+        let mut home = Home::default();
         home.handle(Input::Action(Action::Confirm), &mut ctx); // initial load
         let recently_added = 2; // Shelf::ALL's index for Shelf::RecentlyAdded
         assert_eq!(home.shelves[recently_added].games.len(), 20);
@@ -1106,7 +864,7 @@ mod tests {
             title: "Zelda".into(),
         };
         ctx.library.sync_system("gc", &[zelda], 0).unwrap();
-        let mut home = Home::new();
+        let mut home = Home::default();
         home.handle(Input::Action(Action::Down), &mut ctx); // initial load
         let recently_added = 2; // Shelf::ALL's index for Shelf::RecentlyAdded
         home.focus.shelf = recently_added;
@@ -1134,7 +892,7 @@ mod tests {
         let mut ctx = Ctx::empty();
         let games: Vec<_> = (0..3).map(found).collect();
         ctx.library.sync_system("snes", &games, 0).unwrap();
-        let mut home = Home::new();
+        let mut home = Home::default();
         home.handle(Input::Action(Action::Down), &mut ctx); // initial load
         let recently_added = 2; // Shelf::ALL's index for Shelf::RecentlyAdded
         home.focus.shelf = recently_added;
@@ -1169,7 +927,7 @@ mod tests {
         let mut ctx = Ctx::empty();
         let games: Vec<_> = (0..3).map(found).collect();
         ctx.library.sync_system("snes", &games, 0).unwrap();
-        let mut home = Home::new();
+        let mut home = Home::default();
         home.handle(Input::Action(Action::Down), &mut ctx); // initial load
         let recently_added = 2; // Shelf::ALL's index for Shelf::RecentlyAdded
         home.focus.shelf = recently_added;
@@ -1295,7 +1053,7 @@ mod tests {
         library_for_see_all(&mut ctx);
         let alpha = ids(&ctx, SortOrder::AZ)[0];
         ctx.library.set_favorite(alpha, true, 0).unwrap();
-        let mut home = Home::new();
+        let mut home = Home::default();
         home.handle(Input::Action(Action::Left), &mut ctx); // initial load
         let totals: Vec<_> = home.shelves.iter().map(|r| (r.shelf, r.total)).collect();
         assert_eq!(
@@ -1349,7 +1107,7 @@ mod tests {
     #[test]
     fn x_opens_see_all_of_the_shelf_from_any_of_its_games() {
         let mut ctx = Ctx::empty();
-        let mut home = Home::new();
+        let mut home = Home::default();
         let x = Input::Action(Action::Sort);
         assert!(matches!(home.handle(x, &mut ctx), Transition::None), "no Games");
         let games: Vec<_> = (0..3).map(found).collect();
@@ -1380,7 +1138,7 @@ mod tests {
 
     /// Home loaded from an empty library, then given 20 Games on each of its four Shelves.
     fn wheel_home(ctx: &mut Ctx) -> Home {
-        let mut home = Home::new();
+        let mut home = Home::default();
         home.handle(Input::Action(Action::Left), ctx); // initial load
         for row in &mut home.shelves {
             row.games = rows(1..=20);
@@ -1429,7 +1187,7 @@ mod tests {
         let mut ctx = Ctx::empty();
         let mut home = wheel_home(&mut ctx);
         let on_the_handheld = |home: &mut Home, ctx: &Ctx| {
-            let frame = home.step_scene(ctx);
+            let frame = home.step_scene(ctx).frame;
             let mut screen = frame.cards.iter().filter(|c| c.border < 0.001);
             screen.next().map(|c| c.cover)
         };
@@ -1441,27 +1199,10 @@ mod tests {
         }
         let see_all = SEE_ALL | Shelf::ContinuePlaying as u64;
         assert_eq!(on_the_handheld(&mut home, &ctx), Some(see_all));
-        assert_eq!(home.scene.as_ref().map(Scene::shelf), Some(1));
+        assert_eq!(home.behind.with(|s| s.shelf()), Some(1));
         home.shelves[1].games.clear();
         home.focus.cols[1] = 0;
         assert_eq!(on_the_handheld(&mut home, &ctx), None, "an empty Shelf");
-    }
-
-    #[test]
-    fn the_box_says_how_long_a_game_was_played() {
-        assert_eq!(playtime(0), "None yet");
-        assert_eq!(playtime(59), "Under a minute");
-        assert_eq!(playtime(20 * 60), "20 min");
-        assert_eq!(playtime(14 * 3600 + 5 * 60 + 9), "14 h 05 min");
-    }
-
-    #[test]
-    fn the_box_jolts_and_comes_to_rest() {
-        let left = |age| Jolt { age, ..Jolt::REST }.left();
-        assert_eq!(left(0.0), 1.0);
-        assert!(left(Jolt::LASTS * 0.55) < -0.15);
-        assert_eq!(left(Jolt::LASTS), 0.0);
-        assert_eq!(left(9.0), 0.0);
     }
 
     fn shown(home: &Home) -> Vec<Shelf> {
@@ -1485,7 +1226,7 @@ mod tests {
         ] {
             let mut ctx = Ctx::empty();
             ctx.home_shelves = HomeShelves::showing(&order).unwrap();
-            let mut home = Home::new();
+            let mut home = Home::default();
             home.handle(Input::Action(Action::Left), &mut ctx); // initial load
             assert_eq!(shown(&home), order);
             for row in &mut home.shelves {
@@ -1520,7 +1261,7 @@ mod tests {
         let mut ctx = Ctx::empty();
         let many: Vec<_> = (0..20).map(found).collect();
         ctx.library.sync_system("snes", &many, 0).unwrap();
-        let mut home = Home::new();
+        let mut home = Home::default();
         let act = |home: &mut Home, ctx: &mut Ctx, actions: &[Action]| {
             for &action in actions {
                 home.handle(Input::Action(action), ctx);
@@ -1558,7 +1299,7 @@ mod tests {
             game,
             "on the same Game"
         );
-        assert!(home.scene.is_none(), "at once, without a jump");
+        assert!(home.behind.with(|_| ()).is_none(), "at once, without a jump");
 
         // Down to Most played, the third Shelf, which a change then switches off.
         act(&mut home, &mut ctx, &[Action::Down, Action::Down]);
@@ -1575,7 +1316,7 @@ mod tests {
 
     /// Home loaded once from `ctx`, by an input that moves nothing.
     fn opened(ctx: &mut Ctx) -> Home {
-        let mut home = Home::new();
+        let mut home = Home::default();
         home.handle(Input::Pointer(Pointer::Move { x: -1.0, y: -1.0 }), ctx);
         home
     }
@@ -1629,7 +1370,7 @@ mod tests {
         ctx.revision += 1;
         home.handle(nothing, &mut ctx);
         assert_eq!(home.focus.shelf, recently_added);
-        assert!(home.scene.is_none(), "at once, without a jump");
+        assert!(home.behind.with(|_| ()).is_none(), "at once, without a jump");
 
         let mut ctx = Ctx::empty();
         let mut home = opened(&mut ctx);
