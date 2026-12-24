@@ -234,7 +234,7 @@ shot m6-settings-display "$root/cfg.toml" "settings$(printf ',down%.0s' {1..6}),
 shot m8-settings-display-screens "$root/cfg.toml" "settings$(printf ',down%.0s' {1..6}),right$(printf ',down%.0s' {1..6}),right"
 # D1: SNES's Console Page of 20 dummy Games at 8 and at 5 Games per row, set in Settings → Display
 # opened over it
-per_row="nexttab,right,right,sort,settings$(printf ',down%.0s' {1..6}),right,down,down"
+per_row="nexttab,right,right,sort,settings$(printf ',down%.0s' {1..6}),right,down,down,down"
 shot d1-console-page-8 "$root/grid.toml" "$per_row,right,right,back,back"
 shot d1-console-page-5 "$root/grid.toml" "$per_row,left,back,back"
 # D1: Home one Shelf up from where a new library opens it (Recently added, D2): it moves by one
