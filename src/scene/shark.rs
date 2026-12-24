@@ -278,6 +278,31 @@ const TUCK: Air = Air {
     tail: [0.0, 0.9],
 };
 
+/// In the air on the spot, between two islets.
+const HOVER: Air = Air {
+    lean: 0.38,
+    head: -0.24,
+    left: [-0.24, 0.12, -0.12],
+    left_tilt: 0.7,
+    right: [0.26, 0.26, 0.12],
+    right_tilt: 0.45,
+    left_hand: [-1.0, 1.3, 0.25],
+    right_hand: [0.9, 1.2, 0.3],
+    tail: [0.5, -0.2],
+};
+/// Flying fast: flat, one fist ahead.
+const GLIDE: Air = Air {
+    lean: 1.12,
+    head: -0.86,
+    left: [-0.2, 0.4, -0.66],
+    left_tilt: 1.35,
+    right: [0.2, 0.28, -0.6],
+    right_tilt: 1.35,
+    left_hand: [-0.3, 1.12, 1.35],
+    right_hand: [0.62, 0.9, 0.7],
+    tail: [0.55, -1.75],
+};
+
 impl Air {
     fn mix(&self, other: &Air, t: f32) -> Air {
         Air {
@@ -361,6 +386,8 @@ struct Hop {
     dir: f32,
     flip: bool,
     left_ground: bool,
+    /// It comes down from flying.
+    alights: bool,
     from: Place,
     to: Place,
     ride: Option<(Place, Place)>,
@@ -449,6 +476,9 @@ pub struct Shark {
     me: Place,
     turn: Spring,
     hop: Option<Hop>,
+    flying: bool,
+    /// Seconds to the next spray under it while it flies.
+    spray: f32,
     /// How much of the pose is the leap's, from 0 to 1, and the leap's pose.
     air: f32,
     airborne: Air,
@@ -490,6 +520,8 @@ impl Shark {
             me: at,
             turn: Spring::new(0.0, 3.1, 0.62),
             hop: None,
+            flying: false,
+            spray: 0.0,
             air: 0.0,
             airborne: TAKE_OFF,
             flip: 0.0,
@@ -646,7 +678,50 @@ impl Shark {
     }
 
     pub fn is_jumping(&self) -> bool {
-        self.hop.is_some()
+        self.hop.is_some() || self.flying
+    }
+
+    /// Flies, now at `at`, to the left (-1) or right (1); `speed` goes from 0, on the spot, to 1.
+    pub fn fly(&mut self, at: Place, dir: f32, speed: f32, dt: f32) {
+        if !self.flying {
+            self.flying = true;
+            if self.hop.take().is_none() {
+                self.airborne = TAKE_OFF;
+                self.joint(J::Squash).v += 5.5;
+            }
+            self.flip = 0.0;
+            self.joint(J::Jaw).v += 4.0;
+        }
+        self.me = at;
+        self.turn.to = dir * lerp(0.9, 1.3, speed);
+        self.look = dir;
+        self.joint(J::HeadY).to = dir * -0.12;
+        self.air = follow(self.air, 1.0, 14.0, dt);
+        let pose = HOVER.mix(&GLIDE, speed);
+        self.airborne = self.airborne.mix(&pose, 1.0 - (-9.0 * dt).exp());
+    }
+
+    /// Comes down from flying, to stand at `to`.
+    pub fn alight(&mut self, to: Place, dir: f32) {
+        self.flying = false;
+        self.hop = Some(Hop {
+            t: 0.0,
+            dur: 0.4,
+            wind: 0.0,
+            crouch_at: None,
+            height: 0.12,
+            dir,
+            flip: false,
+            left_ground: true,
+            alights: true,
+            from: self.me,
+            to: Place {
+                yaw: near(self.me.yaw, to.yaw),
+                ..to
+            },
+            ride: None,
+            bend: [0.0; 3],
+        });
     }
 
     /// How far down the islet under it is, in its landing's swing.
@@ -706,12 +781,13 @@ impl Shark {
 
     /// Jumps to stand at `to`. `still` puts it there at once.
     pub fn jump(&mut self, to: Place, leap: Leap, still: bool) {
+        let flew = std::mem::take(&mut self.flying);
         if still {
             self.me = to;
             self.hop = None;
             return;
         }
-        let up = self.hop.as_ref().is_some_and(Hop::in_the_air);
+        let up = flew || self.hop.as_ref().is_some_and(Hop::in_the_air);
         let pocketing = if leap.pocket && !up {
             POCKETING * (1.0 - self.handheld.pocketed)
         } else {
@@ -732,6 +808,7 @@ impl Shark {
             dir: leap.dir,
             flip: leap.flip,
             left_ground: false,
+            alights: false,
             from: self.me,
             to: Place {
                 yaw: near(self.me.yaw, to.yaw),
@@ -813,7 +890,18 @@ impl Shark {
         }
         match self.hop.take() {
             Some(hop) => self.hop = self.leap(hop, dt, splash),
+            None if self.flying => self.trail(home.at[1], dt, splash),
             None => self.me = home,
+        }
+    }
+
+    /// Sprays up the water it flies over, whose islets' floors are at `floor`.
+    fn trail(&mut self, floor: f32, dt: f32, splash: &mut Splash) {
+        self.spray -= dt;
+        if self.spray < 0.0 {
+            self.spray = 0.07;
+            let [x, _, z] = self.me.at;
+            splash.burst([x, floor - super::world::WATER, z], 3, 1.5, &mut self.rng);
         }
     }
 
@@ -841,7 +929,12 @@ impl Shark {
             }
         }
         self.air = smooth(0.0, 0.16, k) * (1.0 - smooth(0.88, 1.0, k));
-        self.airborne = if hop.dir == 0.0 { TUCK } else { Air::during(k) };
+        if hop.alights {
+            self.air = 1.0 - smooth(0.8, 1.0, k);
+            self.airborne = self.airborne.mix(&TOUCH_DOWN, 1.0 - (-14.0 * dt).exp());
+        } else {
+            self.airborne = if hop.dir == 0.0 { TUCK } else { Air::during(k) };
+        }
         self.flip = if hop.flip {
             std::f32::consts::TAU * smooth(0.14, 0.8, k)
         } else {

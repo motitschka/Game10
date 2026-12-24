@@ -261,6 +261,68 @@ enum View {
     Console,
 }
 
+/// The shark's way along the ring of islets while the player goes through the Systems faster than it
+/// could jump from one to the next: it flies, and the camera with it.
+struct Flight {
+    /// Where they are on the ring, as a System's number, which goes on past the last one and the first.
+    ring: Spring,
+    /// To the left (-1) or right (1).
+    dir: f32,
+    /// How long ago the player went on to another System, in seconds.
+    since: f32,
+    /// How far off the ring the camera and the shark were when it set off, and how much of that is left.
+    camera_off: Place,
+    shark_off: Place,
+    off: f32,
+}
+
+impl Flight {
+    /// Its height over the islets.
+    const HEIGHT: f32 = 1.15;
+    /// How many Systems a second are its full speed.
+    const FAST: f32 = 7.0;
+
+    fn step(&mut self, dt: f32) {
+        self.ring.step(dt);
+        self.since += dt;
+        self.off = follow(self.off, 0.0, 7.0, dt);
+    }
+
+    /// From 0, on the spot, to 1.
+    fn speed(&self) -> f32 {
+        smooth(0.12, 1.0, self.ring.v.abs() / Flight::FAST)
+    }
+
+    /// Whether the player has stopped, and it is where they stopped.
+    fn is_there(&self) -> bool {
+        self.since > 0.13 && (self.ring.to - self.ring.x).abs() < 0.3 && self.ring.v.abs() < 2.6
+    }
+}
+
+/// How far `b` is from `a`.
+fn off(a: &Place, b: &Place) -> Place {
+    Place {
+        at: sub(b.at, a.at),
+        yaw: near(a.yaw, b.yaw) - a.yaw,
+    }
+}
+
+/// `a` and `k` times `off` further.
+fn further(a: &Place, off: &Place, k: f32) -> Place {
+    Place {
+        at: add(a.at, off.at, k),
+        yaw: a.yaw + off.yaw * k,
+    }
+}
+
+/// Where the shark strolls on the islet at `on`.
+fn stroll(on: &Place) -> Place {
+    Place {
+        at: at(&on.matrix(), [0.62, 0.0, 0.5]),
+        yaw: on.yaw + 0.08,
+    }
+}
+
 /// Where the shark sits next to a Game: see [`Scene::show_details`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Seat {
@@ -306,6 +368,7 @@ pub struct Scene {
     /// Where it was in the last picture.
     hand: M4,
     shark: Shark,
+    flight: Option<Flight>,
     splash: Splash,
     /// How far the plants of each island have grown: they sprout where the shark lives.
     grown: Vec<Spring>,
@@ -328,6 +391,8 @@ pub struct Scene {
 const HOME: [f32; 5] = [0.0, 2.22, 2.3, 5.0, -0.105];
 /// The camera on the Systems.
 const SYSTEMS_LENS: [f32; 5] = [0.0, 0.1, 3.1, 8.9, -0.13];
+/// The same while the shark flies: a little further back.
+const FLIGHT_LENS: [f32; 5] = [0.0, 0.1, 3.5, 10.0, -0.14];
 
 /// The way round the island to where the shark sits, seen from its middle.
 const SEAT: f32 = -0.75;
@@ -342,6 +407,12 @@ fn seat_lens(radius: f32) -> [f32; 5] {
 
 fn camera(on: &Place, [turn, x, y, z, tilt]: [f32; 5]) -> M4 {
     mm([on.matrix(), turn_y(turn), shift(x, y, z), turn_x(tilt)])
+}
+
+/// How many Systems further `to` is than `from` on the short way round the ring; less than 0 to the left.
+pub fn way_round(from: usize, to: usize) -> i32 {
+    let n = SYSTEMS.len() as i32;
+    (to as i32 - from as i32 + n / 2).rem_euclid(n) - n / 2
 }
 
 /// How long the handheld takes from one hold to another, in seconds.
@@ -445,6 +516,7 @@ impl Scene {
             hand_way: 1.0,
             hand: scale(1.0),
             shark: Shark::new(stand(&home), Stance::Show),
+            flight: None,
             splash: Splash::default(),
             grown: (0..rows.len())
                 .map(|i| Spring::new(if i == 0 { 1.0 } else { 0.0 }, 1.3, 0.55))
@@ -584,6 +656,9 @@ impl Scene {
 
     /// The shark jumps to where it stands from now on.
     fn leap(&mut self, leap: Leap) {
+        if self.flight.take().is_some() {
+            self.aim();
+        }
         if self.is_opening() {
             // The player hasn't seen it anywhere else yet: the opening goes on there.
             for s in self
@@ -753,13 +828,7 @@ impl Scene {
         }
         match self.view {
             View::Home | View::Console => stand(&self.place()),
-            View::Systems => {
-                let on = self.place();
-                Place {
-                    at: at(&on.matrix(), [0.62, 0.0, 0.5]),
-                    yaw: on.yaw + 0.08,
-                }
-            }
+            View::Systems => stroll(&self.place()),
         }
     }
 
@@ -775,6 +844,7 @@ impl Scene {
             _ if self.desk.is_some() => DESK,
             _ if self.seated => seat_lens(self.radius()),
             View::Home | View::Console => HOME,
+            View::Systems if self.flight.is_some() => FLIGHT_LENS,
             View::Systems => SYSTEMS_LENS,
         };
         for (s, to) in self.lens.iter_mut().zip(lens) {
@@ -959,7 +1029,11 @@ impl Scene {
         } else if system != self.system {
             let n = SYSTEMS.len();
             let right = (system + n - self.system) % n <= n / 2;
-            self.system = system;
+            let way = way_round(self.system, system);
+            let from = std::mem::replace(&mut self.system, system);
+            if self.flies(from, way) {
+                return self.fly(from, way);
+            }
             self.aim();
             let leap = Leap {
                 dur: 0.56,
@@ -971,6 +1045,60 @@ impl Scene {
                 pocket: false,
             };
             self.leap(leap);
+        }
+    }
+
+    /// Whether the shark flies `way` Systems further from the `from`-th: when it is still on its way
+    /// there, or has far to go.
+    fn flies(&self, from: usize, way: i32) -> bool {
+        const NEARBY: f32 = 7.0;
+        if self.still || self.is_opening() {
+            return false;
+        }
+        let from = world::islet(from, self.rows.len());
+        let is_there = len(sub(self.base().at, from.at)) < NEARBY;
+        self.flight.is_some() || is_there && (self.shark.is_jumping() || way.abs() > 2)
+    }
+
+    /// Flies on, `way` Systems further than the `from`-th.
+    fn fly(&mut self, from: usize, way: i32) {
+        let start = world::islet(from, self.rows.len());
+        let (camera, shark) = (self.base(), self.shark.at());
+        let flight = self.flight.get_or_insert_with(|| Flight {
+            ring: Spring::new(from as f32, 1.7, 1.0),
+            dir: 1.0,
+            since: 0.0,
+            camera_off: off(&start, &camera),
+            shark_off: off(&stroll(&start), &shark),
+            off: 1.0,
+        });
+        flight.ring.to += way as f32;
+        flight.dir = way.signum() as f32;
+        flight.since = 0.0;
+        self.aim();
+    }
+
+    /// Moves the shark and the camera along the ring.
+    fn step_flight(&mut self, dt: f32) {
+        let Some(flight) = &mut self.flight else { return };
+        flight.step(dt);
+        let on = world::on_ring(flight.ring.x, self.rows.len());
+        let camera = further(&on, &flight.camera_off, flight.off);
+        let [x, y, z] = camera.at;
+        for (s, now) in self.base.iter_mut().zip([x, y, z, camera.yaw]) {
+            // It goes on like that where the flight ends.
+            s.v = if dt > 0.0 { (now - s.x) / dt } else { s.v };
+            s.x = now;
+        }
+        let mut shark = further(&stroll(&on), &flight.shark_off, flight.off);
+        let bob = (self.time * 6.5).sin() * 0.05;
+        shark.at[1] += (Flight::HEIGHT + bob) * (1.0 - flight.off);
+        self.shark.fly(shark, flight.dir, flight.speed(), dt);
+        if flight.is_there() {
+            let dir = flight.dir;
+            self.flight = None;
+            self.aim();
+            self.shark.alight(self.standing(), dir);
         }
     }
 
@@ -1086,6 +1214,7 @@ impl Scene {
 
     /// Puts everything at rest where it is on its way to.
     pub fn rest(&mut self) {
+        self.flight = None;
         self.set_levels();
         self.aim();
         self.shark = Shark::new(self.standing(), self.stance());
@@ -1123,8 +1252,11 @@ impl Scene {
         let dt = if self.still { f32::INFINITY } else { dt };
         self.dt = dt;
         self.time = if self.still { 0.0 } else { self.time + dt };
+        self.step_flight(dt);
         // On a jump with the camera, the camera is exactly where the shark's way is; else it follows.
-        if let Some(on) = self.shark.ride(dt) {
+        if self.flight.is_some() {
+            // It is where the shark is already.
+        } else if let Some(on) = self.shark.ride(dt) {
             let [x, y, z] = on.at;
             for (s, now) in self.base.iter_mut().zip([x, y, z, on.yaw]) {
                 s.x = now;
@@ -1434,7 +1566,7 @@ impl Scene {
 
     /// The islets close by, once the shark is among them.
     fn near(&self) -> Vec<Near> {
-        if !self.is_on_the_map() || self.shark.is_riding() {
+        if !self.is_on_the_map() || self.shark.is_riding() || self.flight.is_some() {
             return Vec::new();
         }
         let n = SYSTEMS.len() as i32;
@@ -1843,6 +1975,74 @@ mod tests {
     }
 
     /// The handheld hangs in the same place of the picture on Home and in a System, wherever that is.
+    /// Where the shark is in the picture, from the left and the top, 0 to 1.
+    fn in_the_picture(s: &Scene, f: &Frame) -> (f32, f32) {
+        let [x, y, _] = f.spot(add(s.shark.at().at, [0.0, 0.8, 0.0], 1.0), 1080.0);
+        (x / 1920.0, y / 1080.0)
+    }
+
+    #[test]
+    fn the_shark_flies_along_while_the_systems_rush_by() {
+        for dir in [1, SYSTEMS.len() - 1] {
+            let mut s = scene();
+            s.show_systems(0);
+            run(&mut s, 3.0);
+            let start = s.shark.at().at[1];
+            let mut last = s.base().at;
+            // More than one time round the ring, a System every 80 ms.
+            for step in 0..30 {
+                s.show_systems((s.system() + dir) % SYSTEMS.len());
+                for _ in 0..5 {
+                    let f = s.step(DT);
+                    let (x, y) = in_the_picture(&s, &f);
+                    assert!(
+                        (0.3..0.7).contains(&x) && (0.3..0.8).contains(&y),
+                        "{step}: {x} {y}"
+                    );
+                    let now = s.base().at;
+                    assert!(len(sub(now, last)) < 1.6, "{step}: the camera jumps");
+                    let middle = world::ring(s.rows.len());
+                    let out = len(sub([now[0], middle[1], now[2]], middle));
+                    assert!(out > 12.0, "{step}: the camera leaves the ring, {out}");
+                    last = now;
+                }
+                if step > 4 {
+                    assert!(s.shark.at().at[1] > start + 0.7, "{step}: it is in the air");
+                }
+            }
+            assert!(s.is_moving());
+            let f = run(&mut s, 2.0);
+            assert!(!s.is_moving(), "it has landed");
+            assert_eq!(f.near[2].system, s.system());
+            assert!(len(sub(s.shark.at().at, s.standing().at)) < 0.01);
+            assert!(len(sub(s.base().at, s.place().at)) < 0.05);
+        }
+    }
+
+    #[test]
+    fn a_system_far_off_is_flown_to_and_the_next_one_is_a_jump() {
+        let mut s = scene();
+        s.show_systems(0);
+        run(&mut s, 3.0);
+        s.show_systems(1);
+        assert!(s.flight.is_none());
+        run(&mut s, 3.0);
+        s.show_systems(7);
+        assert!(s.flight.is_some());
+        run(&mut s, 0.2);
+        // On to its Games in the middle of the flight.
+        s.show_console(7, &[1, 2, 3], 0);
+        assert!(s.flight.is_none());
+        run(&mut s, 2.0);
+        assert!(len(sub(s.shark.at().at, s.standing().at)) < 0.01);
+        assert!(len(sub(s.base().at, s.place().at)) < 0.05);
+        s.show_systems(7);
+        run(&mut s, 2.0);
+        s.set_still(true);
+        s.show_systems(14);
+        assert!(s.flight.is_none(), "Reduced motion goes there at once");
+    }
+
     #[test]
     fn a_systems_games_look_like_a_shelf() {
         let home = on_the_handheld(&Scene::new(vec![vec![5]], false, true).step(DT)).1;

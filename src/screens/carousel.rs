@@ -6,7 +6,7 @@ use super::behind::{self, Behind, Jolt, Moment, Page, middle_dy};
 use super::console_page::{ConsolePage, count_label, grid, new_scene};
 use crate::ctx::Ctx;
 use crate::library::db::Library;
-use crate::scene::{Frame, Scene};
+use crate::scene::{Frame, Scene, way_round as way};
 use crate::systems::{self, SYSTEMS, System};
 use crate::ui::anim::Eased;
 use crate::ui::bay::{self, NAVY, Palette, STEP, YELLOW, names, words};
@@ -37,15 +37,13 @@ const SQUARE_TAU: f32 = 0.06;
 /// How much of its colour the square of a System without Games has (FR-CAR-4).
 const PALE: f32 = 0.35;
 
+/// While a direction is held, at least this many milliseconds pass from one System to the next: the
+/// shark flies past all of them in a second and a half, and their names can still be read.
+const HELD_MS: u64 = 80;
+
 /// The System `steps` away from `index` in System Order, wrapping around both ends (FR-CAR-7).
 fn wrap(index: usize, steps: i32) -> usize {
     (index as i32 + steps).rem_euclid(SYSTEMS.len() as i32) as usize
-}
-
-/// How many steps the short way from one System to another is; to the left when negative.
-fn way(from: usize, to: usize) -> i32 {
-    let n = SYSTEMS.len() as i32;
-    (to as i32 - from as i32 + n / 2).rem_euclid(n) - n / 2
 }
 
 /// Where the square of the `i`-th System is clicked.
@@ -84,6 +82,8 @@ pub struct Carousel {
     /// The wheel's `dy` turned into whole Systems: a touchpad sends many small ones (FR-CAR-2).
     notches: Notches,
     jolt: Jolt,
+    /// When the last step came, in milliseconds.
+    stepped: u64,
     /// How chosen each System's square looks, from 0 to 1.
     chosen: [Eased; SYSTEMS.len()],
     hits: Vec<(Rect, usize)>,
@@ -101,6 +101,7 @@ impl Carousel {
             saved: focus,
             notches: Notches::default(),
             jolt: Jolt::REST,
+            stepped: 0,
             chosen: std::array::from_fn(|i| Eased::new(if i == focus { 1.0 } else { 0.0 })),
             hits: Vec::new(),
         }
@@ -111,13 +112,27 @@ impl Carousel {
     }
 
     /// Moves the focus `steps` Systems right (left when negative) (FR-CAR-7). Doesn't save: while
-    /// a direction is held, this runs about every 35 ms, and saving the chosen System is deferred
+    /// a direction is held, this runs many times a second, and saving the chosen System is deferred
     /// to `save` (FR-CAR-6).
     fn step(&mut self, steps: i32) {
         if steps != 0 {
             self.focus = wrap(self.focus, steps);
             self.jolt = Jolt::from(steps.signum(), 0);
         }
+    }
+
+    /// One System on in the direction that is pressed or held.
+    fn go(&mut self, by: i32, ctx: &Ctx) {
+        if !ctx.repeat {
+            self.step(by);
+        } else if ctx.ticks.saturating_sub(self.stepped) >= HELD_MS {
+            self.step(by);
+            // The name would only shake.
+            self.jolt = Jolt::REST;
+        } else {
+            return;
+        }
+        self.stepped = ctx.ticks;
     }
 
     /// Writes the chosen System as the last viewed, if it isn't already saved (FR-CAR-6).
@@ -272,8 +287,8 @@ impl Screen for Carousel {
 
     fn handle(&mut self, input: Input, ctx: &mut Ctx) -> Transition {
         match input {
-            Input::Action(Action::Left) => self.step(-1),
-            Input::Action(Action::Right) => self.step(1),
+            Input::Action(Action::Left) => self.go(-1, ctx),
+            Input::Action(Action::Right) => self.go(1, ctx),
             Input::Action(Action::Up | Action::Down) if !ctx.repeat => {
                 self.behind.with(Scene::stumble);
             }
@@ -385,6 +400,22 @@ mod tests {
             act(&mut carousel, &mut ctx, Input::Action(Action::Left));
         }
         assert_eq!(carousel.system().id, "ps5", "whole laps come back to the start");
+    }
+
+    #[test]
+    fn a_held_direction_goes_on_at_most_every_80_ms() {
+        let mut ctx = Ctx::empty();
+        let mut carousel = carousel(&ctx);
+        act(&mut carousel, &mut ctx, Input::Action(Action::Right));
+        ctx.repeat = true;
+        for ms in 1..=400 {
+            ctx.ticks = ms;
+            act(&mut carousel, &mut ctx, Input::Action(Action::Right));
+        }
+        assert_eq!(carousel.focus, 1 + 5);
+        ctx.repeat = false;
+        act(&mut carousel, &mut ctx, Input::Action(Action::Right));
+        assert_eq!(carousel.focus, 7, "a press always counts");
     }
 
     #[test]

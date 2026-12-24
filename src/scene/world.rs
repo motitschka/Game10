@@ -45,7 +45,12 @@ pub fn ring(shelves: usize) -> V3 {
 
 /// Where the islet of the `system`-th System is. It faces out of the ring.
 pub fn islet(system: usize, shelves: usize) -> Place {
-    let yaw = system as f32 / SYSTEMS.len() as f32 * std::f32::consts::TAU;
+    on_ring(system as f32, shelves)
+}
+
+/// The spot on the ring at `system`, which may be between two Systems, or past the last or first one.
+pub fn on_ring(system: f32, shelves: usize) -> Place {
+    let yaw = system / SYSTEMS.len() as f32 * std::f32::consts::TAU;
     Place {
         at: add(ring(shelves), [yaw.sin() * RING, WATER, yaw.cos() * RING], 1.0),
         yaw,

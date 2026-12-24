@@ -10,6 +10,7 @@
   played it.
 - **The Carousel** is a ring of islets, one per System, and a System opens as a row of covers. X shows the same
   Games as a grid.
+- Going through the Systems fast, the shark flies along the ring instead of jumping, and lands where you stop.
 - **Games per row** goes from 5 to 8 now (6 unless you change it), and **Show Playtime** is On or Off: Home always
   shows it.
 - The app starts with a short opening. Any key, button or click skips it, and it doesn't play with Reduced
