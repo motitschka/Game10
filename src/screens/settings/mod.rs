@@ -815,22 +815,22 @@ mod tests {
         };
         assert_eq!(ctx.games_per_row, 6);
 
-        let (x, y) = arrow(&s, 2, Action::Left);
+        let (x, y) = arrow(&s, 3, Action::Left);
         mouse(&mut s, ctx, x, y);
         assert_eq!(ctx.games_per_row, 5, "‹ steps back once");
-        assert_eq!(at(&s), (Focus::Rows, "Display", 2), "and focuses the row");
+        assert_eq!(at(&s), (Focus::Rows, "Display", 3), "and focuses the row");
 
         act(&mut s, ctx, Action::Back);
-        let (x, y) = arrow(&s, 2, Action::Right);
+        let (x, y) = arrow(&s, 3, Action::Right);
         mouse(&mut s, ctx, x, y);
         assert_eq!(ctx.games_per_row, 6, "› steps forward once");
         mouse(&mut s, ctx, x, y);
         assert_eq!(ctx.games_per_row, 7, "and again");
 
         act(&mut s, ctx, Action::Back);
-        let title = row_rects(&s.rows)[2].0;
+        let title = row_rects(&s.rows)[3].0;
         mouse(&mut s, ctx, RX + 42.0, title.y + 10.0);
-        assert_eq!(at(&s), (Focus::Rows, "Display", 2));
+        assert_eq!(at(&s), (Focus::Rows, "Display", 3));
         assert_eq!(ctx.games_per_row, 8, "a click on the title steps it forward once");
     }
 

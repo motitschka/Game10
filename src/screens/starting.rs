@@ -39,6 +39,8 @@ pub struct Starting {
     cover: Pixels,
     colour: Colour,
     moves: bool,
+    /// The Minimal design: the name on a plain background.
+    plain: bool,
     t: f32,
     /// Whether the picture that waits for the Core has been there.
     waited: bool,
@@ -72,7 +74,7 @@ impl Press {
 impl Starting {
     /// Starts `play`'s Game from the menus as they are.
     pub fn new(gfx: &mut Gfx<'_>, ctx: &Ctx, play: Play) -> Starting {
-        let moves = ctx.animate && gfx.has_scene();
+        let moves = ctx.animate && !ctx.plain;
         let system = systems::by_id(&play.game.system);
         let colour = Colour::hex(system.map_or(0x5B6477, |s| s.colour));
         let cover = match ctx.artwork.cover(&ctx.library, &play.game) {
@@ -82,7 +84,10 @@ impl Starting {
         if moves {
             ctx.behind.throw();
         }
-        Starting::with(play, cover, colour, moves)
+        Starting {
+            plain: ctx.plain,
+            ..Starting::with(play, cover, colour, moves)
+        }
     }
 
     fn with(play: Play, cover: Pixels, colour: Colour, moves: bool) -> Starting {
@@ -91,6 +96,7 @@ impl Starting {
             cover,
             colour,
             moves,
+            plain: false,
             t: if moves { 0.0 } else { READY },
             waited: false,
             opened: None,
@@ -161,6 +167,10 @@ impl Starting {
     pub fn draw(&self, gfx: &mut Gfx<'_>, look: Palette) {
         if self.t < FILLS || self.is_over() {
             return;
+        }
+        if self.plain {
+            gfx.fill_window(bay::ground(look));
+            return self.draw_name(gfx, look);
         }
         let (w, h) = gfx.window_size();
         let light = self.colour.mix(bay::WHITE, 0.35);

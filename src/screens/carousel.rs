@@ -183,7 +183,7 @@ impl Carousel {
             },
         );
         self.jolt.step(ctx, moment.dt);
-        if self.behind.with(|scene| scene.is_moving()) == Some(false) {
+        if !self.behind.is_moving() {
             self.save(ctx);
         }
         self.hits = Self::places(&moment.frame);

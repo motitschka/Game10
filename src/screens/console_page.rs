@@ -29,6 +29,8 @@ const NAME: (f32, f32) = (144.0, 54.0);
 const LINE: (f32, f32) = (202.0, 34.0);
 /// The notice of a missing Standalone Emulator, under the line.
 const NOTICE: (f32, f32) = (256.0, 56.0);
+/// Where it is in the Minimal design.
+const BELOW_COVERS: f32 = 900.0;
 
 /// How many Games Page Up and Page Down go along the row: as many as are in the picture.
 const PAGE: usize = 5;
@@ -202,13 +204,21 @@ impl ConsolePage {
         let dy = middle_dy();
         let left = bay::MARGIN;
         let style = names(44, look.ink);
-        let base = gfx.baseline(NAME.0 + dy, NAME.1, style);
+        // The Minimal design has a cover under the name, so all of it is on one line there.
+        let (name_y, line_y, beside) = if ctx.plain {
+            const TOP: f32 = 112.0;
+            let w = gfx.measure(self.system.name, style);
+            (TOP, TOP + 15.0, w + 26.0)
+        } else {
+            (NAME.0, LINE.0, 0.0)
+        };
+        let base = gfx.baseline(name_y + dy, NAME.1, style);
         gfx.text(left, base, self.system.name, style, Align::Left);
         let style = words(26, Weight::SemiBold, look.ink);
-        let base = gfx.baseline(LINE.0 + dy, LINE.1, style);
+        let base = gfx.baseline(line_y + dy, LINE.1, style);
         let (maker, year) = (self.system.maker.name(), self.system.year);
         let line = format!("{}, {maker}, {year}", count_label(self.games.len()));
-        gfx.text(left, base, &line, style, Align::Left);
+        gfx.text(left + beside, base, &line, style, Align::Left);
         // FR-CAR-9: what to do about it is on the grid.
         if let Some(emulator) = ctx.emulators.missing(self.system) {
             let style = words(26, Weight::SemiBold, NAVY);
@@ -220,7 +230,8 @@ impl ConsolePage {
             let (text_w, help_w) = (gfx.measure(&text, style), gfx.measure(HELP, style));
             let key_w = bay::key_cap_width(gfx, key);
             let w = PAD + text_w + GAP + key_w + GAP + help_w + PAD;
-            let r = Rect::new(left, NOTICE.0 + dy, w, NOTICE.1);
+            let y = if ctx.plain { BELOW_COVERS } else { NOTICE.0 };
+            let r = Rect::new(left, y + dy, w, NOTICE.1);
             bay::panel(gfx, r, STEP, NAVY, YELLOW);
             let base = gfx.baseline(r.y, r.h, style);
             let mut x = r.x + PAD;
@@ -234,7 +245,9 @@ impl ConsolePage {
 
     /// Draws the box about the chosen Game, or the one that says where Games go (FR-CAR-4).
     fn draw_box(&self, gfx: &mut Gfx<'_>, ctx: &Ctx, look: Palette) {
-        gfx.with_layer(self.jolt.layer(middle_dy()), |gfx| {
+        let mut jolt = self.jolt.layer(middle_dy());
+        jolt.dx += behind::box_dx(ctx);
+        gfx.with_layer(jolt, |gfx| {
             if let Some(game) = self.games.get(self.focus) {
                 behind::game_box(gfx, look, game);
                 return;

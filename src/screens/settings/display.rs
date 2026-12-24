@@ -1,4 +1,4 @@
-//! Settings → Display: Startup window mode, Motion,
+//! Settings → Display: Design (FR-UI-10), Startup window mode, Motion,
 //! Games per row (FR-UI-7), Show Playtime (FR-UI-8) and Day and evening (FR-UI-4), then the Screens group with each two-screen System's layout (FR-DS-1,
 //! FR-NEW-2), all cycled choices like Controls' Menu button style.
 
@@ -11,13 +11,14 @@ use crate::ui::input::{Action, Input};
 use crate::ui::lcd::{Icon, Lcd};
 use crate::ui::nav::Transition;
 
-const MODE: usize = 0;
-const MOTION: usize = 1;
-const PER_ROW: usize = 2;
-const PLAYTIME: usize = 3;
-const DAYLIGHT: usize = 4;
+const DESIGN: usize = 0;
+const MODE: usize = 1;
+const MOTION: usize = 2;
+const PER_ROW: usize = 3;
+const PLAYTIME: usize = 4;
+const DAYLIGHT: usize = 5;
 /// The rows before the Screens group.
-const LEADING: usize = 5;
+const LEADING: usize = 6;
 
 /// The Systems with two screens, in System Order: one layout row each, after Startup window mode.
 fn two_screen_systems() -> impl Iterator<Item = (&'static System, &'static ScreenLayouts)> {
@@ -38,6 +39,11 @@ impl Section for Display {
     }
 
     fn rows(&mut self, ctx: &Ctx) -> Vec<Row> {
+        let look = if ctx.minimal { "Minimal" } else { "Full" };
+        let design = Row::new("Design")
+            .choice(look)
+            .sub("Minimal is plain, without the shark and the islands")
+            .lcd(Lcd::icon(Icon::Fin, format!("{look} design"), ""));
         let mode = Row::new("Startup window mode")
             .choice(ctx.window_mode.label())
             .sub("Applies the next time Panthalassa starts")
@@ -74,7 +80,7 @@ impl Section for Display {
                 });
             if i == 0 { row.group("Screens") } else { row }
         });
-        [mode, motion, per_row, playtime, daylight]
+        [design, mode, motion, per_row, playtime, daylight]
             .into_iter()
             .chain(layouts)
             .collect()
@@ -102,6 +108,11 @@ impl Section for Display {
 /// Moves row `i`'s choice to the next one, or the previous one, and saves it. False if there is no
 /// row `i`.
 fn cycle(i: usize, forward: bool, ctx: &mut Ctx) -> bool {
+    if i == DESIGN {
+        // Two choices: either direction flips it.
+        ctx.set_minimal(!ctx.minimal);
+        return true;
+    }
     if i == MODE {
         let mode = if forward {
             ctx.window_mode.next()
@@ -153,9 +164,9 @@ mod tests {
     use crate::ui::input::{Action, Input};
     use crate::ui::nav::{Hits, Nav};
 
-    /// Settings in a Nav over a root screen, with the focus on Display's first row (past Library,
-    /// Artwork, BIOS, Cores, Controls and Home).
-    fn nav() -> Nav {
+    /// Settings in a Nav over a root screen, with the focus on Display's `row`-th row (Display is past
+    /// Library, Artwork, BIOS, Cores, Controls and Home).
+    fn nav(row: usize) -> Nav {
         let mut nav = Nav::single(Box::new(crate::screens::Stub::new("Home")));
         nav.push(Box::new(Settings::new()));
         act(
@@ -171,6 +182,7 @@ mod tests {
                 Action::Right,
             ],
         );
+        act(&mut nav, &mut Ctx::empty(), &vec![Action::Down; row]);
         nav
     }
 
@@ -180,9 +192,27 @@ mod tests {
         }
     }
 
+    /// The Design row flips between Full and Minimal with Right, Left or Confirm, and is saved.
+    #[test]
+    fn the_design_row_turns_the_minimal_design_on_and_off_and_is_saved() {
+        let mut nav = nav(DESIGN);
+        let ctx = &mut Ctx::empty();
+        for (action, minimal, label) in [
+            (Action::Right, true, "Minimal"),
+            (Action::Left, false, "Full"),
+            (Action::Confirm, true, "Minimal"),
+        ] {
+            act(&mut nav, ctx, &[action]);
+            assert_eq!(ctx.minimal, minimal);
+            assert_eq!(ctx.library.minimal().unwrap(), minimal);
+            assert_eq!(Display.rows(ctx)[DESIGN].value.as_deref(), Some(label));
+        }
+        assert_eq!(ctx.window_mode, WindowMode::RememberLast, "untouched");
+    }
+
     #[test]
     fn cycling_the_window_mode_both_ways_saves_it() {
-        let mut nav = nav();
+        let mut nav = nav(MODE);
         let ctx = &mut Ctx::empty();
         for style in [
             WindowMode::AlwaysFullscreen,
@@ -217,6 +247,7 @@ mod tests {
         assert_eq!(
             labels,
             [
+                ("Design", Some("Full"), None),
                 ("Startup window mode", Some("Remember last"), None),
                 ("Motion", Some("Reduced"), None),
                 ("Games per row", Some("6"), None),
@@ -227,34 +258,29 @@ mod tests {
             ]
         );
         assert!(rows.iter().all(|r| r.choice));
-        assert_eq!(rows[3].sub.as_deref(), Some("Beside the chosen Game in a grid"));
-        assert_eq!(rows[5].sub.as_deref(), Some(ScreenLayout::LargeAndSmall.sub()));
+        assert_eq!(
+            rows[PLAYTIME].sub.as_deref(),
+            Some("Beside the chosen Game in a grid")
+        );
+        assert_eq!(
+            rows[LEADING].sub.as_deref(),
+            Some(ScreenLayout::LargeAndSmall.sub())
+        );
     }
 
     /// Down to the DS layout row and Right, Left or Confirm cycle and save DS's layout, which the
     /// row then shows, and leave 3DS's alone; one more Down does the same for 3DS.
     #[test]
     fn cycling_a_layout_row_saves_that_systems_layout() {
-        let mut nav = nav();
+        let mut nav = nav(LEADING);
         let ctx = &mut Ctx::empty();
         let saved = |ctx: &Ctx, id| ctx.library.screen_layout(id).unwrap();
-        act(
-            &mut nav,
-            ctx,
-            &[
-                Action::Down,
-                Action::Down,
-                Action::Down,
-                Action::Down,
-                Action::Down,
-                Action::Right,
-            ],
-        );
+        act(&mut nav, ctx, &[Action::Right]);
         assert_eq!(saved(ctx, "nds"), ScreenLayout::SideBySide);
         assert_eq!(saved(ctx, "3ds"), ScreenLayout::LargeAndSmall);
-        assert_eq!(Display.rows(ctx)[5].value.as_deref(), Some("Side by side"));
+        assert_eq!(Display.rows(ctx)[LEADING].value.as_deref(), Some("Side by side"));
         assert_eq!(
-            Display.rows(ctx)[5].sub.as_deref(),
+            Display.rows(ctx)[LEADING].sub.as_deref(),
             Some(ScreenLayout::SideBySide.sub())
         );
         act(&mut nav, ctx, &[Action::Confirm]);
@@ -273,14 +299,14 @@ mod tests {
     /// `Ctx::animate` on or off, and is saved.
     #[test]
     fn the_motion_row_turns_animation_on_and_off_and_is_saved() {
-        let mut nav = nav();
+        let mut nav = nav(MOTION);
         let ctx = &mut Ctx::empty();
         ctx.animate = true;
-        assert_eq!(Display.rows(ctx)[1].value.as_deref(), Some("Full"));
-        act(&mut nav, ctx, &[Action::Down, Action::Right]);
+        assert_eq!(Display.rows(ctx)[MOTION].value.as_deref(), Some("Full"));
+        act(&mut nav, ctx, &[Action::Right]);
         assert!(!ctx.animate);
         assert!(ctx.library.reduced_motion().unwrap());
-        assert_eq!(Display.rows(ctx)[1].value.as_deref(), Some("Reduced"));
+        assert_eq!(Display.rows(ctx)[MOTION].value.as_deref(), Some("Reduced"));
         act(&mut nav, ctx, &[Action::Left]);
         assert!(ctx.animate);
         assert!(!ctx.library.reduced_motion().unwrap());
@@ -292,9 +318,8 @@ mod tests {
     #[test]
     fn the_day_and_evening_row_steps_through_its_choices_and_is_saved() {
         use crate::ui::bay::Daylight;
-        let mut nav = nav();
+        let mut nav = nav(DAYLIGHT);
         let ctx = &mut Ctx::empty();
-        act(&mut nav, ctx, &[Action::Down; 4]);
         for daylight in [Daylight::Day, Daylight::Evening, Daylight::Clock] {
             act(&mut nav, ctx, &[Action::Right]);
             assert_eq!(ctx.daylight, daylight);
@@ -313,15 +338,14 @@ mod tests {
     /// at either end, and is saved.
     #[test]
     fn the_games_per_row_row_steps_from_5_to_8_and_is_saved() {
-        let mut nav = nav();
+        let mut nav = nav(PER_ROW);
         let ctx = &mut Ctx::empty();
-        act(&mut nav, ctx, &[Action::Down, Action::Down]);
         for n in [7, 8, 5] {
             act(&mut nav, ctx, &[Action::Right]);
             assert_eq!(ctx.games_per_row, n);
             assert_eq!(ctx.library.games_per_row().unwrap(), n);
         }
-        assert_eq!(Display.rows(ctx)[2].value.as_deref(), Some("5"));
+        assert_eq!(Display.rows(ctx)[PER_ROW].value.as_deref(), Some("5"));
         act(&mut nav, ctx, &[Action::Left]);
         assert_eq!(ctx.games_per_row, 8, "wraps round backwards too");
         act(&mut nav, ctx, &[Action::Left, Action::Left, Action::Confirm]);
@@ -335,9 +359,8 @@ mod tests {
     #[test]
     fn the_show_playtime_row_turns_it_off_and_on_and_is_saved() {
         use crate::ui::cover::ShowPlaytime;
-        let mut nav = nav();
+        let mut nav = nav(PLAYTIME);
         let ctx = &mut Ctx::empty();
-        act(&mut nav, ctx, &[Action::Down, Action::Down, Action::Down]);
         for (action, show, label) in [
             (Action::Right, ShowPlaytime::Off, "Off"),
             (Action::Left, ShowPlaytime::Grids, "On"),
@@ -346,7 +369,7 @@ mod tests {
             act(&mut nav, ctx, &[action]);
             assert_eq!(ctx.show_playtime, show);
             assert_eq!(ctx.library.show_playtime().unwrap(), show);
-            assert_eq!(Display.rows(ctx)[3].value.as_deref(), Some(label));
+            assert_eq!(Display.rows(ctx)[PLAYTIME].value.as_deref(), Some(label));
         }
         assert_eq!(ctx.games_per_row, 6, "untouched");
     }

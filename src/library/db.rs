@@ -891,6 +891,15 @@ impl Library {
         self.set_setting("daylight", daylight.id())
     }
 
+    /// Whether the player chose the Minimal design (FR-UI-10); the full one until changed.
+    pub fn minimal(&self) -> Result<bool, DbError> {
+        Ok(self.setting("minimal")?.as_deref() == Some("1"))
+    }
+
+    pub fn set_minimal(&self, minimal: bool) -> Result<(), DbError> {
+        self.set_setting("minimal", if minimal { "1" } else { "0" })
+    }
+
     /// Home's Shelves, in order, each on or off (FR-HOME-2); all four on in their default order
     /// until changed, or if the stored value is not every Shelf once with at least one on.
     pub fn home_shelves(&self) -> Result<HomeShelves, DbError> {
@@ -1805,6 +1814,16 @@ mod tests {
         }
         lib.set_setting("window_mode", "kiosk").unwrap();
         assert_eq!(lib.window_mode().unwrap(), WindowMode::RememberLast);
+    }
+
+    #[test]
+    fn the_design_is_the_full_one_until_changed_and_round_trips() {
+        let lib = Library::open_in_memory().unwrap();
+        assert!(!lib.minimal().unwrap());
+        for minimal in [true, false] {
+            lib.set_minimal(minimal).unwrap();
+            assert_eq!(lib.minimal().unwrap(), minimal);
+        }
     }
 
     #[test]

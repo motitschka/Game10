@@ -355,7 +355,7 @@ impl Screen for PauseMenu {
             gfx.set_image(Paused::IMAGE, Some(&picture));
         }
         let moment = ctx.behind.paused(ctx, false);
-        if ctx.animate && gfx.has_scene() {
+        if ctx.animate {
             self.folded = (self.folded + moment.dt).min(Fold::LASTS);
         } else {
             self.fold = None;

@@ -310,6 +310,8 @@ pub struct Gfx<'tc> {
     /// Whether things fade in as they arrive (`Ctx::animate`, set each frame by the app). Off by
     /// default, so screenshot mode and tests draw everything in full.
     animate: bool,
+    /// The Minimal design.
+    plain: bool,
     /// When each Artwork picture was first drawn, so it fades in over [`ARTWORK_FADE_SECS`].
     arrived: HashMap<u64, std::time::Instant>,
 }
@@ -602,6 +604,7 @@ impl<'tc> Gfx<'tc> {
             fullscreen: FullscreenRequest::default(),
             layer: Layer::NONE,
             animate: false,
+            plain: false,
             arrived: HashMap::new(),
         }
     }
@@ -1039,6 +1042,16 @@ impl<'tc> Gfx<'tc> {
     /// Whether things fade in as they arrive: the app sets it from `Ctx::animate` every frame.
     pub fn set_animate(&mut self, on: bool) {
         self.animate = on;
+    }
+
+    /// Whether panels are drawn plainly, for the Minimal design: the app sets it from `Ctx::plain` every
+    /// frame.
+    pub fn set_plain(&mut self, on: bool) {
+        self.plain = on;
+    }
+
+    pub fn is_plain(&self) -> bool {
+        self.plain
     }
 
     /// How far the Artwork picture `id` has faded in, 0 to 1: 1 once it has been shown for

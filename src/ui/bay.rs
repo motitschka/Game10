@@ -58,6 +58,24 @@ impl Palette {
     }
 }
 
+/// The plain background of the Minimal design in the colours `look`.
+pub fn ground(look: Palette) -> Colour {
+    if look == EVENING {
+        Colour::hex(0x0E1238)
+    } else {
+        Colour::hex(0xE3EBF5)
+    }
+}
+
+/// A light card on [`ground`], for pictures in dark ink.
+pub fn pale(look: Palette) -> Colour {
+    if look == EVENING {
+        Colour::hex(0xB9BDF0)
+    } else {
+        WHITE
+    }
+}
+
 /// When it is evening in the menus (Settings → Display).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Daylight {
@@ -121,8 +139,11 @@ pub const fn names(size: u16, colour: Colour) -> TextStyle {
     TextStyle::new(size, Weight::ExtraBold, colour).family(Family::Rounded)
 }
 
-/// Fills `r` with corners of two steps of `g` each.
+/// Fills `r` with corners of two steps of `g` each; with round ones in the Minimal design.
 fn stepped(gfx: &mut Gfx<'_>, r: Rect, g: f32, c: Colour) {
+    if gfx.is_plain() {
+        return gfx.fill_round_rect(r, (2.0 * g).min(r.w / 2.0).min(r.h / 2.0), c);
+    }
     let g = g.min(r.w / 4.0).min(r.h / 4.0);
     for (dx, y, h) in [
         (2.0 * g, 0.0, g),
@@ -135,9 +156,12 @@ fn stepped(gfx: &mut Gfx<'_>, r: Rect, g: f32, c: Colour) {
     }
 }
 
-/// A panel with corners in steps of `g`: `fill` inside a `line`.
+/// A panel with corners in steps of `g`: `fill` inside a `line`, which the Minimal design leaves out.
 pub fn panel(gfx: &mut Gfx<'_>, r: Rect, g: f32, line: Colour, fill: Colour) {
     let r = Rect::new(r.x.round(), r.y.round(), r.w.round(), r.h.round());
+    if gfx.is_plain() {
+        return stepped(gfx, r, g, fill);
+    }
     stepped(gfx, r, g, line);
     stepped(gfx, r.inset(LINE), g, fill);
 }

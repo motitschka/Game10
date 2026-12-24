@@ -535,7 +535,9 @@ impl Home {
 
     /// Draws the box about what has focus.
     fn draw_box(&self, gfx: &mut Gfx<'_>, ctx: &Ctx, look: Palette) {
-        gfx.with_layer(self.jolt.layer(middle_dy()), |gfx| {
+        let mut jolt = self.jolt.layer(middle_dy());
+        jolt.dx += behind::box_dx(ctx);
+        gfx.with_layer(jolt, |gfx| {
             let row = self.row();
             match self.item() {
                 Item::Game(i) => behind::game_box(gfx, look, &row.games[i]),

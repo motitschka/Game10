@@ -8,6 +8,7 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use super::details::last_played_label;
+use super::flat::{self, Flat};
 use crate::artwork::{Art, Picture};
 use crate::ctx::Ctx;
 use crate::library::db::{GameRow, Shelf};
@@ -20,7 +21,7 @@ use crate::ui::bay::{self, NAVY, Palette, STEP, YELLOW, names, words};
 use crate::ui::cover::{self, ellipsize, fit_lines};
 use crate::ui::desk;
 use crate::ui::gfx::{Align, CoverLook, Gfx, Layer};
-use crate::ui::lcd::{Lcd, Paused};
+use crate::ui::lcd::{GREEN, Lcd, Paused};
 use crate::ui::text::Weight;
 use crate::ui::text_entry::{self, FIELD_H, TextEntry, mask};
 use crate::ui::theme::Colour;
@@ -71,8 +72,10 @@ struct State {
     since: f32,
     /// What the handheld shows at the desk.
     lcd: Option<Lcd>,
-    /// The handheld's own picture where there is no OpenGL, and what it shows.
-    flat: Option<(String, Picture)>,
+    /// The handheld's own picture for the Minimal design, and what it shows.
+    lcd_picture: Option<(String, Picture)>,
+    /// Where everything lies in the Minimal design.
+    flat: Flat,
     /// Whether a panel lies over the right of the picture.
     covered: bool,
     look: Option<Palette>,
@@ -143,7 +146,8 @@ impl Behind {
         let is_new = state.scene.is_none();
         let scene = state.scene.get_or_insert_with(make);
         let held = state.opening == Plan::Hold;
-        scene.set_still(!ctx.animate && !held);
+        // The Minimal design moves things in its own way.
+        scene.set_still((!ctx.animate || ctx.plain) && !held);
         scene.set_evening(ctx.evening);
         show(scene);
         scene.sleep(page == Page::Paused);
@@ -180,8 +184,15 @@ impl Behind {
         state.look = Some(look);
         let come = ((state.since - WORDS_WAIT) / WORDS_TAKE).clamp(0.0, 1.0);
         state.words = come * left(state.leaves);
+        let mut frame = scene.step(dt);
+        if ctx.plain {
+            if opens || is_new {
+                state.flat = Flat::default();
+            }
+            state.flat.lay(&mut frame, &scene.subject(), !ctx.animate, dt);
+        }
         Moment {
-            frame: scene.step(dt),
+            frame,
             look,
             dt,
             covered: state.covered,
@@ -340,10 +351,11 @@ impl Behind {
 
     /// Draws `lcd` flat in `r`, painted anew only when it shows something else.
     fn draw_flat(&self, gfx: &mut Gfx<'_>, lcd: &Lcd, r: Rect) {
-        let shows = format!("{lcd:?}");
-        let flat = &mut self.0.borrow_mut().flat;
+        let ground = bay::pale(self.look());
+        let shows = format!("{lcd:?} on {ground:?}");
+        let flat = &mut self.0.borrow_mut().lcd_picture;
         if flat.as_ref().is_none_or(|(was, _)| *was != shows) {
-            let ((w, h), rgba) = lcd.paint(gfx);
+            let ((w, h), rgba) = lcd.paint(gfx, ground);
             *flat = Some((shows, Picture::new(w, h, rgba)));
         }
         if let Some((_, picture)) = flat {
@@ -354,6 +366,12 @@ impl Behind {
     /// Whether the shark is beside a list or a grid.
     pub fn is_desk(&self) -> bool {
         self.0.borrow().page == Some(Page::Desk)
+    }
+
+    /// Whether the chosen System is still on its way to where it is shown.
+    pub fn is_moving(&self) -> bool {
+        let state = self.0.borrow();
+        state.scene.as_ref().is_some_and(Scene::is_moving) || state.flat.is_moving()
     }
 
     /// From now on a panel lies over the right of the picture, or none does.
@@ -541,7 +559,7 @@ pub fn draw_scene<'a>(gfx: &mut Gfx<'_>, ctx: &Ctx, frame: &Frame, face: impl Fn
             Some((card, face, art))
         })
         .collect();
-    if gfx.has_scene() {
+    if !ctx.plain {
         for (card, face, art) in &arts {
             dress(gfx, card.cover, face, art);
         }
@@ -549,35 +567,52 @@ pub fn draw_scene<'a>(gfx: &mut Gfx<'_>, ctx: &Ctx, frame: &Frame, face: impl Fn
             return;
         }
     }
-    // Without OpenGL: the covers in their places before a plain sky.
-    let sky = |c: [f32; 3]| {
-        let [r, g, b] = c.map(|v| (v.clamp(0.0, 1.0) * 255.0).round() as u8);
-        Colour { r, g, b, a: 255 }
-    };
-    gfx.fill_window(sky(frame.tones[1]));
+    let look = ctx.behind.look();
+    gfx.fill_window(bay::ground(look));
     for near in &frame.near {
-        let r = around(frame, near.middle);
-        let colour = Colour::hex(systems::SYSTEMS[near.system].colour);
-        bay::panel(gfx, r.inset(r.w * 0.12), STEP, bay::WHITE, colour);
+        draw_tile(gfx, ctx, look, near.system, around(frame, near.middle));
     }
     for (card, face, art) in arts.iter().rev() {
         let r = place(frame, card);
-        gfx.fill_rect(
-            r.inset(-5.0),
-            if card.border < 0.001 { YELLOW } else { bay::WHITE },
-        );
         match (face, art) {
             (Face::Game(_), Art::Ready(picture)) => gfx.draw_picture(picture, r, 0.0),
             (Face::Game(game), _) => cover::draw_bay(gfx, r, game, art),
             (Face::Lcd(lcd), _) => ctx.behind.draw_flat(gfx, lcd, r),
-            (Face::Title(..), _) => {
+            (Face::Title(title, line), _) => {
                 gfx.fill_rect(r, YELLOW);
-                let style = words(28, Weight::Bold, NAVY);
-                let base = gfx.baseline(r.y, r.h, style);
-                gfx.text(r.x + r.w / 2.0, base, "See all", style, Align::Centre);
+                let size = r.w / 240.0;
+                let big = names((32.0 * size) as u16, NAVY);
+                let small = words((22.0 * size) as u16, Weight::SemiBold, NAVY);
+                let (x, y) = (r.x + r.w / 2.0, r.y + r.h / 2.0);
+                gfx.text(x, y, title, big, Align::Centre);
+                gfx.text(x, y + 36.0 * size, line, small, Align::Centre);
             }
         }
     }
+}
+
+/// Draws the `system`-th System's tile over `r`, pale if it has no Games.
+fn draw_tile(gfx: &mut Gfx<'_>, ctx: &Ctx, look: Palette, system: usize, r: Rect) {
+    const PALE: f32 = 0.3;
+    let is_empty = ctx.behind.with(|scene| scene.is_empty(system)) == Some(true);
+    let system = &systems::SYSTEMS[system];
+    let colour = Colour::hex(system.colour);
+    let (fill, ink) = if is_empty {
+        (bay::ground(look).mix(colour, PALE), look.ink)
+    } else {
+        (colour, bay::WHITE)
+    };
+    gfx.fill_round_rect(r, 16.0, fill);
+    let wide = gfx.measure(system.short, names(100, ink)).max(1.0);
+    let size = (r.w * 0.76 / wide * 100.0).min(r.w * 0.26);
+    let style = names(size as u16, ink);
+    let base = gfx.baseline(r.y, r.h, style);
+    gfx.text(r.x + r.w / 2.0, base, system.short, style, Align::Centre);
+}
+
+/// How far what is under the covers after the chosen one is from [`BOX`] in the design that is shown.
+pub fn box_dx(ctx: &Ctx) -> f32 {
+    if ctx.plain { flat::AFTER - BOX.x } else { 0.0 }
 }
 
 /// Sees to it that the scene's `cover` shows its Game's Artwork, or a drawn cover until it arrives
@@ -593,7 +628,7 @@ fn dress(gfx: &mut Gfx<'_>, cover: u64, face: &Face, art: &Art) {
     let (title, tag, colour) = match face {
         Face::Lcd(lcd) => {
             let look = CoverLook::Drawn(format!("{lcd:?}"));
-            return gfx.scene_cover(cover, look, |gfx| lcd.paint(gfx));
+            return gfx.scene_cover(cover, look, |gfx| lcd.paint(gfx, GREEN));
         }
         Face::Game(game) => {
             let system = systems::by_id(&game.system);
@@ -696,10 +731,13 @@ pub fn place(frame: &Frame, card: &Card) -> Rect {
     Rect::new(x, y, w, h)
 }
 
+/// How far round an islet's middle it is clicked, in the scene's lengths.
+pub const ISLET: f32 = 1.9;
+
 /// A square on the canvas round the islet whose middle is at `middle`.
 pub fn around(frame: &Frame, middle: [f32; 3]) -> Rect {
     let [x, y, size] = frame.spot(middle, crate::ui::h());
-    let r = 1.9 * size;
+    let r = ISLET * size;
     Rect::new(x - r, y - r, 2.0 * r, 2.0 * r)
 }
 
@@ -721,8 +759,10 @@ pub const SIDE_HEAD: f32 = 204.0;
 pub fn side_head(gfx: &mut Gfx<'_>, ctx: &Ctx, look: Palette, r: Rect, game: &GameRow, line: &str) {
     const PAD: f32 = 30.0;
     let art = Rect::new(r.x + PAD + 4.0, r.y + PAD + 4.0, 96.0, 144.0);
-    gfx.fill_rect(art.inset(-8.0), look.ink);
-    gfx.fill_rect(art.inset(-4.0), bay::WHITE);
+    if !gfx.is_plain() {
+        gfx.fill_rect(art.inset(-8.0), look.ink);
+        gfx.fill_rect(art.inset(-4.0), bay::WHITE);
+    }
     cover::draw_bay(gfx, art, game, &ctx.artwork.cover(&ctx.library, game));
     let x = art.x + art.w + 30.0;
     let room = r.x + r.w - PAD - x;
@@ -814,11 +854,13 @@ pub fn box_with_title(gfx: &mut Gfx<'_>, look: Palette, title: &str, below: f32)
     let title_h = lines.len() as f32 * line_h;
     let h = (BOX_TOP + title_h + below + BOX_BOTTOM).max(BOX.h);
     bay::panel(gfx, Rect::new(BOX.x, BOX.y, BOX.w, h), STEP, look.ink, look.paper);
-    // The corner that points at the shark.
-    let (x, y) = (BOX.x - 32.0, BOX.y + 80.0);
-    gfx.fill_rect(Rect::new(x, y + 12.0, 12.0, 16.0), look.ink);
-    gfx.fill_rect(Rect::new(x + 8.0, y + 8.0, 24.0, 24.0), look.ink);
-    gfx.fill_rect(Rect::new(x + 16.0, y + 12.0, 24.0, 16.0), look.paper);
+    if !gfx.is_plain() {
+        // The corner that points at the shark.
+        let (x, y) = (BOX.x - 32.0, BOX.y + 80.0);
+        gfx.fill_rect(Rect::new(x, y + 12.0, 12.0, 16.0), look.ink);
+        gfx.fill_rect(Rect::new(x + 8.0, y + 8.0, 24.0, 24.0), look.ink);
+        gfx.fill_rect(Rect::new(x + 16.0, y + 12.0, 24.0, 16.0), look.paper);
+    }
     let style = names(size, look.ink);
     let mut y = BOX.y + BOX_TOP;
     for line in lines {

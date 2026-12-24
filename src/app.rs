@@ -163,6 +163,10 @@ fn open_library(ctx: &mut Ctx, config: &Config) -> Result<(), String> {
         eprintln!("panthalassa: can't read the day and evening setting: {e}");
         Daylight::default()
     });
+    ctx.minimal = ctx.library.minimal().unwrap_or_else(|e| {
+        eprintln!("panthalassa: can't read the design: {e}");
+        false
+    });
     ctx.load_screen_layouts();
     Ok(())
 }
@@ -325,8 +329,9 @@ fn interactive(
     if fullscreen {
         gfx.set_fullscreen(true);
     }
-    // The opening, before Home. First-run Setup has none, nor have the menus without OpenGL.
-    if nav.has_library() && gfx.has_scene() {
+    // The opening, before Home. First-run Setup has none, nor has the Minimal design.
+    ctx.plain = ctx.minimal || !gfx.has_scene();
+    if nav.has_library() && !ctx.plain {
         ctx.behind.open();
     }
     let mut events = sdl.event_pump().map_err(|e| e.to_string())?;
@@ -447,6 +452,7 @@ fn interactive(
         }
         ctx.input_kind = input.controls.kind;
         ctx.evening = ctx.daylight.is_evening(sdl::now_local().map(|now| now.hour));
+        ctx.plain = ctx.minimal || !gfx.has_scene();
         hits = draw(&mut gfx, &mut nav, &ctx, &input.view(), &clock());
         gfx.present();
         if !vsync && let Some(left) = FRAME.checked_sub(frame_start.elapsed()) {
@@ -677,6 +683,7 @@ fn screenshot(mut nav: Nav, mut ctx: Ctx, mut launcher: Launcher, shot: Screensh
 /// with a cap in case it never does. Without `--artwork` nothing is ever loading.
 fn draw_settled(gfx: &mut Gfx<'_>, nav: &mut Nav, ctx: &mut Ctx, view: &View, clock: &str) -> Hits {
     ctx.evening = ctx.daylight.is_evening(None);
+    ctx.plain = ctx.minimal || !gfx.has_scene();
     let mut hits = draw(gfx, nav, ctx, view, clock);
     let mut drawn = Instant::now();
     let deadline = drawn + Duration::from_secs(60);
@@ -723,6 +730,7 @@ fn draw(gfx: &mut Gfx<'_>, nav: &mut Nav, ctx: &Ctx, view: &View, clock: &str) -
 fn draw_under(gfx: &mut Gfx<'_>, nav: &mut Nav, ctx: &Ctx, view: &View, clock: &str) -> Hits {
     // The menus, and what is drawn over a running Game, fill the window's shape (ADR 0018, 0020).
     gfx.fit();
+    gfx.set_plain(ctx.plain);
     // Panels and dialogs go at once when a Game starts.
     let starts = starts(ctx);
     let covers = nav

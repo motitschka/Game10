@@ -323,6 +323,22 @@ fn stroll(on: &Place) -> Place {
     }
 }
 
+/// What the picture is about, whatever it looks like.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Subject {
+    /// The Systems, with this one chosen.
+    Systems(usize),
+    /// The covers of a Shelf, or of `system` where that is none.
+    Row {
+        shelf: Option<usize>,
+        system: usize,
+        covers: Vec<u64>,
+        chosen: usize,
+    },
+    /// One cover: a Game by itself, or what the handheld shows beside a list or a grid.
+    Cover { cover: u64, at_desk: bool },
+}
+
 /// Where the shark sits next to a Game: see [`Scene::show_details`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Seat {
@@ -550,6 +566,37 @@ impl Scene {
             View::Systems => None,
             View::Console => self.console.as_mut(),
         }
+    }
+
+    /// What the picture is about.
+    pub fn subject(&self) -> Subject {
+        if let Some(cover) = self.desk {
+            return Subject::Cover { cover, at_desk: true };
+        }
+        let row = match self.view {
+            View::Systems => return Subject::Systems(self.system),
+            View::Home => self.rows.get(self.shelf),
+            View::Console => self.console.as_ref(),
+        };
+        let chosen = row.map_or(0, |row| row.chosen);
+        let covers = row.map_or_else(Vec::new, |row| row.covers.clone());
+        match covers.get(chosen) {
+            Some(&cover) if self.seated => Subject::Cover {
+                cover,
+                at_desk: false,
+            },
+            _ => Subject::Row {
+                shelf: (self.view == View::Home).then_some(self.shelf),
+                system: self.system,
+                covers,
+                chosen,
+            },
+        }
+    }
+
+    /// Whether the `system`-th System has no Games.
+    pub fn is_empty(&self, system: usize) -> bool {
+        self.empty[system]
     }
 
     /// The number of the chosen Game on the Shelf.

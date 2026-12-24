@@ -11,7 +11,8 @@ use super::input::{Action, ButtonStyle, InputKind, glyph_label};
 use super::theme::Colour;
 use crate::cores::ScreenLayout;
 
-const GREEN: Colour = Colour::hex(0xB7F03C);
+/// Behind its pictures.
+pub const GREEN: Colour = Colour::hex(0xB7F03C);
 const RED: Colour = Colour::hex(0xEE2B33);
 const SKY: Colour = Colour::hex(0x22C3EE);
 
@@ -314,14 +315,14 @@ impl Lcd {
     }
 
     /// Paints it.
-    pub fn paint(&self, gfx: &mut Gfx<'_>) -> Pixels {
+    pub fn paint(&self, gfx: &mut Gfx<'_>, ground: Colour) -> Pixels {
         let painted = gfx.paint(SIZE.0, SIZE.1, |gfx| {
-            block(gfx, 0.0, 0.0, 40.0, 60.0, GREEN);
+            block(gfx, 0.0, 0.0, 40.0, 60.0, ground);
             self.draw(gfx);
         });
         painted.unwrap_or_else(|e| {
             eprintln!("panthalassa: can't draw the handheld's screen: {e}");
-            ((1, 1), vec![GREEN.r, GREEN.g, GREEN.b, 255])
+            ((1, 1), vec![ground.r, ground.g, ground.b, 255])
         })
     }
 
