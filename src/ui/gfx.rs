@@ -169,7 +169,7 @@ impl<K: Eq + Hash, V> FrameCache<K, V> {
 /// A picture texture not drawn for this many frames is dropped: it is made again, from the
 /// Artwork already in memory, when next drawn.
 const PICTURE_FRAMES: u64 = 300;
-/// How many bytes of picture textures are kept at most, about 130 covers or 16 heroes. Beyond it,
+/// How many bytes of picture textures are kept at most, about 130 covers. Beyond it,
 /// the least recently drawn are dropped first; those drawn this frame are always kept.
 const PICTURE_BUDGET: usize = 128 * 1024 * 1024;
 
@@ -1542,15 +1542,6 @@ pub(crate) mod tests {
         assert_eq!((x, w), (0.0, 400.0));
         assert!((h - 600.0).abs() < 1e-3, "{h}");
         assert!((y - 100.0).abs() < 1e-3, "{y}");
-    }
-
-    #[test]
-    fn a_hero_fills_the_screen_from_its_middle() {
-        // A 1920×620 hero behind the 1920×1080 Details Page: its full height, the middle 57%.
-        let (x, y, w, h) = crop_to_fill(1920.0, 620.0, 1920.0, 1080.0);
-        assert_eq!((y, h), (0.0, 620.0));
-        assert!((w - 620.0 * 16.0 / 9.0).abs() < 1e-2, "{w}");
-        assert!((x + w / 2.0 - 960.0).abs() < 1e-2, "{x}");
     }
 
     /// A hidden offscreen window `w`×`h` pixels with a software renderer drawing in logical

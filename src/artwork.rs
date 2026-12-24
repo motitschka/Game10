@@ -1,4 +1,4 @@
-//! Artwork (FR-ART-1–4): a tall cover and a wide hero per Game from SteamGridDB, cached under
+//! Artwork (FR-ART-1–4): a tall cover per Game from SteamGridDB, cached under
 //! `<data dir>/artwork/` (ADR 0005) and handed to screens decoded, without ever blocking input
 //! (NFR-3).
 //!
@@ -46,13 +46,13 @@ const API: &str = "https://www.steamgriddb.com/api/v2";
 /// Static PNG and JPEG covers in the tall sizes, without NSFW or humour entries.
 const COVER_QUERY: &str =
     "dimensions=600x900,342x482,660x930&types=static&nsfw=false&humor=false&mimes=image/png,image/jpeg";
-/// Static PNG and JPEG heroes in the wide sizes, without NSFW or humour entries.
-const HERO_QUERY: &str =
-    "dimensions=1920x620,3840x1240,1600x650&types=static&nsfw=false&humor=false&mimes=image/png,image/jpeg";
+
+/// The box a decoded cover is drawn to fill, as large as it is ever shown.
+const COVER_SIZE: (u32, u32) = (400, 600);
 
 /// A cap on an API response.
 const MAX_API_BYTES: u64 = 4 * 1024 * 1024;
-/// A cap on one Artwork file as downloaded. The largest heroes are a few MB.
+/// A cap on one Artwork file as downloaded.
 const MAX_FILE_BYTES: u64 = 32 * 1024 * 1024;
 /// How many of SteamGridDB's top results a lookup tries in turn while they are no good.
 const FILES_TRIED: usize = 3;
@@ -82,41 +82,6 @@ static ROUNDS: AtomicU64 = AtomicU64::new(0);
 /// A round no `Artwork` has had before: see [`Artwork::release_order_shown`].
 fn new_round() -> u64 {
     ROUNDS.fetch_add(1, Ordering::Relaxed) + 1
-}
-
-/// Which of a Game's Artwork.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum Kind {
-    /// The tall cover on Shelves, grids and the Details Page.
-    Cover,
-    /// The wide hero behind the Details Page.
-    Hero,
-}
-
-impl Kind {
-    fn name(self) -> &'static str {
-        match self {
-            Kind::Cover => "cover",
-            Kind::Hero => "hero",
-        }
-    }
-
-    /// The SteamGridDB endpoint and query listing a game's Artwork of this kind.
-    fn list_path(self, game: u64) -> String {
-        match self {
-            Kind::Cover => format!("/grids/game/{game}?{COVER_QUERY}"),
-            Kind::Hero => format!("/heroes/game/{game}?{HERO_QUERY}"),
-        }
-    }
-
-    /// The box decoded Artwork is drawn to fill: covers as large as the Details Page shows them,
-    /// heroes the whole screen.
-    fn max_size(self) -> (u32, u32) {
-        match self {
-            Kind::Cover => (400, 600),
-            Kind::Hero => (1920, 1080),
-        }
-    }
 }
 
 /// Decoded Artwork, ready to become a texture: RGBA8, rows top to bottom, `width * 4` bytes each.
@@ -155,7 +120,7 @@ pub enum Art {
     /// Being read or fetched: draw the placeholder until it arrives.
     Loading,
     Ready(Arc<Picture>),
-    /// There is none (no API key, no match, nothing of this kind, or fetching failed this run):
+    /// There is none (no API key, no match, no covers, or fetching failed this run):
     /// draw the Display Title and System icon (FR-ART-3).
     Placeholder,
 }
@@ -165,7 +130,6 @@ pub enum Art {
 pub struct Candidate {
     /// SteamGridDB's id for the file, as [`Artwork::chosen`] reports it.
     pub id: u64,
-    pub kind: Kind,
     /// The full-size file, fetched only once chosen.
     pub url: String,
     /// The small preview to show in a picker, see [`Artwork::preview`].
@@ -267,8 +231,8 @@ impl fmt::Debug for Artwork {
 #[derive(Default)]
 struct State {
     slots: HashMap<Key, Slot>,
-    /// By library id, kind and the search title they were listed for.
-    candidates: HashMap<(i64, Kind, String), Listing>,
+    /// By library id and the search title they were listed for.
+    candidates: HashMap<(i64, String), Listing>,
     /// The last job id handed out.
     jobs: u64,
     /// Ticks on every ask, for dropping the least recently asked for.
@@ -308,7 +272,7 @@ struct Asked {
     tick: u64,
 }
 
-/// A Game's candidate list of one kind, as far as it has got.
+/// A Game's candidate list, as far as it has got.
 struct Listing {
     candidates: Candidates,
     /// Only matters while loading. Updated on every ask.
@@ -356,16 +320,16 @@ impl State {
     fn net_asked(&self, job: &NetJob) -> Option<Asked> {
         match job {
             NetJob::Lookup { key, job, .. } | NetJob::Download { key, job, .. } => self.slot_asked(key, *job),
-            NetJob::Candidates {
-                game_id, kind, title, ..
-            } => match self.candidates.get(&(*game_id, *kind, title.clone())) {
-                Some(Listing {
-                    candidates: Candidates::Loading,
-                    asked,
-                    ..
-                }) => Some(*asked),
-                _ => None,
-            },
+            NetJob::Candidates { game_id, title, .. } => {
+                match self.candidates.get(&(*game_id, title.clone())) {
+                    Some(Listing {
+                        candidates: Candidates::Loading,
+                        asked,
+                        ..
+                    }) => Some(*asked),
+                    _ => None,
+                }
+            }
             NetJob::Date(_) => None,
         }
     }
@@ -374,16 +338,16 @@ impl State {
     fn net_first(&self, job: &NetJob) -> Option<Asked> {
         match job {
             NetJob::Lookup { key, job, .. } | NetJob::Download { key, job, .. } => self.slot_first(key, *job),
-            NetJob::Candidates {
-                game_id, kind, title, ..
-            } => match self.candidates.get(&(*game_id, *kind, title.clone())) {
-                Some(Listing {
-                    candidates: Candidates::Loading,
-                    first,
-                    ..
-                }) => Some(*first),
-                _ => None,
-            },
+            NetJob::Candidates { game_id, title, .. } => {
+                match self.candidates.get(&(*game_id, title.clone())) {
+                    Some(Listing {
+                        candidates: Candidates::Loading,
+                        first,
+                        ..
+                    }) => Some(*first),
+                    _ => None,
+                }
+            }
             NetJob::Date(_) => None,
         }
     }
@@ -396,10 +360,8 @@ impl State {
                     self.slots.remove(key);
                 }
             }
-            NetJob::Candidates {
-                game_id, kind, title, ..
-            } => {
-                let key = (*game_id, *kind, title.clone());
+            NetJob::Candidates { game_id, title, .. } => {
+                let key = (*game_id, title.clone());
                 if let Some(Listing {
                     candidates: Candidates::Loading,
                     ..
@@ -552,9 +514,9 @@ impl State {
 enum Key {
     /// A Game's (library id) Artwork, for its search title: once the title changes, what was
     /// matched automatically for the old one is asked for afresh.
-    Game(i64, Kind, String),
+    Game(i64, String),
     /// A candidate's preview, by URL.
-    Preview(String, Kind),
+    Preview(String),
 }
 
 enum Slot {
@@ -589,8 +551,6 @@ struct Record {
     /// `None`: not looked up yet.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     cover: Option<Pick>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    hero: Option<Pick>,
     /// Whether the Release Date of `game`, the match for `title`, has been asked for and stored
     /// in the library, even if SteamGridDB has none (FR-ART-5).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -600,7 +560,7 @@ struct Record {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 enum Pick {
-    /// SteamGridDB has nothing of this kind for the game.
+    /// SteamGridDB has no covers for the game.
     NoArtwork,
     /// The SteamGridDB file shown, picked automatically or `chosen` by the player.
     File {
@@ -628,13 +588,10 @@ impl Record {
         self.dated && self.search(title).is_some()
     }
 
-    /// The pick of `kind` that holds for the search title `title`: the player's choice always, an
+    /// The pick that holds for the search title `title`: the player's choice always, an
     /// automatic one only while it was matched for `title`.
-    fn pick(&self, kind: Kind, title: &str) -> Option<&Pick> {
-        let pick = match kind {
-            Kind::Cover => self.cover.as_ref(),
-            Kind::Hero => self.hero.as_ref(),
-        }?;
+    fn pick(&self, title: &str) -> Option<&Pick> {
+        let pick = self.cover.as_ref()?;
         (pick.is_chosen() || self.search(title).is_some()).then_some(pick)
     }
 
@@ -644,20 +601,11 @@ impl Record {
         if self.search(title) == Some(game) {
             return self;
         }
-        let chosen = |pick: Option<Pick>| pick.filter(Pick::is_chosen);
         Record {
             title: Some(title.to_owned()),
             game,
-            cover: chosen(self.cover),
-            hero: chosen(self.hero),
+            cover: self.cover.filter(Pick::is_chosen),
             dated: false,
-        }
-    }
-
-    fn set(&mut self, kind: Kind, pick: Pick) {
-        match kind {
-            Kind::Cover => self.cover = Some(pick),
-            Kind::Hero => self.hero = Some(pick),
         }
     }
 }
@@ -771,23 +719,14 @@ impl Artwork {
         })
     }
 
-    /// `game`'s tall cover. Call it every frame the cover is on screen.
+    /// `game`'s tall cover: from memory if it is there; otherwise queues reading it from the cache, or
+    /// looking it up on SteamGridDB, and answers `Loading`. Call it every frame the cover is on
+    /// screen.
     pub fn cover(&self, library: &Library, game: &GameRow) -> Art {
-        self.art(library, game, Kind::Cover)
-    }
-
-    /// `game`'s wide hero. Call it every frame the hero is on screen.
-    pub fn hero(&self, library: &Library, game: &GameRow) -> Art {
-        self.art(library, game, Kind::Hero)
-    }
-
-    /// `game`'s Artwork of `kind`: from memory if it is there; otherwise queues reading it from the
-    /// cache, or looking it up on SteamGridDB, and answers `Loading`.
-    pub fn art(&self, library: &Library, game: &GameRow, kind: Kind) -> Art {
         let Some(dir) = &self.dir else {
             return Art::Placeholder;
         };
-        let key = Key::Game(game.id, kind, game.search_title.clone());
+        let key = Key::Game(game.id, game.search_title.clone());
         let mut state = self.state.borrow_mut();
         let asked = state.ask();
         if let Some(slot) = state.slots.get_mut(&key) {
@@ -795,14 +734,13 @@ impl Artwork {
         }
         let record = read_record(library, game.id).unwrap_or_default();
         let search = record.search(&game.search_title);
-        let mut slot = match (record.pick(kind, &game.search_title), search) {
+        let mut slot = match (record.pick(&game.search_title), search) {
             (Some(Pick::File { id, url, .. }), _) => {
                 let job = state.next_job();
                 state.disk.push(DiskJob {
                     key: key.clone(),
                     job,
-                    kind,
-                    path: cache_path(dir, kind, *id, url),
+                    path: cache_path(dir, *id, url),
                     url: url.clone(),
                 });
                 Slot::Loading {
@@ -811,7 +749,7 @@ impl Artwork {
                     first: asked,
                 }
             }
-            // Searched this title before: nothing of this kind, or no match.
+            // Searched this title before: no covers, or no match.
             (Some(Pick::NoArtwork), _) | (None, Some(None)) => Slot::Placeholder,
             _ if self.online() => {
                 let job = state.next_job();
@@ -833,15 +771,15 @@ impl Artwork {
         art
     }
 
-    /// The SteamGridDB results of `kind` for `game` to choose from (FR-ART-2): queues the lookup
+    /// The SteamGridDB covers for `game` to choose from (FR-ART-2): queues the lookup
     /// on first ask and answers `Loading` until it arrives.
-    pub fn candidates(&self, library: &Library, game: &GameRow, kind: Kind) -> Candidates {
+    pub fn candidates(&self, library: &Library, game: &GameRow) -> Candidates {
         if self.dir.is_none() {
             return Candidates::Unavailable(Reason::NoKey);
         }
         let mut state = self.state.borrow_mut();
         let asked = state.ask();
-        let key = (game.id, kind, game.search_title.clone());
+        let key = (game.id, game.search_title.clone());
         if let Some(listing) = state.candidates.get_mut(&key) {
             listing.asked = asked;
             return listing.candidates.clone();
@@ -852,7 +790,6 @@ impl Artwork {
             _ if self.online() => {
                 state.queue_net(NetJob::Candidates {
                     game_id: game.id,
-                    kind,
                     title: game.search_title.clone(),
                     game: search.flatten(),
                 });
@@ -884,7 +821,7 @@ impl Artwork {
         if self.dir.is_none() {
             return Art::Placeholder;
         }
-        let key = Key::Preview(candidate.preview.clone(), candidate.kind);
+        let key = Key::Preview(candidate.preview.clone());
         let mut state = self.state.borrow_mut();
         let asked = state.ask();
         if let Some(slot) = state.slots.get_mut(&key) {
@@ -911,33 +848,30 @@ impl Artwork {
         art
     }
 
-    /// The id of the [`Candidate`] `game` shows as its Artwork of `kind`, if any.
-    pub fn chosen(&self, library: &Library, game: &GameRow, kind: Kind) -> Option<u64> {
-        match read_record(library, game.id)?.pick(kind, &game.search_title)? {
+    /// The id of the [`Candidate`] `game` shows as its cover, if any.
+    pub fn chosen(&self, library: &Library, game: &GameRow) -> Option<u64> {
+        match read_record(library, game.id)?.pick(&game.search_title)? {
             Pick::File { id, .. } => Some(*id),
             Pick::NoArtwork => None,
         }
     }
 
-    /// Makes `candidate` `game`'s Artwork of its kind, for good (FR-ART-2, FR-LIB-7): it stays
+    /// Makes `candidate` `game`'s cover, for good (FR-ART-2, FR-LIB-7): it stays
     /// when the file name changes. The next ask fetches and shows it.
     pub fn choose(&self, library: &Library, game: &GameRow, candidate: &Candidate) -> Result<(), DbError> {
         let mut record = read_record(library, game.id).unwrap_or_default();
         if record.search(&game.search_title).is_none() {
             record = record.searched(&game.search_title, Some(candidate.game));
         }
-        record.set(
-            candidate.kind,
-            Pick::File {
-                id: candidate.id,
-                url: candidate.url.clone(),
-                chosen: true,
-            },
-        );
+        record.cover = Some(Pick::File {
+            id: candidate.id,
+            url: candidate.url.clone(),
+            chosen: true,
+        });
         write_record(library, game.id, &record)?;
         self.state
             .borrow_mut()
-            .remove(&Key::Game(game.id, candidate.kind, game.search_title.clone()));
+            .remove(&Key::Game(game.id, game.search_title.clone()));
         Ok(())
     }
 
@@ -1126,14 +1060,14 @@ impl Artwork {
                         pick,
                         picture,
                     } => {
-                        let Key::Game(id, kind, title) = &key else { return };
+                        let Key::Game(id, title) = &key else { return };
                         let dated = release_date.is_some_and(|date| self.record_date(library, *id, date));
                         update_record(library, *id, |record| {
                             let mut record = record.searched(title, Some(game));
                             record.dated |= dated;
                             // The player may have chosen other Artwork meanwhile: theirs stays.
-                            if record.pick(*kind, title).is_none() {
-                                record.set(*kind, pick);
+                            if record.pick(title).is_none() {
+                                record.cover = Some(pick);
                             }
                             record
                         });
@@ -1152,7 +1086,7 @@ impl Artwork {
                             // No match, so no Release Date.
                             _ => (None, Some(None)),
                         };
-                        let Key::Game(id, _, title) = &key else { return };
+                        let Key::Game(id, title) = &key else { return };
                         let dated = release_date.is_some_and(|date| self.record_date(library, *id, date));
                         update_record(library, *id, |record| {
                             let mut record = record.searched(title, game);
@@ -1171,7 +1105,6 @@ impl Artwork {
             }
             Done::Candidates {
                 game_id,
-                kind,
                 title,
                 result,
             } => {
@@ -1202,7 +1135,7 @@ impl Artwork {
                     asked: Asked::default(),
                     first: Asked::default(),
                 };
-                state.candidates.insert((game_id, kind, title), listing);
+                state.candidates.insert((game_id, title), listing);
             }
             Done::Date {
                 game_id,
@@ -1238,8 +1171,8 @@ impl Slot {
     }
 }
 
-/// Where an Artwork file is cached: `<artwork dir>/<kind>/<SteamGridDB id>.<extension>`.
-fn cache_path(dir: &Path, kind: Kind, id: u64, url: &str) -> PathBuf {
+/// Where an Artwork file is cached: `<artwork dir>/cover/<SteamGridDB id>.<extension>`.
+fn cache_path(dir: &Path, id: u64, url: &str) -> PathBuf {
     let url = url.to_ascii_lowercase();
     let extension = if url.ends_with(".png") {
         "png"
@@ -1248,7 +1181,7 @@ fn cache_path(dir: &Path, kind: Kind, id: u64, url: &str) -> PathBuf {
     } else {
         "img"
     };
-    dir.join(kind.name()).join(format!("{id}.{extension}"))
+    dir.join("cover").join(format!("{id}.{extension}"))
 }
 
 /// Whether `url` is an Artwork file on a SteamGridDB host, over https (NFR-5): its CDN
@@ -1290,10 +1223,9 @@ fn encode(text: &str) -> String {
     out
 }
 
-/// Decodes a PNG or JPEG file and scales it down to the smallest size that still covers `kind`'s
-/// box, since drawing fills the box and crops the rest. Shrinking it to fit inside the box instead
-/// would make a wide hero blurry once it is enlarged again to fill the screen's height.
-fn decode(bytes: &[u8], kind: Kind) -> Option<Picture> {
+/// Decodes a PNG or JPEG file and scales it down to the smallest size that still covers
+/// [`COVER_SIZE`], since drawing fills that box and crops the rest.
+fn decode(bytes: &[u8]) -> Option<Picture> {
     let mut reader = image::ImageReader::new(Cursor::new(bytes))
         .with_guessed_format()
         .ok()?;
@@ -1302,7 +1234,7 @@ fn decode(bytes: &[u8], kind: Kind) -> Option<Picture> {
     limits.max_image_height = Some(MAX_DIMENSION);
     reader.limits(limits);
     let image = reader.decode().ok()?;
-    let (w, h) = kind.max_size();
+    let (w, h) = COVER_SIZE;
     let (iw, ih) = (image.width(), image.height());
     let scale = (w as f64 / iw as f64).max(h as f64 / ih as f64);
     let image = if scale < 1.0 {
@@ -1409,7 +1341,6 @@ impl Workers {
 struct DiskJob {
     key: Key,
     job: u64,
-    kind: Kind,
     path: PathBuf,
     /// Where to fetch it again if the file is gone or broken.
     url: String,
@@ -1417,9 +1348,7 @@ struct DiskJob {
 
 impl DiskJob {
     fn run(self) -> Done {
-        let picture = std::fs::read(&self.path)
-            .ok()
-            .and_then(|bytes| decode(&bytes, self.kind));
+        let picture = std::fs::read(&self.path).ok().and_then(|bytes| decode(&bytes));
         let outcome = match picture {
             Some(picture) => Outcome::Loaded(picture),
             None => Outcome::Unreadable {
@@ -1436,7 +1365,7 @@ impl DiskJob {
 }
 
 enum NetJob {
-    /// Finds a Game's top result of `key`'s kind: searches `key`'s search title unless the
+    /// Finds a Game's top cover: searches `key`'s search title unless the
     /// SteamGridDB `game` is known, lists that game's Artwork, then fetches, caches and decodes the
     /// first of the top [`FILES_TRIED`] that is any good.
     Lookup { key: Key, job: u64, game: Option<u64> },
@@ -1447,10 +1376,9 @@ enum NetJob {
         url: String,
         path: Option<PathBuf>,
     },
-    /// Lists a Game's Artwork of `kind` for the player to choose from.
+    /// Lists a Game's covers for the player to choose from.
     Candidates {
         game_id: i64,
-        kind: Kind,
         title: String,
         game: Option<u64>,
     },
@@ -1477,11 +1405,8 @@ impl NetJob {
                 job: *job,
                 outcome: Outcome::Failed,
             },
-            NetJob::Candidates {
-                game_id, kind, title, ..
-            } => Done::Candidates {
+            NetJob::Candidates { game_id, title, .. } => Done::Candidates {
                 game_id: *game_id,
-                kind: *kind,
                 title: title.clone(),
                 result: Err(Failure::Failed),
             },
@@ -1502,7 +1427,6 @@ enum Done {
     },
     Candidates {
         game_id: i64,
-        kind: Kind,
         /// The search title they were listed for.
         title: String,
         result: Result<(u64, Learnt, Vec<Candidate>), Failure>,
@@ -1527,7 +1451,7 @@ enum Outcome {
         url: String,
         path: PathBuf,
     },
-    /// The search title matched SteamGridDB's `game`, whose top result of the kind is `pick`.
+    /// The search title matched SteamGridDB's `game`, whose top cover is `pick`.
     Found {
         game: u64,
         release_date: Learnt,
@@ -1615,7 +1539,7 @@ struct Net {
     rejected: Arc<AtomicBool>,
     /// Set once the owning `Artwork` is dropped: no further request, so none with an old key.
     cancelled: Arc<AtomicBool>,
-    /// Searches done this run, so a Game's cover, hero and Release Date search once.
+    /// Searches done this run, so a Game's cover and Release Date search once.
     searched: HashMap<String, Option<Matched>>,
     /// The least time between the starts of two requests.
     gap: Duration,
@@ -1633,27 +1557,18 @@ impl Net {
                 Done::Art { key, job, outcome }
             }
             NetJob::Download { key, job, url, path } => {
-                let kind = match key {
-                    Key::Game(_, kind, _) | Key::Preview(_, kind) => kind,
-                };
-                let outcome = match self.download(&url, kind, path.as_deref()) {
+                let outcome = match self.download(&url, path.as_deref()) {
                     Ok(picture) => Outcome::Loaded(picture),
                     Err(_) => Outcome::Failed,
                 };
                 Done::Art { key, job, outcome }
             }
-            NetJob::Candidates {
-                game_id,
-                kind,
-                title,
-                game,
-            } => {
+            NetJob::Candidates { game_id, title, game } => {
                 let result = self
                     .resolve(&title, game)
-                    .and_then(|(game, date)| Ok((game, date, self.list(kind, game)?)));
+                    .and_then(|(game, date)| Ok((game, date, self.list(game)?)));
                 Done::Candidates {
                     game_id,
-                    kind,
                     title,
                     result,
                 }
@@ -1684,16 +1599,15 @@ impl Net {
     }
 
     fn lookup(&mut self, key: &Key, game: Option<u64>) -> Outcome {
-        let Key::Game(_, kind, title) = key else {
+        let Key::Game(_, title) = key else {
             return Outcome::Failed;
         };
-        let kind = *kind;
         let (game, release_date) = match self.resolve(title, game) {
             Ok(found) => found,
             Err(Failure::NoMatch) => return Outcome::NoMatch,
             Err(Failure::Failed) => return Outcome::Failed,
         };
-        let Ok(list) = self.list(kind, game) else {
+        let Ok(list) = self.list(game) else {
             return Outcome::Failed;
         };
         // A file that is no good, or whose host has nothing at it (404, 410), gives way to the
@@ -1702,8 +1616,8 @@ impl Net {
         // way to the next, but makes the whole result temporary, so it is searched again instead.
         let mut refused = false;
         for top in list.iter().take(FILES_TRIED) {
-            let path = cache_path(&self.dir, kind, top.id, &top.url);
-            match self.download(&top.url, kind, Some(&path)) {
+            let path = cache_path(&self.dir, top.id, &top.url);
+            match self.download(&top.url, Some(&path)) {
                 Ok(picture) => {
                     return Outcome::Found {
                         game,
@@ -1759,16 +1673,15 @@ impl Net {
         Ok(found)
     }
 
-    /// `game`'s Artwork of `kind` that is on SteamGridDB's own hosts, in SteamGridDB's order.
-    fn list(&self, kind: Kind, game: u64) -> Result<Vec<Candidate>, Failure> {
-        let listed: Vec<ApiArtwork> = self.api(&kind.list_path(game))?;
+    /// `game`'s covers that are on SteamGridDB's own hosts, in SteamGridDB's order.
+    fn list(&self, game: u64) -> Result<Vec<Candidate>, Failure> {
+        let listed: Vec<ApiArtwork> = self.api(&format!("/grids/game/{game}?{COVER_QUERY}"))?;
         let candidates = listed
             .into_iter()
             .filter_map(|i| {
                 let (url, preview) = (i.url?, i.thumb?);
                 (allowed_artwork_url(&url) && allowed_artwork_url(&preview)).then(|| Candidate {
                     id: i.id,
-                    kind,
                     url,
                     preview,
                     width: i.width,
@@ -1803,12 +1716,12 @@ impl Net {
     }
 
     /// Fetches an Artwork file, without the key, and decodes it; caches it at `path` if given.
-    fn download(&self, url: &str, kind: Kind, path: Option<&Path>) -> Result<Picture, FileError> {
+    fn download(&self, url: &str, path: Option<&Path>) -> Result<Picture, FileError> {
         if !allowed_artwork_url(url) {
             return Err(FileError::Unusable);
         }
         let bytes = self.get(url, None, MAX_FILE_BYTES).map_err(FileError::Fetch)?;
-        let picture = decode(&bytes, kind).ok_or(FileError::Unusable)?;
+        let picture = decode(&bytes).ok_or(FileError::Unusable)?;
         if let Some(path) = path {
             save(path, &bytes);
         }
@@ -2015,7 +1928,7 @@ pub(crate) mod tests {
     }
 
     /// SteamGridDB as the tests know it: "Alpha" is game 42, with covers 7 (600×900) and 8
-    /// (342×482) and hero 9 (1920×620); "Beta" is game 50 with cover 11 and no heroes.
+    /// (342×482); "Beta" is game 50 with cover 11.
     pub(crate) fn steamgriddb() -> Fake {
         let fake = Fake::new();
         fake.api(
@@ -2029,17 +1942,14 @@ pub(crate) mod tests {
                 (8, &format!("{CDN}/grid/8.png")),
             ]),
         )
-        .api("/heroes/game/42?", &listing(&[(9, &format!("{CDN}/hero/9.png"))]))
         .api("/search/autocomplete/Beta", "[{\"id\":50}]")
         .api(
             "/grids/game/50?",
             &listing(&[(11, &format!("{CDN}/grid/11.png"))]),
         )
-        .api("/heroes/game/50?", "[]")
         .route(&format!("{CDN}/grid/7.png"), Ok(png(600, 900)))
         .route(&format!("{CDN}/grid/8.png"), Ok(png(342, 482)))
         .route(&format!("{CDN}/grid/11.png"), Ok(png(600, 900)))
-        .route(&format!("{CDN}/hero/9.png"), Ok(png(1920, 620)))
         .route(&format!("{CDN}/thumb/"), Ok(png(60, 90)));
         fake
     }
@@ -2117,17 +2027,17 @@ pub(crate) mod tests {
         }
     }
 
-    fn wait(artwork: &Artwork, library: &Library, game: &GameRow, kind: Kind) -> Art {
+    fn wait(artwork: &Artwork, library: &Library, game: &GameRow) -> Art {
         settle(
             artwork,
             library,
-            || artwork.art(library, game, kind),
+            || artwork.cover(library, game),
             |a| matches!(a, Art::Loading),
         )
     }
 
     fn wait_candidates(artwork: &Artwork, library: &Library, game: &GameRow) -> Vec<Candidate> {
-        let ask = || artwork.candidates(library, game, Kind::Cover);
+        let ask = || artwork.candidates(library, game);
         match settle(artwork, library, ask, |c| matches!(c, Candidates::Loading)) {
             Candidates::Ready(list) => list.to_vec(),
             other => panic!("no candidates: {other:?}"),
@@ -2148,31 +2058,28 @@ pub(crate) mod tests {
         matches!(art, Art::Placeholder)
     }
 
-    /// Fetches both Games' covers and Alpha's hero through `fake` in a library in `dir`.
+    /// Fetches both Games' covers through `fake` in a library in `dir`.
     fn fetch_all(dir: &Path, fake: &Fake) {
         let (library, games) = library(dir);
         let artwork = artwork(dir, fake, true);
-        size(&wait(&artwork, &library, &games[0], Kind::Cover));
-        size(&wait(&artwork, &library, &games[0], Kind::Hero));
-        size(&wait(&artwork, &library, &games[1], Kind::Cover));
+        size(&wait(&artwork, &library, &games[0]));
+        size(&wait(&artwork, &library, &games[1]));
     }
 
     #[test]
     fn artwork_is_scaled_down_only_as_far_as_it_still_fills_its_box() {
-        let size = |w, h, kind| {
-            let picture = decode(&png(w, h), kind).unwrap();
+        let size = |w, h| {
+            let picture = decode(&png(w, h)).unwrap();
             (picture.width, picture.height)
         };
-        // A 3840×1240 hero keeps the full 1080 lines it needs to fill the screen's height.
-        assert_eq!(size(3840, 1240, Kind::Hero), (3345, 1080));
-        assert_eq!(size(1920, 620, Kind::Hero), (1920, 620));
-        assert_eq!(size(600, 900, Kind::Cover), (400, 600));
+        assert_eq!(size(600, 900), (400, 600));
         // A wide cover keeps the height it needs to fill the 2:3 cover.
-        assert_eq!(size(1200, 900, Kind::Cover), (800, 600));
+        assert_eq!(size(1200, 900), (800, 600));
+        assert_eq!(size(300, 450), (300, 450), "never enlarged");
     }
 
     #[test]
-    fn artwork_top_cover_and_hero_are_fetched_decoded_and_cached() {
+    fn artwork_top_cover_is_fetched_decoded_and_cached() {
         let dir = tempfile::tempdir().unwrap();
         let fake = steamgriddb();
         let (library, games) = library(dir.path());
@@ -2181,37 +2088,31 @@ pub(crate) mod tests {
 
         assert!(matches!(artwork.cover(&library, alpha), Art::Loading));
         // Scaled down to fit 400×600.
-        assert_eq!(size(&wait(&artwork, &library, alpha, Kind::Cover)), (400, 600));
-        assert_eq!(size(&wait(&artwork, &library, alpha, Kind::Hero)), (1920, 620));
+        assert_eq!(size(&wait(&artwork, &library, alpha)), (400, 600));
 
         let cached = dir.path().join("artwork");
         assert_eq!(std::fs::read(cached.join("cover/7.png")).unwrap(), png(600, 900));
-        assert_eq!(std::fs::read(cached.join("hero/9.png")).unwrap(), png(1920, 620));
-        let file = |id: u64, path: &str| Pick::File {
-            id,
-            url: format!("{CDN}/{path}"),
-            chosen: false,
-        };
         assert_eq!(
             read_record(&library, alpha.id),
             Some(Record {
                 title: Some("Alpha".to_owned()),
                 game: Some(42),
-                cover: Some(file(7, "grid/7.png")),
-                hero: Some(file(9, "hero/9.png")),
+                cover: Some(Pick::File {
+                    id: 7,
+                    url: format!("{CDN}/grid/7.png"),
+                    chosen: false,
+                }),
                 // The search learnt the Release Date too.
                 dated: true,
             })
         );
-        // One search serves both; only the API gets the key.
+        // Only the API gets the key.
         assert_eq!(
             fake.urls(),
             [
                 format!("{API}/search/autocomplete/Alpha"),
                 format!("{API}/grids/game/42?{COVER_QUERY}"),
                 format!("{CDN}/grid/7.png"),
-                format!("{API}/heroes/game/42?{HERO_QUERY}"),
-                format!("{CDN}/hero/9.png"),
             ]
         );
         for (url, had_key) in fake.log.lock().unwrap().iter() {
@@ -2229,18 +2130,8 @@ pub(crate) mod tests {
         let fake = Fake::new();
         let (library, games) = library(dir.path());
         let artwork = artwork(dir.path(), &fake, true);
-        assert_eq!(
-            size(&wait(&artwork, &library, &games[0], Kind::Cover)),
-            (400, 600)
-        );
-        assert_eq!(
-            size(&wait(&artwork, &library, &games[0], Kind::Hero)),
-            (1920, 620)
-        );
-        assert_eq!(
-            size(&wait(&artwork, &library, &games[1], Kind::Cover)),
-            (400, 600)
-        );
+        assert_eq!(size(&wait(&artwork, &library, &games[0])), (400, 600));
+        assert_eq!(size(&wait(&artwork, &library, &games[1])), (400, 600));
         assert_eq!(fake.calls(), 0);
     }
 
@@ -2253,10 +2144,7 @@ pub(crate) mod tests {
         let fake = steamgriddb();
         let (library, games) = library(dir.path());
         let artwork = artwork(dir.path(), &fake, true);
-        assert_eq!(
-            size(&wait(&artwork, &library, &games[0], Kind::Cover)),
-            (400, 600)
-        );
+        assert_eq!(size(&wait(&artwork, &library, &games[0])), (400, 600));
         assert_eq!(fake.urls(), [format!("{CDN}/grid/7.png")]);
         assert!(dir.path().join("artwork/cover/7.png").exists());
     }
@@ -2268,9 +2156,8 @@ pub(crate) mod tests {
         let (library, games) = library(dir.path());
         let artwork = artwork(dir.path(), &fake, false);
         assert!(is_placeholder(&artwork.cover(&library, &games[0])));
-        assert!(is_placeholder(&artwork.hero(&library, &games[0])));
         assert!(matches!(
-            artwork.candidates(&library, &games[0], Kind::Cover),
+            artwork.candidates(&library, &games[0]),
             Candidates::Unavailable(Reason::NoKey)
         ));
         assert!(!artwork.busy());
@@ -2281,7 +2168,7 @@ pub(crate) mod tests {
         let off = Artwork::off();
         assert!(is_placeholder(&off.cover(&library, &games[0])));
         assert!(matches!(
-            off.candidates(&library, &games[0], Kind::Hero),
+            off.candidates(&library, &games[0]),
             Candidates::Unavailable(Reason::NoKey)
         ));
     }
@@ -2294,12 +2181,11 @@ pub(crate) mod tests {
         let (library, games) = library(dir.path());
         let artwork = artwork(dir.path(), &fake, true);
 
-        assert!(is_placeholder(&wait(&artwork, &library, &games[0], Kind::Cover)));
+        assert!(is_placeholder(&wait(&artwork, &library, &games[0])));
         assert_eq!(fake.calls(), 1);
-        assert!(is_placeholder(&artwork.hero(&library, &games[0])));
         assert!(is_placeholder(&artwork.cover(&library, &games[1])));
         assert!(matches!(
-            artwork.candidates(&library, &games[1], Kind::Cover),
+            artwork.candidates(&library, &games[1]),
             Candidates::Unavailable(Reason::Failed)
         ));
         assert!(!artwork.busy());
@@ -2317,7 +2203,7 @@ pub(crate) mod tests {
             let (library, games) = library(dir.path());
             let artwork = artwork(dir.path(), &fake, true);
             assert!(!artwork.key_rejected());
-            wait(&artwork, &library, &games[0], Kind::Cover);
+            wait(&artwork, &library, &games[0]);
             assert_eq!(artwork.key_rejected(), rejected, "{status}");
         }
     }
@@ -2330,15 +2216,12 @@ pub(crate) mod tests {
         fake.route_first(&format!("{CDN}/grid/7.png"), Err(FetchError::Status(403)));
         let (library, games) = library(dir.path());
         let artwork = artwork(dir.path(), &fake, true);
-        wait(&artwork, &library, &games[0], Kind::Cover);
+        wait(&artwork, &library, &games[0]);
         assert!(fake.urls().contains(&format!("{CDN}/grid/7.png")));
         let calls = fake.calls();
 
         // The API is still asked: Beta's cover arrives.
-        assert_eq!(
-            size(&wait(&artwork, &library, &games[1], Kind::Cover)),
-            (400, 600)
-        );
+        assert_eq!(size(&wait(&artwork, &library, &games[1])), (400, 600));
         assert_eq!(fake.urls()[calls], format!("{API}/search/autocomplete/Beta"));
     }
 
@@ -2349,11 +2232,8 @@ pub(crate) mod tests {
         fake.route_first(&format!("{CDN}/grid/7.png"), Ok(b"not an image".to_vec()));
         let (library, games) = library(dir.path());
         let artwork = artwork(dir.path(), &fake, true);
-        assert_eq!(
-            size(&wait(&artwork, &library, &games[0], Kind::Cover)),
-            (342, 482)
-        );
-        assert_eq!(artwork.chosen(&library, &games[0], Kind::Cover), Some(8));
+        assert_eq!(size(&wait(&artwork, &library, &games[0])), (342, 482));
+        assert_eq!(artwork.chosen(&library, &games[0]), Some(8));
         assert!(dir.path().join("artwork/cover/8.png").exists());
         assert!(!dir.path().join("artwork/cover/7.png").exists());
         drop((artwork, library));
@@ -2361,10 +2241,7 @@ pub(crate) mod tests {
         let fake = Fake::new();
         let (library, games) = self::library(dir.path());
         let artwork = self::artwork(dir.path(), &fake, true);
-        assert_eq!(
-            size(&wait(&artwork, &library, &games[0], Kind::Cover)),
-            (342, 482)
-        );
+        assert_eq!(size(&wait(&artwork, &library, &games[0])), (342, 482));
         assert_eq!(fake.calls(), 0);
     }
 
@@ -2380,7 +2257,7 @@ pub(crate) mod tests {
             .route(&format!("{CDN}/grid/"), Ok(b"not an image".to_vec()));
         let (library, games) = library(dir.path());
         let artwork = artwork(dir.path(), &fake, true);
-        assert!(is_placeholder(&wait(&artwork, &library, &games[0], Kind::Cover)));
+        assert!(is_placeholder(&wait(&artwork, &library, &games[0])));
         let tried: Vec<String> = fake.urls().into_iter().filter(|u| u.starts_with(CDN)).collect();
         assert_eq!(tried, [1, 2, 3].map(|id| format!("{CDN}/grid/{id}.png")));
         let record = read_record(&library, games[0].id).unwrap();
@@ -2407,7 +2284,7 @@ pub(crate) mod tests {
             .route(&format!("{CDN}/grid/3.png"), Err(FetchError::Status(404)));
         let (library, games) = library(dir.path());
         let artwork = artwork(dir.path(), &fake, true);
-        assert!(is_placeholder(&wait(&artwork, &library, &games[0], Kind::Cover)));
+        assert!(is_placeholder(&wait(&artwork, &library, &games[0])));
         let tried: Vec<String> = fake.urls().into_iter().filter(|u| u.starts_with(CDN)).collect();
         assert_eq!(tried, [1, 2, 3].map(|id| format!("{CDN}/grid/{id}.png")));
         let record = read_record(&library, games[0].id).unwrap();
@@ -2432,7 +2309,7 @@ pub(crate) mod tests {
             .route(&format!("{CDN}/grid/"), Err(FetchError::Status(503)));
         let (library, games) = library(dir.path());
         let artwork = artwork(dir.path(), &fake, true);
-        assert!(is_placeholder(&wait(&artwork, &library, &games[0], Kind::Cover)));
+        assert!(is_placeholder(&wait(&artwork, &library, &games[0])));
         let record = read_record(&library, games[0].id).unwrap();
         assert_eq!(record.game, Some(42));
         assert_ne!(record.cover, Some(Pick::NoArtwork));
@@ -2458,11 +2335,8 @@ pub(crate) mod tests {
         let artwork = artwork(dir.path(), &fake, true);
         let candidates = wait_candidates(&artwork, &library, &games[0]);
         assert_eq!(candidates.iter().map(|c| c.id).collect::<Vec<_>>(), [7, 8]);
-        assert_eq!(
-            size(&wait(&artwork, &library, &games[0], Kind::Cover)),
-            (400, 600)
-        );
-        assert_eq!(artwork.chosen(&library, &games[0], Kind::Cover), Some(7));
+        assert_eq!(size(&wait(&artwork, &library, &games[0])), (400, 600));
+        assert_eq!(artwork.chosen(&library, &games[0]), Some(7));
     }
 
     #[test]
@@ -2472,7 +2346,7 @@ pub(crate) mod tests {
         fake.route_first(&format!("{CDN}/grid/7.png"), Err(FetchError::Connect));
         let (library, games) = library(dir.path());
         let artwork = artwork(dir.path(), &fake, true);
-        assert!(is_placeholder(&wait(&artwork, &library, &games[0], Kind::Cover)));
+        assert!(is_placeholder(&wait(&artwork, &library, &games[0])));
         assert!(
             !fake.urls().contains(&format!("{CDN}/grid/8.png")),
             "offline: no use trying the next"
@@ -2489,10 +2363,7 @@ pub(crate) mod tests {
         let fake = steamgriddb();
         let (library, games) = self::library(dir.path());
         let artwork = self::artwork(dir.path(), &fake, true);
-        assert_eq!(
-            size(&wait(&artwork, &library, &games[0], Kind::Cover)),
-            (400, 600)
-        );
+        assert_eq!(size(&wait(&artwork, &library, &games[0])), (400, 600));
         assert_eq!(
             fake.urls(),
             [
@@ -2509,7 +2380,7 @@ pub(crate) mod tests {
         fake.route(API, Err(FetchError::Connect));
         let (library, games) = library(dir.path());
         let artwork = artwork(dir.path(), &fake, true);
-        let ask = || artwork.candidates(&library, &games[0], Kind::Hero);
+        let ask = || artwork.candidates(&library, &games[0]);
         let answer = settle(&artwork, &library, ask, |c| matches!(c, Candidates::Loading));
         assert!(
             matches!(answer, Candidates::Unavailable(Reason::Failed)),
@@ -2548,10 +2419,7 @@ pub(crate) mod tests {
         let artwork = artwork(dir.path(), &fake, true);
 
         // The top result on a SteamGridDB host.
-        assert_eq!(
-            size(&wait(&artwork, &library, &games[0], Kind::Cover)),
-            (342, 482)
-        );
+        assert_eq!(size(&wait(&artwork, &library, &games[0])), (342, 482));
         let candidates = wait_candidates(&artwork, &library, &games[0]);
         assert_eq!(candidates.iter().map(|c| c.id).collect::<Vec<_>>(), [4]);
         for url in fake.urls() {
@@ -2593,7 +2461,7 @@ pub(crate) mod tests {
         let (library, games) = library(dir.path());
         let artwork = artwork(dir.path(), &fake, true);
 
-        assert!(is_placeholder(&wait(&artwork, &library, &games[0], Kind::Cover)));
+        assert!(is_placeholder(&wait(&artwork, &library, &games[0])));
         assert_eq!(fake.calls(), 1);
         let no_match = Record {
             title: Some("Alpha".to_owned()),
@@ -2601,9 +2469,8 @@ pub(crate) mod tests {
             ..Record::default()
         };
         assert_eq!(read_record(&library, games[0].id), Some(no_match));
-        assert!(is_placeholder(&artwork.hero(&library, &games[0])));
         assert!(matches!(
-            artwork.candidates(&library, &games[0], Kind::Cover),
+            artwork.candidates(&library, &games[0]),
             Candidates::Unavailable(Reason::NoMatch)
         ));
         assert_eq!(fake.calls(), 1);
@@ -2617,20 +2484,40 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn artwork_kind_with_no_results_is_remembered() {
+    fn artwork_match_without_covers_is_remembered() {
         let dir = tempfile::tempdir().unwrap();
-        let fake = steamgriddb();
+        let fake = Fake::new();
+        fake.api("/search/autocomplete/Alpha", "[{\"id\":42}]")
+            .api("/grids/game/42?", "[]");
         let (library, games) = library(dir.path());
         let artwork = artwork(dir.path(), &fake, true);
-        // Beta has covers but no heroes.
-        assert!(is_placeholder(&wait(&artwork, &library, &games[1], Kind::Hero)));
+        assert!(is_placeholder(&wait(&artwork, &library, &games[0])));
         let calls = fake.calls();
         drop((artwork, library));
 
         let (library, games) = self::library(dir.path());
         let artwork = self::artwork(dir.path(), &fake, true);
-        assert!(is_placeholder(&artwork.hero(&library, &games[1])));
+        assert!(is_placeholder(&artwork.cover(&library, &games[0])));
         assert_eq!(fake.calls(), calls);
+    }
+
+    /// Records from before Panthalassa showed only covers also name a wide picture.
+    #[test]
+    fn artwork_record_with_a_wide_picture_still_gives_its_cover() {
+        let dir = tempfile::tempdir().unwrap();
+        fetch_all(dir.path(), &steamgriddb());
+        let (library, games) = library(dir.path());
+        let mut record: serde_json::Value =
+            serde_json::from_str(&library.artwork(games[0].id).unwrap().unwrap()).unwrap();
+        record["hero"] =
+            serde_json::json!({"file": {"id": 9, "url": format!("{CDN}/hero/9.png"), "chosen": true}});
+        library.set_artwork(games[0].id, &record.to_string()).unwrap();
+
+        let fake = Fake::new();
+        let artwork = artwork(dir.path(), &fake, true);
+        assert_eq!(size(&wait(&artwork, &library, &games[0])), (400, 600));
+        assert_eq!(artwork.chosen(&library, &games[0]), Some(7));
+        assert_eq!(fake.calls(), 0);
     }
 
     #[test]
@@ -2640,8 +2527,8 @@ pub(crate) mod tests {
         let (library, games) = library(dir.path());
         let artwork = artwork(dir.path(), &fake, true);
         let alpha = &games[0];
-        assert_eq!(size(&wait(&artwork, &library, alpha, Kind::Cover)), (400, 600));
-        assert_eq!(artwork.chosen(&library, alpha, Kind::Cover), Some(7));
+        assert_eq!(size(&wait(&artwork, &library, alpha)), (400, 600));
+        assert_eq!(artwork.chosen(&library, alpha), Some(7));
 
         let candidates = wait_candidates(&artwork, &library, alpha);
         assert_eq!(candidates.iter().map(|c| c.id).collect::<Vec<_>>(), [7, 8]);
@@ -2657,18 +2544,15 @@ pub(crate) mod tests {
         assert_eq!(size(&preview), (60, 90));
 
         artwork.choose(&library, alpha, eight).unwrap();
-        assert_eq!(artwork.chosen(&library, alpha, Kind::Cover), Some(8));
-        assert_eq!(size(&wait(&artwork, &library, alpha, Kind::Cover)), (342, 482));
+        assert_eq!(artwork.chosen(&library, alpha), Some(8));
+        assert_eq!(size(&wait(&artwork, &library, alpha)), (342, 482));
         drop((artwork, library));
 
         let fake = Fake::new();
         let (library, games) = self::library(dir.path());
         let artwork = self::artwork(dir.path(), &fake, true);
-        assert_eq!(artwork.chosen(&library, &games[0], Kind::Cover), Some(8));
-        assert_eq!(
-            size(&wait(&artwork, &library, &games[0], Kind::Cover)),
-            (342, 482)
-        );
+        assert_eq!(artwork.chosen(&library, &games[0]), Some(8));
+        assert_eq!(size(&wait(&artwork, &library, &games[0])), (342, 482));
         assert_eq!(fake.calls(), 0);
     }
 
@@ -2721,7 +2605,6 @@ pub(crate) mod tests {
         artwork.poll(&library);
         let eight = Candidate {
             id: 8,
-            kind: Kind::Cover,
             url: format!("{CDN}/grid/8.png"),
             preview: format!("{CDN}/thumb/8.jpg"),
             width: 342,
@@ -2732,9 +2615,9 @@ pub(crate) mod tests {
         artwork.choose(&library, alpha, &eight).unwrap();
         fake.set_gate(true);
 
-        assert_eq!(size(&wait(&artwork, &library, alpha, Kind::Cover)), (342, 482));
+        assert_eq!(size(&wait(&artwork, &library, alpha)), (342, 482));
         settle(&artwork, &library, || artwork.busy(), |busy| *busy);
-        assert_eq!(artwork.chosen(&library, alpha, Kind::Cover), Some(8));
+        assert_eq!(artwork.chosen(&library, alpha), Some(8));
     }
 
     #[test]
@@ -2747,9 +2630,8 @@ pub(crate) mod tests {
 
         let asked = Instant::now();
         assert!(matches!(artwork.cover(&library, &games[0]), Art::Loading));
-        assert!(matches!(artwork.hero(&library, &games[0]), Art::Loading));
         assert!(matches!(
-            artwork.candidates(&library, &games[0], Kind::Cover),
+            artwork.candidates(&library, &games[0]),
             Candidates::Loading
         ));
         assert!(!artwork.poll(&library));
@@ -2760,10 +2642,7 @@ pub(crate) mod tests {
         assert!(matches!(artwork.cover(&library, &games[0]), Art::Loading));
 
         fake.set_gate(true);
-        assert_eq!(
-            size(&wait(&artwork, &library, &games[0], Kind::Cover)),
-            (400, 600)
-        );
+        assert_eq!(size(&wait(&artwork, &library, &games[0])), (400, 600));
     }
 
     #[test]
@@ -2776,10 +2655,10 @@ pub(crate) mod tests {
         let mut artwork = artwork(dir.path(), &fake, true);
         // Room for one cover.
         artwork.budget = 400 * 600 * 4;
-        size(&wait(&artwork, &library, &games[0], Kind::Cover));
-        size(&wait(&artwork, &library, &games[1], Kind::Cover));
+        size(&wait(&artwork, &library, &games[0]));
+        size(&wait(&artwork, &library, &games[1]));
         assert!(matches!(artwork.cover(&library, &games[0]), Art::Loading));
-        size(&wait(&artwork, &library, &games[0], Kind::Cover));
+        size(&wait(&artwork, &library, &games[0]));
         assert!(artwork.state.borrow().bytes <= artwork.budget);
         assert_eq!(fake.calls(), 0);
     }
@@ -2942,11 +2821,7 @@ pub(crate) mod tests {
         }
         let state = artwork.state.borrow();
         assert_eq!(state.net.len(), MAX_QUEUED_NET);
-        let loading = |g: &GameRow| {
-            state
-                .slots
-                .contains_key(&Key::Game(g.id, Kind::Cover, g.search_title.clone()))
-        };
+        let loading = |g: &GameRow| state.slots.contains_key(&Key::Game(g.id, g.search_title.clone()));
         let dropped = games.len() - MAX_QUEUED_NET;
         assert!(
             games[..dropped].iter().all(|g| !loading(g)),
@@ -2957,7 +2832,7 @@ pub(crate) mod tests {
 
         // Asked for again, a dropped Game is queued and fetched.
         fake.set_gate(true);
-        assert_eq!(size(&wait(&artwork, &library, &games[0], Kind::Cover)), (60, 90));
+        assert_eq!(size(&wait(&artwork, &library, &games[0])), (60, 90));
     }
 
     #[test]
@@ -2978,7 +2853,7 @@ pub(crate) mod tests {
             artwork.cover(&library, beta);
         }
         fake.set_gate(true);
-        assert_eq!(size(&wait(&artwork, &library, beta, Kind::Cover)), (400, 600));
+        assert_eq!(size(&wait(&artwork, &library, beta)), (400, 600));
         settle(&artwork, &library, || artwork.busy(), |busy| *busy);
         assert!(
             !fake.urls().iter().any(|u| u.contains("Alpha")),
@@ -2986,7 +2861,7 @@ pub(crate) mod tests {
             fake.urls()
         );
 
-        assert_eq!(size(&wait(&artwork, &library, alpha, Kind::Cover)), (400, 600));
+        assert_eq!(size(&wait(&artwork, &library, alpha)), (400, 600));
         assert!(fake.urls().contains(&format!("{API}/search/autocomplete/Alpha")));
     }
 
@@ -3004,9 +2879,9 @@ pub(crate) mod tests {
         // Alpha's cover is queued first and then asked for last, every frame: it still waits for the
         // list the player opened "Choose artwork" for.
         artwork.cover(&library, alpha);
-        artwork.candidates(&library, alpha, Kind::Hero);
+        artwork.candidates(&library, alpha);
         let ask = || {
-            artwork.candidates(&library, alpha, Kind::Hero);
+            artwork.candidates(&library, alpha);
             artwork.cover(&library, alpha);
         };
         artwork.poll(&library);
@@ -3021,7 +2896,8 @@ pub(crate) mod tests {
             fake.urls()[3..],
             [
                 format!("{API}/search/autocomplete/Alpha"),
-                format!("{API}/heroes/game/42?{HERO_QUERY}"),
+                // The list for the picker, then the lookup's own.
+                format!("{API}/grids/game/42?{COVER_QUERY}"),
                 format!("{API}/grids/game/42?{COVER_QUERY}"),
                 format!("{CDN}/grid/7.png"),
             ]
@@ -3038,7 +2914,7 @@ pub(crate) mod tests {
             gap,
             ..artwork(dir.path(), &fake, true)
         };
-        size(&wait(&artwork, &library, &games[0], Kind::Cover));
+        size(&wait(&artwork, &library, &games[0]));
         let times = fake.times.lock().unwrap().clone();
         assert_eq!(times.len(), 3, "a search, a listing and a file");
         for pair in times.windows(2) {
@@ -3055,13 +2931,14 @@ pub(crate) mod tests {
         let (library, games) = library(dir.path());
         let artwork = artwork(dir.path(), &fake, true);
         let (alpha, beta) = (&games[0], &games[1]);
-        for (game, kind) in [(alpha, Kind::Cover), (alpha, Kind::Hero), (beta, Kind::Cover)] {
-            assert!(is_placeholder(&wait(&artwork, &library, game, kind)));
-        }
+        assert!(is_placeholder(&wait(&artwork, &library, alpha)));
+        let ask = || artwork.candidates(&library, alpha);
+        settle(&artwork, &library, ask, |c| matches!(c, Candidates::Loading));
+        assert_eq!(fake.calls(), 2);
+        assert!(is_placeholder(&wait(&artwork, &library, beta)));
         assert_eq!(fake.calls(), 3);
-        assert!(is_placeholder(&artwork.hero(&library, beta)));
         assert!(matches!(
-            artwork.candidates(&library, beta, Kind::Cover),
+            artwork.candidates(&library, beta),
             Candidates::Unavailable(Reason::Failed)
         ));
         assert!(!artwork.busy());
@@ -3074,19 +2951,14 @@ pub(crate) mod tests {
         library.game(game.id).unwrap().unwrap()
     }
 
-    /// "Gamma" on SteamGridDB: game 60 with cover 12 and hero 13.
+    /// "Gamma" on SteamGridDB: game 60 with cover 12.
     fn with_gamma(fake: &Fake) {
         fake.api("/search/autocomplete/Gamma", "[{\"id\":60}]")
             .api(
                 "/grids/game/60?",
                 &listing(&[(12, &format!("{CDN}/grid/12.png"))]),
             )
-            .api(
-                "/heroes/game/60?",
-                &listing(&[(13, &format!("{CDN}/hero/13.png"))]),
-            )
-            .route(&format!("{CDN}/grid/12.png"), Ok(png(200, 300)))
-            .route(&format!("{CDN}/hero/13.png"), Ok(png(1500, 500)));
+            .route(&format!("{CDN}/grid/12.png"), Ok(png(200, 300)));
     }
 
     #[test]
@@ -3096,16 +2968,13 @@ pub(crate) mod tests {
         with_gamma(&fake);
         let (library, games) = library(dir.path());
         let artwork = artwork(dir.path(), &fake, true);
-        assert_eq!(
-            size(&wait(&artwork, &library, &games[0], Kind::Cover)),
-            (400, 600)
-        );
+        assert_eq!(size(&wait(&artwork, &library, &games[0])), (400, 600));
         let calls = fake.calls();
 
         let gamma = rename(&library, &games[0], "Gamma");
         assert_eq!(gamma.search_title, "Alpha");
-        assert_eq!(size(&wait(&artwork, &library, &gamma, Kind::Cover)), (400, 600));
-        assert_eq!(artwork.chosen(&library, &gamma, Kind::Cover), Some(7));
+        assert_eq!(size(&wait(&artwork, &library, &gamma)), (400, 600));
+        assert_eq!(artwork.chosen(&library, &gamma), Some(7));
         assert_eq!(
             fake.calls(),
             calls,
@@ -3132,19 +3001,12 @@ pub(crate) mod tests {
         with_gamma(&fake);
         let (mut library, games) = library(dir.path());
         let artwork = artwork(dir.path(), &fake, true);
-        assert_eq!(
-            size(&wait(&artwork, &library, &games[0], Kind::Cover)),
-            (400, 600)
-        );
+        assert_eq!(size(&wait(&artwork, &library, &games[0])), (400, 600));
         let calls = fake.calls();
 
         let gamma = retitle(&mut library, &games[0], "Gamma");
-        assert_eq!(
-            artwork.chosen(&library, &gamma, Kind::Cover),
-            None,
-            "cover 7 was Alpha's"
-        );
-        assert_eq!(size(&wait(&artwork, &library, &gamma, Kind::Cover)), (200, 300));
+        assert_eq!(artwork.chosen(&library, &gamma), None, "cover 7 was Alpha's");
+        assert_eq!(size(&wait(&artwork, &library, &gamma)), (200, 300));
         assert_eq!(
             fake.urls()[calls..],
             [
@@ -3153,7 +3015,7 @@ pub(crate) mod tests {
                 format!("{CDN}/grid/12.png"),
             ]
         );
-        assert_eq!(artwork.chosen(&library, &gamma, Kind::Cover), Some(12));
+        assert_eq!(artwork.chosen(&library, &gamma), Some(12));
         drop((artwork, library));
 
         // The new match is recorded: a restart fetches nothing.
@@ -3161,7 +3023,7 @@ pub(crate) mod tests {
         let library = Library::open(&dir.path().join("library.db")).unwrap();
         let gamma = library.game(gamma.id).unwrap().unwrap();
         let artwork = self::artwork(dir.path(), &fake, true);
-        assert_eq!(size(&wait(&artwork, &library, &gamma, Kind::Cover)), (200, 300));
+        assert_eq!(size(&wait(&artwork, &library, &gamma)), (200, 300));
         assert_eq!(fake.calls(), 0);
     }
 
@@ -3173,9 +3035,9 @@ pub(crate) mod tests {
         with_gamma(&fake);
         let (mut library, games) = library(dir.path());
         let artwork = artwork(dir.path(), &fake, true);
-        assert!(is_placeholder(&wait(&artwork, &library, &games[0], Kind::Cover)));
+        assert!(is_placeholder(&wait(&artwork, &library, &games[0])));
         let gamma = retitle(&mut library, &games[0], "Gamma");
-        assert_eq!(size(&wait(&artwork, &library, &gamma, Kind::Cover)), (200, 300));
+        assert_eq!(size(&wait(&artwork, &library, &gamma)), (200, 300));
         assert_eq!(fake.urls()[1], format!("{API}/search/autocomplete/Gamma"));
     }
 
@@ -3189,29 +3051,25 @@ pub(crate) mod tests {
         let alpha = &games[0];
         let candidates = wait_candidates(&artwork, &library, alpha);
         artwork.choose(&library, alpha, &candidates[1]).unwrap();
-        assert_eq!(size(&wait(&artwork, &library, alpha, Kind::Cover)), (342, 482));
+        assert_eq!(size(&wait(&artwork, &library, alpha)), (342, 482));
         let calls = fake.calls();
 
         let gamma = retitle(&mut library, alpha, "Gamma");
-        assert_eq!(size(&wait(&artwork, &library, &gamma, Kind::Cover)), (342, 482));
-        assert_eq!(artwork.chosen(&library, &gamma, Kind::Cover), Some(8));
+        assert_eq!(size(&wait(&artwork, &library, &gamma)), (342, 482));
+        assert_eq!(artwork.chosen(&library, &gamma), Some(8));
         assert_eq!(fake.calls(), calls, "the chosen cover is read from the cache");
         drop((artwork, library));
 
-        // After a restart too; the hero, never chosen, is matched under the new title.
+        // After a restart too; other covers are looked for under the new title.
         let fake2 = steamgriddb();
         with_gamma(&fake2);
         let library = Library::open(&dir.path().join("library.db")).unwrap();
         let artwork = self::artwork(dir.path(), &fake2, true);
-        assert_eq!(size(&wait(&artwork, &library, &gamma, Kind::Cover)), (342, 482));
+        assert_eq!(size(&wait(&artwork, &library, &gamma)), (342, 482));
         assert_eq!(fake2.calls(), 0);
-        assert_eq!(size(&wait(&artwork, &library, &gamma, Kind::Hero)), (1500, 500));
+        assert_eq!(wait_candidates(&artwork, &library, &gamma)[0].id, 12);
         assert_eq!(fake2.urls()[0], format!("{API}/search/autocomplete/Gamma"));
-        assert_eq!(
-            artwork.chosen(&library, &gamma, Kind::Cover),
-            Some(8),
-            "and the choice stays"
-        );
+        assert_eq!(artwork.chosen(&library, &gamma), Some(8), "and the choice stays");
     }
 
     #[test]
@@ -3220,13 +3078,13 @@ pub(crate) mod tests {
         let fake = steamgriddb();
         let (library, games) = library(dir.path());
         let artwork = artwork(dir.path(), &fake, true);
-        size(&wait(&artwork, &library, &games[0], Kind::Cover));
+        size(&wait(&artwork, &library, &games[0]));
         let calls = fake.calls();
         // Renamed to the title it already has, and read back afresh.
         let same = rename(&library, &games[0], "Alpha");
-        size(&wait(&artwork, &library, &same, Kind::Cover));
+        size(&wait(&artwork, &library, &same));
         assert!(matches!(
-            artwork.candidates(&library, &same, Kind::Cover),
+            artwork.candidates(&library, &same),
             Candidates::Loading | Candidates::Ready(_)
         ));
         settle(&artwork, &library, || artwork.busy(), |busy| *busy);
@@ -3240,14 +3098,14 @@ pub(crate) mod tests {
     #[test]
     fn jpeg_decodes_and_other_files_do_not() {
         let mut jpeg = Vec::new();
-        image::DynamicImage::ImageRgb8(image::RgbImage::new(1600, 650))
+        image::DynamicImage::ImageRgb8(image::RgbImage::new(300, 450))
             .write_to(&mut Cursor::new(&mut jpeg), image::ImageFormat::Jpeg)
             .unwrap();
-        let picture = decode(&jpeg, Kind::Hero).unwrap();
-        assert_eq!((picture.width, picture.height), (1600, 650));
-        assert_eq!(picture.rgba.len(), 1600 * 650 * 4);
-        assert!(decode(b"GIF89a not really", Kind::Cover).is_none());
-        assert!(decode(&png(10, 10)[..20], Kind::Cover).is_none());
+        let picture = decode(&jpeg).unwrap();
+        assert_eq!((picture.width, picture.height), (300, 450));
+        assert_eq!(picture.rgba.len(), 300 * 450 * 4);
+        assert!(decode(b"GIF89a not really").is_none());
+        assert!(decode(&png(10, 10)[..20]).is_none());
     }
 
     #[test]
@@ -3298,8 +3156,8 @@ pub(crate) mod tests {
         let fake = with_release_dates();
         let (library, games) = library(dir.path());
         let artwork = artwork(dir.path(), &fake, true);
-        size(&wait(&artwork, &library, &games[0], Kind::Cover));
-        size(&wait(&artwork, &library, &games[1], Kind::Cover));
+        size(&wait(&artwork, &library, &games[0]));
+        size(&wait(&artwork, &library, &games[1]));
 
         assert_eq!(release_date(&library, &games[0]), Some(659145600));
         assert_eq!(release_date(&library, &games[1]), None);
@@ -3533,11 +3391,7 @@ pub(crate) mod tests {
             let (library, games) = library(dir.path());
             let artwork = artwork(dir.path(), &fake, true);
 
-            assert_eq!(
-                size(&wait(&artwork, &library, &games[0], Kind::Cover)),
-                (400, 600),
-                "{odd}"
-            );
+            assert_eq!(size(&wait(&artwork, &library, &games[0])), (400, 600), "{odd}");
             let cached = dir.path().join("artwork/cover/7.png");
             assert_eq!(std::fs::read(cached).unwrap(), png(600, 900), "{odd}");
             assert_eq!(release_date(&library, &games[0]), None, "{odd}");

@@ -78,8 +78,8 @@ Details are in [docs/milestones.md](docs/milestones.md), and the current state i
   fullscreen with the Game, steps aside while you play, and comes back when the emulator closes. If an
   emulator isn't installed, its System says so and shows the install command.
 - **Playtime and last played** are tracked for every Game, embedded and external.
-- **Artwork:** with a SteamGridDB API key, Panthalassa fetches a cover and a wide hero image for each Game
-  you browse, caches them, and lets you pick another cover. It searches by the file name with its
+- **Artwork:** with a SteamGridDB API key, Panthalassa fetches a cover for each Game
+  you browse, caches it, and lets you pick another cover. It searches by the file name with its
   region and other tags taken out, so renaming a Game in Panthalassa keeps its Artwork. To tell a remake
   from the original, put the year in the file name, as in
   `The Legend of Zelda - Ocarina of Time (2026).nup`. Without a key, Games show their Display Title
@@ -366,7 +366,7 @@ new player needs:
 3. **Make your folders:** the Games Root, defaulting to `~/Games` (choose it to pick another), and
    one folder per ticked System plus `bios/`, which this step creates.
 4. **Download the Cores** for the Embedded Systems you ticked, from the libretro buildbot.
-5. **Optionally add a SteamGridDB API key** for covers and hero images; Ctrl+V pastes it.
+5. **Optionally add a SteamGridDB API key** for covers; Ctrl+V pastes it.
 
 Finish writes the Config and opens Home. Nothing before Finish writes it, so quitting Setup early
 brings it back next time.
@@ -438,7 +438,7 @@ eight sections, down the left:
 
 - **Library:** the Games Root location (choose it to change it), Rescan library, Hidden games (bring one back), and
   Reset Playtime and stats.
-- **Artwork:** the SteamGridDB API key, entered or removed; covers and hero images start loading
+- **Artwork:** the SteamGridDB API key, entered or removed; covers start loading
   without a restart.
 - **BIOS:** every System's BIOS status, in System Order.
 - **Cores:** Update all, or redownload a single one.
@@ -570,7 +570,7 @@ GameCube and Wii need a controller for those.
 | `~/.local/share/panthalassa/cores/` | Downloaded Cores |
 | `~/.local/share/panthalassa/system/` | Files some Cores download with them, such as Dolphin's system files |
 | `~/.local/share/panthalassa/library.db` | The library: Playtime, last played, date added, Favorites, renames, hidden Games, chosen Artwork, each Wii Game's controller, sort order |
-| `~/.local/share/panthalassa/artwork/` | Cached covers and hero images |
+| `~/.local/share/panthalassa/artwork/` | Cached covers |
 
 `secrets.toml` only exists once you've added a SteamGridDB API key, from Setup, Settings → Artwork, or
 by hand; it sits next to the Config and is kept at mode 600. The menu settings you change in Settings →

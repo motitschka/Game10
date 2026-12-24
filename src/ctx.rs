@@ -138,7 +138,7 @@ pub struct Ctx {
     /// Starts downloading a Core's assets zip: `Download::start_assets` in production; tests and
     /// screenshot mode's offline cases swap it so they never hit the network.
     pub start_assets_download: Box<dyn Fn(&'static CoreAssets, PathBuf) -> Download>,
-    /// Games' covers and heroes (FR-ART-1–4). Off (placeholder art only) until `app.rs` starts it
+    /// Games' covers (FR-ART-1–4). Off (placeholder art only) until `app.rs` starts it
     /// with the data dir and the API key; tests swap in one with a fake fetcher.
     pub artwork: Artwork,
     /// The connected controllers in connection order, as of this frame; `app.rs` fills it.

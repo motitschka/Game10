@@ -4,6 +4,7 @@
 
 - The app has its final name, Panthalassa. The first start moves your settings and library to the new
   folders and keeps a backup of the old Config and library database.
+- Games no longer have a wide background picture, only their cover.
 
 ## 0.3.0-beta.2 (2026-12-23)
 

@@ -82,7 +82,7 @@ The table is in **System Order**: Nintendo first, then Sony, each by European re
 
 ### Artwork
 
-- **FR-ART-1** Panthalassa fetches tall covers and wide hero images from SteamGridDB, matching the title cleaned from the file or folder name (FR-LIB-6) and taking the top result automatically. Renaming a Game changes only its Display Title, never which Artwork it gets; a new file name searches again.
+- **FR-ART-1** Panthalassa fetches tall covers from SteamGridDB, matching the title cleaned from the file or folder name (FR-LIB-6) and taking the top result automatically. Renaming a Game changes only its Display Title, never which Artwork it gets; a new file name searches again.
 - **FR-ART-2** "Choose artwork" lets the player browse other SteamGridDB covers for that Game.
 - **FR-ART-3** Without an API key, or without a match, Panthalassa shows the Display Title and a System icon.
 - **FR-ART-4** Fetched Artwork is cached locally and not re-downloaded on every start.

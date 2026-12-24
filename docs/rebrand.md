@@ -102,9 +102,11 @@ the shark stands at the right, and its handheld shows what is chosen: a cover, o
 running Game the shark sleeps beside the paused picture. What differs from the prototype: About has no "Run Setup again",
 which would be a new feature, and Setup keeps the clock.
 
-**For the owner to confirm:** the wide picture (hero Artwork) no longer shows behind the Details Page, or anywhere, and the
-artwork picker only offers covers. Panthalassa still fetches the wide pictures; if they stay out, that goes
-(`artwork::Kind::Hero`), and so do the official System logos (`src/ui/logos.rs`, `assets/logos/`), which nothing draws.
+**Wide pictures are gone** (decided by the owner on 2026-12-24): Artwork is a Game's cover and nothing else. Wide pictures
+an older version cached stay in `artwork/hero/`, unread, and a library that names them still opens.
+
+**For the owner to confirm:** nothing draws the official System logos (`src/ui/logos.rs`, `assets/logos/`) any more; if
+they stay out, they go.
 
 What holds for all of them:
 

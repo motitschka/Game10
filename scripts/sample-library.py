@@ -50,7 +50,7 @@ os.remove(f"{root}/first.bmp")
 now = int(time.time())
 with sqlite3.connect(f"{root}/data/library.db") as db:
     for i, (cover, title, _, minutes, days) in enumerate(GAMES):
-        found = {"title": title, "game": None, "cover": "no_artwork", "hero": "no_artwork", "dated": True}
+        found = {"title": title, "game": None, "cover": "no_artwork", "dated": True}
         if cover:
             shutil.copy(f"{covers}/{cover}.jpg", f"{art}/{i + 1}.jpg")
             found["cover"] = {"file": {"id": i + 1, "url": f"https://cdn2.steamgriddb.com/{i + 1}.jpg", "chosen": True}}

@@ -7,7 +7,7 @@
 use std::cell::Cell;
 use std::sync::Arc;
 
-use crate::artwork::{Art, Candidate, Candidates, Kind, Reason};
+use crate::artwork::{Art, Candidate, Candidates, Reason};
 use crate::ctx::Ctx;
 use crate::library::db::GameRow;
 use crate::screens::behind::{self, SIDE_HEAD};
@@ -110,12 +110,12 @@ impl ArtworkPicker {
         if !self.asked.replace(true) {
             ctx.artwork.retry_failed(&self.game);
         }
-        ctx.artwork.candidates(&ctx.library, &self.game, Kind::Cover)
+        ctx.artwork.candidates(&ctx.library, &self.game)
     }
 
     /// The index of the preview the Game shows now, in `list`.
     pub fn current(&self, ctx: &Ctx, list: &[Candidate]) -> Option<usize> {
-        let id = ctx.artwork.chosen(&ctx.library, &self.game, Kind::Cover)?;
+        let id = ctx.artwork.chosen(&ctx.library, &self.game)?;
         list.iter().position(|c| c.id == id)
     }
 
@@ -493,12 +493,12 @@ mod tests {
             Transition::Pop
         ));
         assert!(ctx.revision > revision, "screens reload");
-        assert_eq!(ctx.artwork.chosen(&ctx.library, &alpha, Kind::Cover), Some(8));
+        assert_eq!(ctx.artwork.chosen(&ctx.library, &alpha), Some(8));
         drop(ctx);
 
         let fake = steamgriddb();
         let (ctx, games) = world(dir.path(), &fake, true);
-        assert_eq!(ctx.artwork.chosen(&ctx.library, &games[0], Kind::Cover), Some(8));
+        assert_eq!(ctx.artwork.chosen(&ctx.library, &games[0]), Some(8));
         match cover_shown(&ctx, &games[0]) {
             Art::Ready(picture) => assert_eq!((picture.width, picture.height), (342, 482)),
             other => panic!("{other:?}"),
@@ -531,7 +531,7 @@ mod tests {
         }
         assert_eq!(ctx.revision, revision, "nothing to reload");
         assert_eq!(ctx.library.artwork(alpha.id).unwrap(), before);
-        assert_eq!(ctx.artwork.chosen(&ctx.library, &alpha, Kind::Cover), Some(7));
+        assert_eq!(ctx.artwork.chosen(&ctx.library, &alpha), Some(7));
     }
 
     #[test]
@@ -556,7 +556,7 @@ mod tests {
             y: 350.0,
         });
         assert!(matches!(picker.handle(at, &mut ctx), Transition::Pop));
-        assert_eq!(ctx.artwork.chosen(&ctx.library, &games[0], Kind::Cover), Some(8));
+        assert_eq!(ctx.artwork.chosen(&ctx.library, &games[0]), Some(8));
     }
 
     #[test]
@@ -586,7 +586,7 @@ mod tests {
         }
         assert_eq!(ctx.revision, revision);
         assert_eq!(ctx.library.artwork(alpha.id).unwrap(), before);
-        assert_eq!(ctx.artwork.chosen(&ctx.library, alpha, Kind::Cover), Some(7));
+        assert_eq!(ctx.artwork.chosen(&ctx.library, alpha), Some(7));
     }
 
     #[test]
