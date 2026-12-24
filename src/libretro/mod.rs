@@ -30,6 +30,7 @@ use callbacks::State;
 use ffi::{Api, RetroGameGeometry, RetroGameInfo, RetroSystemAvInfo, RetroSystemInfo};
 pub use ffi::{HwGetProcAddressFn, ProcAddress};
 use hw::Hw;
+pub(crate) use hw::gl_functions;
 pub use hw::{GlHost, GlRequest};
 #[cfg(test)]
 pub(crate) use park::threads;

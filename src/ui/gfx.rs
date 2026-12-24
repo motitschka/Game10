@@ -685,6 +685,14 @@ impl<'tc> Gfx<'tc> {
         });
     }
 
+    /// Draws `texture` over the whole window, past the logical canvas: the scene behind the menus,
+    /// which [`crate::scene::gpu::Stage`] draws at the window's size.
+    pub fn draw_backdrop(&mut self, texture: &Texture<'_>) {
+        in_window_pixels(&mut self.canvas, self.layer, |canvas, _| {
+            let _ = canvas.copy(texture, None, None);
+        });
+    }
+
     /// Sets the image drawn for `key` from RGB pixels, or forgets it for `None`.
     pub fn set_image(&mut self, key: &'static str, image: Option<&crate::session::states::Rgb>) {
         self.images.remove(key);

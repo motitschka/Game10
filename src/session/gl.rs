@@ -435,4 +435,99 @@ mod real_core_tests {
             "the whole window is green"
         );
     }
+
+    /// What the renderer shows of the scene's `picture`, as RGBA bytes.
+    fn show_scene(
+        canvas: &mut Canvas<Window>,
+        stage: &mut crate::scene::gpu::Stage<'_>,
+        picture: &crate::scene::Frame,
+    ) -> Vec<u8> {
+        let (w, h) = canvas.output_size().unwrap();
+        canvas.set_draw_color(Color::RGB(200, 0, 0));
+        canvas.clear();
+        let texture = stage.draw(picture, w, h).unwrap();
+        canvas.copy(texture, None, None).unwrap();
+        let surface = canvas.read_pixels(None).unwrap();
+        let surface = surface.convert_format(sdl3::pixels::PixelFormat::RGBA32).unwrap();
+        surface.with_lock(|pixels| pixels.to_vec())
+    }
+
+    /// Draws the scene between the frames of the Core of `gl`: neither changes the other's
+    /// picture, and the renderer keeps its context and vsync (ADR 0025).
+    fn assert_the_scene_lives_beside(gl: &mut OnGl, frames: usize) {
+        use crate::scene::{Scene, gpu::Stage};
+        let creator = gl.canvas.texture_creator();
+        let window = gl.canvas.window().clone();
+        let mut stage = Stage::new(&creator, window, gl.frontend).unwrap();
+        stage.set_cover(0, (1, 1), &[250, 0, 250, 255]).unwrap();
+        let picture = Scene::new(vec![vec![0]], false, true).step(0.0);
+        let first = show_scene(&mut gl.canvas, &mut stage, &picture);
+        let (w, h) = gl.canvas.output_size().unwrap();
+        let pixel = |x: u32, y: u32| {
+            let i = (y * w + x) as usize * 4;
+            [first[i], first[i + 1], first[i + 2]]
+        };
+        // The handheld's yellow edge is above the cover, its white lower half below.
+        let [r, _, b] = pixel(w * 47 / 100, h * 11 / 100);
+        assert!(r > 200 && b < 100, "{:?}", pixel(w * 47 / 100, h * 11 / 100));
+        assert_eq!(pixel(w * 47 / 100, h * 40 / 100), [250, 0, 250], "the cover");
+        for _ in 0..frames / 30 {
+            gl.run(30);
+            let now = show_scene(&mut gl.canvas, &mut stage, &picture);
+            assert!(now == first, "the scene's picture changed beside the Core");
+        }
+        drop(stage);
+        let green = fill_green(&mut gl.canvas);
+        assert!(
+            green.chunks(4).all(|p| p[..3] == [0, 200, 0]),
+            "the renderer alone"
+        );
+        let mut vsync = -2;
+        // SAFETY: plain queries with a live out-pointer; the renderer's context is current.
+        unsafe {
+            assert_eq!(SDL_GL_GetCurrentContext(), gl.frontend, "the renderer's context");
+            assert!(SDL_GL_GetSwapInterval(&mut vsync), "{}", sdl3::get_error());
+        }
+        assert_eq!(vsync, 1, "the renderer's vsync");
+    }
+
+    #[test]
+    #[ignore = "needs /home/matei/Panthalassa/.testdata"]
+    fn hw_the_scene_lives_beside_mupen64plus_next() {
+        let _serial = serial();
+        let system = TempDir::new().unwrap();
+        let mut gl = start_on_gl(
+            "mupen64plus_next_libretro.so",
+            "n64/N64 NICCC (World).n64",
+            system.path(),
+            (1280, 720),
+            Host::Sdl,
+        );
+        assert_the_scene_lives_beside(&mut gl, 300);
+        assert_drawn_with_gl(gl.core.frame());
+    }
+
+    #[test]
+    #[ignore = "needs /home/matei/Panthalassa/.testdata"]
+    fn hw_the_scene_lives_beside_ppsspp() {
+        let _serial = serial();
+        let system = TempDir::new().unwrap();
+        std::os::unix::fs::symlink(
+            Path::new(TESTDATA).join("data/system/PPSSPP"),
+            system.path().join("PPSSPP"),
+        )
+        .unwrap();
+        let mut gl = start_on_gl(
+            "ppsspp_libretro.so",
+            "psp/CMFileManager/EBOOT.PBP",
+            system.path(),
+            (1280, 720),
+            Host::Glx,
+        );
+        assert_the_scene_lives_beside(&mut gl, 900);
+        let frame = gl.core.frame();
+        assert_drawn_with_gl(frame);
+        let colours: HashSet<&[u8]> = frame.data.chunks(4).map(|p| &p[..3]).collect();
+        assert!(colours.len() > 1, "a single colour: {colours:?}");
+    }
 }

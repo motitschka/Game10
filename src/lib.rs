@@ -10,6 +10,7 @@ pub mod launch;
 pub mod library;
 pub mod libretro;
 pub mod moved;
+pub mod scene;
 pub mod screens;
 pub mod session;
 pub mod systems;

@@ -1,0 +1,882 @@
+//! The red shark: how it stands, jumps from island to island, and handles the handheld.
+//!
+//! Every joint is a spring, so poses run into each other. On the way to another Shelf the shark
+//! snaps the handheld shut and pockets it, crouches with its head already turned, leaps seen from
+//! the side, lands feet first and takes the handheld out again. The arm never gets longer than
+//! [`REACH`]: when the handheld is further away, the hand lets go.
+
+use super::DrawList;
+use super::math::*;
+use super::models::{Part, pocket};
+use super::world::{Place, Splash};
+
+/// A joint, or another number of the pose.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum J {
+    /// How high the body is.
+    Up,
+    Lean,
+    Roll,
+    Twist,
+    /// Squashed (under 1) or stretched.
+    Squash,
+    HeadX,
+    HeadY,
+    HeadZ,
+    Jaw,
+    LeftX,
+    LeftY,
+    LeftZ,
+    LeftTilt,
+    RightX,
+    RightY,
+    RightZ,
+    RightTilt,
+    /// Where the left hand is.
+    HandX,
+    HandY,
+    HandZ,
+    TailX,
+    TailY,
+}
+
+const JOINTS: usize = J::TailY as usize + 1;
+
+/// The pose at rest; the other poses change some of it.
+const REST: [(J, f32); JOINTS] = [
+    (J::Up, 0.66),
+    (J::Lean, 0.0),
+    (J::Roll, 0.0),
+    (J::Twist, 0.0),
+    (J::Squash, 1.0),
+    (J::HeadX, 0.0),
+    (J::HeadY, 0.0),
+    (J::HeadZ, 0.0),
+    (J::Jaw, 0.3),
+    (J::LeftX, -0.26),
+    (J::LeftY, 0.0),
+    (J::LeftZ, 0.05),
+    (J::LeftTilt, 0.0),
+    (J::RightX, 0.28),
+    (J::RightY, 0.0),
+    (J::RightZ, 0.1),
+    (J::RightTilt, 0.0),
+    (J::HandX, -0.8),
+    (J::HandY, 0.95),
+    (J::HandZ, 0.35),
+    (J::TailX, 0.0),
+    (J::TailY, 0.5),
+];
+
+/// The poses on Home, one after another as the player moves on.
+const POSES: [&[(J, f32)]; 5] = [
+    &[
+        (J::Lean, 0.06),
+        (J::Roll, -0.1),
+        (J::Twist, 0.1),
+        (J::HeadX, -0.02),
+        (J::HeadZ, 0.12),
+        (J::LeftX, -0.3),
+        (J::RightX, 0.3),
+        (J::RightZ, 0.12),
+        (J::HandX, -0.78),
+        (J::HandY, 1.72),
+        (J::HandZ, 0.35),
+    ],
+    &[
+        (J::Lean, 0.14),
+        (J::Roll, -0.24),
+        (J::Twist, 0.3),
+        (J::HeadX, -0.04),
+        (J::HeadZ, 0.2),
+        (J::LeftX, -0.62),
+        (J::LeftY, 0.5),
+        (J::LeftZ, -0.42),
+        (J::LeftTilt, 0.9),
+        (J::RightX, 0.1),
+        (J::RightZ, 0.06),
+        (J::HandX, -1.02),
+        (J::HandY, 1.3),
+        (J::HandZ, -0.25),
+    ],
+    &[
+        (J::Lean, -0.06),
+        (J::Roll, 0.1),
+        (J::Twist, -0.12),
+        (J::HeadX, 0.04),
+        (J::HeadZ, -0.14),
+        (J::LeftX, -0.44),
+        (J::RightX, 0.34),
+        (J::RightZ, 0.2),
+        (J::HandX, -0.62),
+        (J::HandY, 0.74),
+        (J::HandZ, 0.34),
+        (J::Up, 0.62),
+    ],
+    &[
+        (J::Lean, 0.02),
+        (J::Roll, -0.16),
+        (J::Twist, 0.22),
+        (J::HeadZ, 0.06),
+        (J::LeftX, -0.2),
+        (J::RightX, 0.42),
+        (J::RightY, 0.34),
+        (J::RightZ, 0.42),
+        (J::RightTilt, -0.5),
+        (J::HandX, -0.95),
+        (J::HandY, 1.9),
+        (J::HandZ, 0.1),
+    ],
+    &[
+        (J::Lean, 0.24),
+        (J::Roll, -0.04),
+        (J::Twist, 0.16),
+        (J::HeadX, -0.16),
+        (J::HeadZ, 0.16),
+        (J::LeftX, -0.5),
+        (J::LeftZ, -0.12),
+        (J::RightX, 0.42),
+        (J::RightZ, 0.16),
+        (J::HandX, -1.0),
+        (J::HandY, 0.95),
+        (J::HandZ, -0.35),
+        (J::Up, 0.52),
+    ],
+];
+
+/// A moment of the leap: the joints it takes over from the pose, and where the free right hand is.
+#[derive(Debug, Clone, Copy)]
+struct Air {
+    lean: f32,
+    head: f32,
+    left: V3,
+    left_tilt: f32,
+    right: V3,
+    right_tilt: f32,
+    left_hand: V3,
+    right_hand: V3,
+    tail: [f32; 2],
+}
+
+const TAKE_OFF: Air = Air {
+    lean: 0.5,
+    head: -0.3,
+    left: [-0.2, 0.44, 0.44],
+    left_tilt: -0.35,
+    right: [0.2, 0.08, -0.5],
+    right_tilt: 0.95,
+    left_hand: [-0.5, 1.45, 0.62],
+    right_hand: [0.62, 0.75, -0.55],
+    tail: [0.5, 0.1],
+};
+const TOP: Air = Air {
+    lean: 0.16,
+    head: -0.16,
+    left: [-0.22, 0.5, 0.34],
+    left_tilt: -0.1,
+    right: [0.24, 0.38, -0.34],
+    right_tilt: 0.8,
+    left_hand: [-1.0, 1.42, -0.05],
+    right_hand: [1.0, 1.42, -0.05],
+    tail: [0.55, 0.55],
+};
+const TOUCH_DOWN: Air = Air {
+    lean: -0.26,
+    head: 0.16,
+    left: [-0.24, 0.2, 0.5],
+    left_tilt: -0.5,
+    right: [0.24, 0.26, 0.42],
+    right_tilt: -0.45,
+    left_hand: [-0.8, 1.68, -0.3],
+    right_hand: [0.8, 1.68, -0.3],
+    tail: [0.5, 1.15],
+};
+
+impl Air {
+    fn mix(&self, other: &Air, t: f32) -> Air {
+        Air {
+            lean: lerp(self.lean, other.lean, t),
+            head: lerp(self.head, other.head, t),
+            left: mix(self.left, other.left, t),
+            left_tilt: lerp(self.left_tilt, other.left_tilt, t),
+            right: mix(self.right, other.right, t),
+            right_tilt: lerp(self.right_tilt, other.right_tilt, t),
+            left_hand: mix(self.left_hand, other.left_hand, t),
+            right_hand: mix(self.right_hand, other.right_hand, t),
+            tail: [
+                lerp(self.tail[0], other.tail[0], t),
+                lerp(self.tail[1], other.tail[1], t),
+            ],
+        }
+    }
+
+    /// The pose at `k` of the flight, from 0 to 1.
+    fn during(k: f32) -> Air {
+        if k < 0.5 {
+            TAKE_OFF.mix(&TOP, smooth(0.1, 0.5, k))
+        } else {
+            TOP.mix(&TOUCH_DOWN, smooth(0.5, 0.86, k))
+        }
+    }
+
+    /// What the leap makes of `joint`; `None` where the pose goes on.
+    fn joint(&self, joint: J) -> Option<f32> {
+        Some(match joint {
+            J::Lean => self.lean,
+            J::HeadX => self.head,
+            J::LeftX => self.left[0],
+            J::LeftY => self.left[1],
+            J::LeftZ => self.left[2],
+            J::LeftTilt => self.left_tilt,
+            J::RightX => self.right[0],
+            J::RightY => self.right[1],
+            J::RightZ => self.right[2],
+            J::RightTilt => self.right_tilt,
+            J::HandX => self.left_hand[0],
+            J::HandY => self.left_hand[1],
+            J::HandZ => self.left_hand[2],
+            J::TailX => self.tail[0],
+            J::TailY => self.tail[1],
+            _ => return None,
+        })
+    }
+}
+
+/// A jump to another Shelf's island. The camera rides along.
+#[derive(Debug, Clone)]
+struct Hop {
+    /// From 0 to 1.
+    t: f32,
+    /// In seconds, the time on the ground before the leap included.
+    dur: f32,
+    /// The share of `t` before the leap: the handheld goes into the pocket, then the crouch.
+    wind: f32,
+    /// When the crouch starts, until it has.
+    crouch_at: Option<f32>,
+    height: f32,
+    dir: f32,
+    left_ground: bool,
+    from: Place,
+    to: Place,
+    camera_from: V3,
+    camera_to: V3,
+}
+
+/// How long the crouch takes, and the leap, in seconds.
+const CROUCH: f32 = 0.11;
+const LEAP: f32 = 0.64;
+const LEAP_HEIGHT: f32 = 0.8;
+/// How long the shark waits with the crouch for the handheld to go into the pocket.
+const POCKETING: f32 = 0.17;
+
+impl Hop {
+    /// How far the leap itself is after `t`, from 0 to 1.
+    fn flight(&self, t: f32) -> f32 {
+        ((t - self.wind) / (1.0 - self.wind)).clamp(0.0, 1.0)
+    }
+
+    fn in_the_air(&self) -> bool {
+        (0.0001..0.97).contains(&self.flight(self.t))
+    }
+}
+
+/// From `a` to `b` at `e` of the way: over the edge first, then down, or up and over it.
+fn ride_height(a: f32, b: f32, e: f32) -> f32 {
+    let k = if b < a { e.powi(3) } else { 1.0 - (1.0 - e).powi(3) };
+    lerp(a, b, k) + (e * std::f32::consts::PI).sin() * 0.9
+}
+
+fn ease(k: f32) -> f32 {
+    k * k * (3.0 - 2.0 * k)
+}
+
+fn ride(a: V3, b: V3, e: f32) -> V3 {
+    [
+        lerp(a[0], b[0], e),
+        ride_height(a[1], b[1], e),
+        lerp(a[2], b[2], e),
+    ]
+}
+
+/// The furthest the hand holds on to the handheld, measured from the shoulder.
+pub const REACH: f32 = 2.75;
+/// One bone of an arm.
+const BONE: f32 = 0.4;
+const SHOULDER: V3 = [0.37, 0.6, 0.02];
+/// How far the lid is open, in radians: in the hand, and in the pocket.
+const OPEN: f32 = 0.62;
+const SHUT: f32 = 2.98;
+
+/// The handheld, and whether it is in the hand or in the pocket.
+#[derive(Debug, Clone)]
+struct Handheld {
+    kick: Spring,
+    squash: Spring,
+    /// Seconds since the last signal rings, and the way they go.
+    signal: f32,
+    signal_dir: f32,
+    /// 0 = in the hand, 1 = in the pocket.
+    pocketed: f32,
+    to_pocket: bool,
+    /// 1 = the hand has it.
+    grab: f32,
+    /// How large the hand is drawn, right after it let go of the large handheld.
+    hand_size: f32,
+}
+
+#[derive(Debug, Clone)]
+pub struct Shark {
+    joints: [Spring; JOINTS],
+    pose: usize,
+    me: Place,
+    turn: Spring,
+    hop: Option<Hop>,
+    /// How much of the pose is the leap's, from 0 to 1, and the leap's pose.
+    air: f32,
+    airborne: Air,
+    handheld: Handheld,
+    /// Where it looks: -1 left, 1 right.
+    look: f32,
+    /// Seconds to the next blink and wave, and since the last wave began.
+    blink: f32,
+    next_wave: f32,
+    waving: f32,
+    rng: Rng,
+    /// The right arm's length in the last picture.
+    #[cfg(test)]
+    pub arm: f32,
+}
+
+/// Where everything is that hangs on the shark, for the picture.
+pub struct Drawn {
+    /// The handheld's hinge.
+    pub handheld: M4,
+    /// How many of the list's first parts are the shark's own: they cast its shadow.
+    pub parts: usize,
+}
+
+impl Shark {
+    pub fn new(on: Place) -> Shark {
+        let mut shark = Shark {
+            joints: REST.map(|(_, x)| Spring::new(x, 2.3, 0.5)),
+            pose: 0,
+            me: Shark::stand(on),
+            turn: Spring::new(0.0, 3.1, 0.62),
+            hop: None,
+            air: 0.0,
+            airborne: TAKE_OFF,
+            handheld: Handheld {
+                kick: Spring::new(0.0, 2.6, 0.34),
+                squash: Spring::new(1.0, 2.8, 0.4),
+                signal: 9.0,
+                signal_dir: 1.0,
+                pocketed: 0.0,
+                to_pocket: false,
+                grab: 1.0,
+                hand_size: 1.0,
+            },
+            look: 0.0,
+            blink: 1.5,
+            next_wave: 6.0,
+            waving: 9.0,
+            rng: Rng::new(7),
+            #[cfg(test)]
+            arm: 0.0,
+        };
+        shark.strike_pose();
+        for j in &mut shark.joints {
+            j.set(j.to);
+        }
+        shark
+    }
+
+    /// Where it stands on an island.
+    fn stand(on: Place) -> Place {
+        Place {
+            yaw: on.yaw + 0.3,
+            ..on
+        }
+    }
+
+    fn joint(&mut self, j: J) -> &mut Spring {
+        &mut self.joints[j as usize]
+    }
+
+    fn strike_pose(&mut self) {
+        for &(j, x) in REST.iter().chain(POSES[self.pose]) {
+            self.joint(j).to = x;
+        }
+    }
+
+    pub fn at(&self) -> Place {
+        self.me
+    }
+
+    pub fn is_jumping(&self) -> bool {
+        self.hop.is_some()
+    }
+
+    /// 0 while the shark holds the handheld, 1 while it is in the pocket.
+    pub fn pocketed(&self) -> f32 {
+        self.handheld.pocketed
+    }
+
+    /// Whether the handheld is in the pocket or on its way there, rather than on its way out.
+    pub fn pocketing(&self) -> bool {
+        self.handheld.to_pocket
+    }
+
+    /// Reacts to another Game on the handheld, to the left (-1) or right (1).
+    pub fn show_game(&mut self, dir: f32) {
+        self.handheld.kick.v += dir * 9.0;
+        self.handheld.squash.v -= 5.0;
+        self.handheld.signal = 0.0;
+        self.handheld.signal_dir = dir;
+        self.pose = (self.pose + 1) % POSES.len();
+        self.strike_pose();
+        self.joint(J::Up).v -= 2.4;
+        self.joint(J::HeadY).v += dir * 7.0;
+        self.joint(J::Jaw).v += 5.0;
+        self.look = dir;
+        self.blink = self.blink.min(0.12);
+    }
+
+    /// There is no other Game that way.
+    pub fn bump(&mut self, dir: f32) {
+        self.handheld.kick.v -= dir * 2.5;
+        self.joint(J::HeadY).v -= dir * 5.0;
+    }
+
+    /// There is no other Shelf that way.
+    pub fn stumble(&mut self) {
+        self.joint(J::Up).v -= 3.0;
+        self.handheld.squash.v -= 2.0;
+    }
+
+    /// Goes to the island `to` facing left (-1) or right (1), with the camera going from `camera`
+    /// to the same island. `still` puts it there at once.
+    pub fn jump(&mut self, to: Place, camera: V3, dir: f32, still: bool) {
+        self.pose = (self.pose + 2) % POSES.len();
+        self.strike_pose();
+        let camera_to = to.at;
+        let to = Shark::stand(to);
+        if still {
+            self.me = to;
+            return;
+        }
+        let up = self.hop.as_ref().is_some_and(Hop::in_the_air);
+        let pocketing = if up {
+            0.0
+        } else {
+            POCKETING * (1.0 - self.handheld.pocketed)
+        };
+        let ground = if up { 0.0 } else { CROUCH + pocketing };
+        let dur = LEAP + ground;
+        self.hop = Some(Hop {
+            t: 0.0,
+            dur,
+            wind: ground / dur,
+            crouch_at: Some(pocketing / dur),
+            height: if up { LEAP_HEIGHT * 0.45 } else { LEAP_HEIGHT },
+            dir,
+            left_ground: false,
+            from: self.me,
+            to: Place {
+                yaw: near(self.me.yaw, to.yaw),
+                ..to
+            },
+            camera_from: camera,
+            camera_to,
+        });
+        self.handheld.to_pocket = true;
+        self.handheld.kick.v += 4.0;
+        self.handheld.squash.v -= 4.0;
+    }
+
+    /// The crouch, with the head already turned.
+    fn crouch(&mut self, dir: f32, on_the_ground: bool) {
+        self.turn.to = dir * 1.22;
+        self.look = dir;
+        let head = self.joint(J::HeadY);
+        head.v += dir * 9.0;
+        head.to = dir * -0.12;
+        self.joint(J::Squash).v -= if on_the_ground { 7.0 } else { 3.0 };
+        if on_the_ground {
+            self.joint(J::Up).v -= 3.4;
+        }
+        self.joint(J::Jaw).v += 4.0;
+    }
+
+    /// Where the camera is on the jump, `dt` from now; `None` when the shark isn't jumping.
+    pub fn camera(&self, dt: f32) -> Option<V3> {
+        let hop = self.hop.as_ref()?;
+        let e = ease(hop.flight((hop.t + dt / hop.dur).min(1.0)));
+        Some(ride(hop.camera_from, hop.camera_to, e))
+    }
+
+    /// Moves on by `dt` seconds (endless for no movement at all), standing on `home` when it
+    /// doesn't jump.
+    pub fn step(&mut self, dt: f32, home: Place, splash: &mut Splash) {
+        for j in &mut self.joints {
+            j.step(dt);
+        }
+        self.turn.step(dt);
+        self.look = follow(self.look, 0.0, 1.6, dt);
+        let handheld = &mut self.handheld;
+        handheld.kick.step(dt);
+        handheld.squash.step(dt);
+        handheld.signal += dt;
+        if self.hop.is_none() {
+            handheld.to_pocket = false;
+        }
+        if handheld.to_pocket {
+            handheld.pocketed = (handheld.pocketed + dt / 0.25).min(1.0);
+        } else if handheld.pocketed > 0.0 {
+            handheld.pocketed = (handheld.pocketed - dt / 0.32).max(0.0);
+            if handheld.pocketed == 0.0 {
+                handheld.squash.v -= 3.0;
+                handheld.kick.v += 2.0;
+            }
+        }
+        if !dt.is_finite() {
+            self.blink = 9.0;
+            self.waving = 9.0;
+        } else {
+            self.blink -= dt;
+            if self.blink < 0.0 {
+                self.blink = 1.6 + self.rng.roll() * 3.0;
+            }
+            self.waving += dt;
+            self.next_wave -= dt;
+            if self.next_wave < 0.0 {
+                self.next_wave = 9.0 + self.rng.roll() * 7.0;
+                self.waving = 0.0;
+            }
+        }
+        match self.hop.take() {
+            Some(hop) => self.hop = self.leap(hop, dt, splash),
+            None => self.me = Shark::stand(home),
+        }
+    }
+
+    /// Moves along the jump; `None` once it has landed.
+    fn leap(&mut self, mut hop: Hop, dt: f32, splash: &mut Splash) -> Option<Hop> {
+        hop.t = (hop.t + dt / hop.dur).min(1.0);
+        if hop.crouch_at.is_some_and(|at| hop.t >= at) {
+            hop.crouch_at = None;
+            self.crouch(hop.dir, hop.wind > 0.0);
+        }
+        let k = hop.flight(hop.t);
+        let e = ease(k);
+        self.me.at = ride(hop.from.at, hop.to.at, e);
+        self.me.yaw = lerp(hop.from.yaw, hop.to.yaw, e);
+        // It hangs a little at the top.
+        self.me.at[1] += (1.0 - (2.0 * k - 1.0).abs().powf(2.3)) * hop.height;
+        if !hop.left_ground && k > 0.0 {
+            hop.left_ground = true;
+            self.joint(J::Squash).v += 5.5;
+            if hop.wind > 0.0 {
+                splash.burst(hop.from.at, 7, 1.2, &mut self.rng);
+            }
+        }
+        self.air = smooth(0.0, 0.16, k) * (1.0 - smooth(0.88, 1.0, k));
+        self.airborne = Air::during(k);
+        if k > 0.9 {
+            // Turns back to the player while it lands.
+            self.turn.to = 0.0;
+        }
+        if hop.t < 1.0 {
+            return Some(hop);
+        }
+        self.air = 0.0;
+        self.turn.to = 0.0;
+        self.handheld.to_pocket = false;
+        self.strike_pose();
+        self.joint(J::Squash).v -= 9.0;
+        self.joint(J::Up).v -= 4.2;
+        self.joint(J::Jaw).v += 3.0;
+        self.handheld.kick.v += 0.8;
+        splash.burst(self.me.at, 18, 2.1, &mut self.rng);
+        None
+    }
+
+    /// How far the lid is open.
+    fn lid(&self) -> f32 {
+        lerp(OPEN, SHUT, smooth(0.0, 0.5, self.handheld.pocketed))
+    }
+
+    /// The handheld's way into the pocket of the body `body`: small and shut to a spot over it,
+    /// then down into it. Its top still looks out.
+    fn stow(&self, held: M4, body: &M4) -> M4 {
+        const OVER: f32 = 0.68;
+        let spot = |y: f32, z: f32| mm([*body, pocket(), shift(0.0, y, z), scale(0.27)]);
+        let k = self.handheld.pocketed;
+        if k == 0.0 {
+            held
+        } else if k < OVER {
+            mix_m(&held, &spot(0.42, 0.1), smooth(0.0, OVER, k))
+        } else {
+            mix_m(&spot(0.42, 0.1), &spot(-0.13, 0.0), smooth(OVER, 1.0, k))
+        }
+    }
+
+    /// Draws the shark, then the handheld, which hangs at `held` while it is in the hand. `t` is
+    /// the time in seconds and `dt` the time since the last picture; `still` is Reduced motion.
+    pub fn draw(&mut self, list: &mut DrawList, held: M4, t: f32, dt: f32, still: bool) -> Drawn {
+        let start = list.draws.len();
+        let sq = self.handheld.squash.x;
+        let bob = if still { 0.0 } else { (t * 2.6).sin() * 0.012 };
+        let held = mm([
+            held,
+            shift(0.0, 0.7, 0.0),
+            turn_y(self.handheld.kick.x * 0.5),
+            turn_z(-self.handheld.kick.x * 0.12),
+            stretch(1.0 / sq.sqrt(), sq, 1.0),
+            shift(0.0, -0.7 + bob, 0.0),
+        ]);
+        let handheld = self.draw_shark(list, held, t, dt, still);
+        let parts = list.draws.len() - start;
+        list.draw(Part::HandheldTop, handheld, 1.0);
+        list.draw(Part::HandheldBottom, mul(&handheld, &turn_x(-self.lid())), 1.0);
+        let k = self.handheld.signal / 0.5;
+        if k < 1.0 && !still {
+            let dir = self.handheld.signal_dir;
+            let back = if dir > 0.0 { 0.0 } else { std::f32::consts::PI };
+            let rings = mm([
+                handheld,
+                shift(dir * (0.62 + k * 0.12), 1.25, 0.0),
+                turn_y(back),
+                scale(0.35 + k * 0.55),
+            ]);
+            list.draw(Part::Signal, rings, 1.0);
+        }
+        Drawn { handheld, parts }
+    }
+
+    /// Draws the shark itself and returns where the handheld is.
+    fn draw_shark(&mut self, list: &mut DrawList, held: M4, t: f32, dt: f32, still: bool) -> M4 {
+        const EDGE: f32 = 0.5;
+        let air = self.air;
+        let joints = self.joints.map(|s| s.x);
+        let airborne = self.airborne;
+        let j = |joint: J| {
+            let x = joints[joint as usize];
+            airborne.joint(joint).map_or(x, |a| lerp(x, a, air))
+        };
+        // What only the pose decides, the leap switches off.
+        let grounded = |joint: J| joints[joint as usize] * (1.0 - air);
+        let idle = if still { 0.0 } else { 1.0 };
+        let whole = mul(&self.me.matrix(), &turn_y(self.turn.x));
+        let direction = |d: V3| at(&turn_only(&whole), d);
+
+        let beat = (t * 5.2).sin() * idle * (1.0 - air);
+        let sq = (joints[J::Squash as usize] + beat * 0.012).clamp(0.6, 1.4);
+        let body = mm([
+            whole,
+            shift(0.0, joints[J::Up as usize] + beat * 0.018, 0.0),
+            turn_y(grounded(J::Twist)),
+            turn_x(j(J::Lean)),
+            turn_z(grounded(J::Roll)),
+            stretch(1.0 / sq.sqrt(), sq, 1.0 / sq.sqrt()),
+        ]);
+        list.draw(Part::Body, body, EDGE);
+        list.draw(Part::Pouch, body, EDGE);
+        let handheld = self.stow(held, &body);
+
+        // The head looks at the player, or for a moment towards the Game they move to.
+        let head = mm([
+            body,
+            shift(0.0, 1.02, 0.06),
+            turn_y(
+                joints[J::HeadY as usize] - joints[J::Twist as usize] * 0.6 + (t * 0.7).sin() * 0.05 * idle,
+            ),
+            turn_x(j(J::HeadX) - 0.2 + (t * 5.2 + 0.9).sin() * 0.02 * idle),
+            turn_z(joints[J::HeadZ as usize]),
+        ]);
+        list.draw(Part::Head, head, EDGE);
+        let bite = (joints[J::Jaw as usize] + air * 0.16).clamp(0.1, 0.6);
+        let jaw = mm([head, shift(0.0, -0.1, 0.06), turn_x(bite), shift(0.0, 0.1, -0.06)]);
+        list.draw(Part::Jaw, jaw, EDGE);
+        let look = (self.look * 0.05).clamp(-0.045, 0.045);
+        for s in [-1.0, 1.0] {
+            let eye = mm([
+                head,
+                shift(s * 0.385, 0.25, 0.56),
+                turn_y(s * 0.6),
+                turn_x(-0.3),
+                turn_z(s * -0.12),
+                scale(1.12),
+            ]);
+            if self.blink < 0.11 {
+                list.draw(Part::Lid, eye, EDGE);
+                continue;
+            }
+            list.draw(Part::Eye, eye, EDGE);
+            let pupil = mul(&eye, &shift(look + s * -0.018, 0.005, 0.05));
+            list.draw(Part::Pupil, pupil, EDGE);
+            list.draw(Part::Spark, pupil, EDGE);
+        }
+
+        // The tail: three joints, each a little later than the one before.
+        let sway = |k: f32| {
+            (t * 2.6 - k * 0.7).sin() * 0.3 * idle * (1.0 - air * 0.7)
+                - self.joints[J::HeadY as usize].v * 0.02
+        };
+        let mut tail = mm([
+            body,
+            shift(0.0, 0.06, -0.28),
+            turn_y(-0.62 + j(J::TailX)),
+            turn_x(j(J::TailY) * 0.7),
+            turn_y(sway(0.0)),
+        ]);
+        list.draw(Part::Tail1, tail, EDGE);
+        tail = mm([
+            tail,
+            shift(0.0, 0.0, -0.46),
+            turn_y(-0.2 + sway(1.0)),
+            turn_x(0.3),
+        ]);
+        list.draw(Part::Tail2, tail, EDGE);
+        tail = mm([
+            tail,
+            shift(0.0, 0.0, -0.38),
+            turn_y(-0.2 + sway(2.0)),
+            turn_x(0.3),
+            scale(1.15),
+        ]);
+        list.draw(Part::Tail3, tail, EDGE);
+
+        let feet = [
+            (-1.0, [J::LeftX, J::LeftY, J::LeftZ], J::LeftTilt),
+            (1.0, [J::RightX, J::RightY, J::RightZ], J::RightTilt),
+        ];
+        for (s, [x, y, z], tilt) in feet {
+            let hip = at(&body, [s * 0.22, -0.06, 0.03]);
+            let foot = at(&whole, [j(x), j(y) + 0.2, j(z)]);
+            let knee = direction([s * 0.25, 0.2, 1.0]);
+            limb(list, (hip, foot), 0.3, knee, (Part::Leg, Part::Leg));
+            let shoe = mm([
+                shift_to(foot),
+                turn_only(&whole),
+                turn_y(s * 0.22),
+                turn_x(j(tilt)),
+                scale(1.12),
+            ]);
+            list.draw(Part::Shoe, shoe, EDGE);
+        }
+
+        // The left arm waves now and then.
+        let wave = if self.waving < 1.6 {
+            (self.waving / 1.6 * std::f32::consts::PI).sin() * (1.0 - air)
+        } else {
+            0.0
+        };
+        let hand = [
+            j(J::HandX),
+            lerp(j(J::HandY), 2.05, wave) + beat * 0.02,
+            j(J::HandZ),
+        ];
+        let mut hand = at(&whole, hand);
+        hand[0] += (self.waving * 13.0).sin() * 0.13 * wave;
+        let arm = ArmOf {
+            body: &body,
+            whole: &whole,
+        };
+        arm.draw(list, -1.0, hand, 1.1, Some(1.0));
+
+        // The right one holds the handheld as long as it can reach it.
+        let bottom = mm([handheld, turn_x(-self.lid()), shift(0.0, -0.6, 0.0)]);
+        let grip = mul(&bottom, &scale(1.02));
+        let size = len([bottom[0], bottom[1], bottom[2]]) * 1.7;
+        let shoulder = at(&body, SHOULDER);
+        let pocketed = self.handheld.pocketed;
+        let over_pocket = at(&mul(&body, &pocket()), [0.0, 0.36, 0.1]);
+        let wrist = mix(
+            at(&grip, [0.02, -0.2, -0.24]),
+            over_pocket,
+            smooth(0.3, 0.7, pocketed),
+        );
+        let far = len(sub(wrist, shoulder));
+        let held = &mut self.handheld;
+        held.grab = if far > REACH || (self.hop.is_some() && air > 0.05) {
+            0.0
+        } else if still {
+            1.0
+        } else {
+            (held.grab + dt / 0.13).min(1.0)
+        };
+        let _length = if held.grab == 1.0 && pocketed < 0.42 {
+            held.hand_size = size;
+            list.draw(Part::Grip, grip, EDGE);
+            arm.draw(list, 1.0, wrist, f32::INFINITY, None)
+        } else {
+            // In the air, at the pocket, or on its way back to the handheld.
+            held.hand_size = if still {
+                1.0
+            } else {
+                1.0 + (held.hand_size - 1.0) * 0.86_f32.powf(dt * 60.0)
+            };
+            let to = mix(wrist, at(&whole, airborne.right_hand), air);
+            let longest = lerp(1.0, far, held.grab * held.grab).max(1.0);
+            let hand = lerp(1.0, size, held.grab).max(held.hand_size).max(1.0);
+            arm.draw(list, 1.0, to, longest, Some(hand))
+        };
+        #[cfg(test)]
+        {
+            self.arm = _length;
+        }
+        handheld
+    }
+}
+
+struct ArmOf<'a> {
+    body: &'a M4,
+    whole: &'a M4,
+}
+
+impl ArmOf<'_> {
+    /// Draws the left (-1) or right (1) arm to `to`, no longer than `longest`, with a hand of the
+    /// given size. Returns its length.
+    fn draw(&self, list: &mut DrawList, side: f32, to: V3, longest: f32, hand: Option<f32>) -> f32 {
+        const EDGE: f32 = 0.5;
+        let direction = |d: V3| at(&turn_only(self.whole), d);
+        let shoulder = at(self.body, [side * SHOULDER[0], SHOULDER[1], SHOULDER[2]]);
+        let way = sub(to, shoulder);
+        let length = len(way).min(longest);
+        let to = add(shoulder, unit(way), length);
+        let out = direction([side * 0.6, -1.0, -0.4]);
+        let elbow = limb(list, (shoulder, to), BONE, out, (Part::Arm, Part::Forearm));
+        list.draw(Part::Joint, mul(&shift_to(shoulder), &scale(1.15)), EDGE);
+        let along = unit(sub(to, elbow));
+        let front = direction([0.0, 0.0, 1.0]);
+        let wrist = if hand.is_some() { -0.1 } else { -0.16 };
+        list.draw(
+            Part::Bracelet,
+            aim(add(to, along, wrist), along, front, 1.0),
+            EDGE,
+        );
+        if let Some(size) = hand {
+            // The left hand is the right one, mirrored.
+            let m = aim(add(to, along, -0.03), along, front, side);
+            list.draw(Part::Hand, mul(&m, &scale(size)), EDGE);
+        }
+        length
+    }
+}
+
+/// Two bones of the length `bone` from one point to another, with the joint towards `pole`; they
+/// stretch when the way is too long. Returns where the joint is.
+fn limb(list: &mut DrawList, (a, b): (V3, V3), bone: f32, pole: V3, (upper, lower): (Part, Part)) -> V3 {
+    const EDGE: f32 = 0.5;
+    let way = sub(b, a);
+    let d = len(way).max(0.01);
+    let bone = bone * (d / (bone * 2.0) * 1.001).max(1.0);
+    let out = (bone * bone - d * d / 4.0).max(0.0).sqrt();
+    let u = unit(way);
+    let q = unit(add(pole, u, -dot(pole, u)));
+    let joint = add(add(a, u, d / 2.0), q, out);
+    list.draw(upper, aim(a, sub(joint, a), q, 1.0), EDGE);
+    list.draw(Part::Joint, shift_to(joint), EDGE);
+    list.draw(lower, aim(joint, sub(b, joint), q, 1.0), EDGE);
+    joint
+}

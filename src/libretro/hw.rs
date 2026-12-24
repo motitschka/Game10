@@ -100,9 +100,10 @@ const GL_PACK_SKIP_ROWS: GLenum = 0x0D03;
 const GL_PACK_SKIP_PIXELS: GLenum = 0x0D04;
 const GL_PACK_ALIGNMENT: GLenum = 0x0D05;
 
+/// Declares `struct Gl`, the OpenGL functions a module calls, and how to look them up.
 macro_rules! gl_functions {
     ($($field:ident = $name:literal: fn($($arg:ty),*) $(-> $ret:ty)?;)*) => {
-        /// The OpenGL functions the host itself calls.
+        /// The OpenGL functions this module calls.
         struct Gl {
             $($field: unsafe extern "C" fn($($arg),*) $(-> $ret)?,)*
         }
@@ -127,6 +128,7 @@ macro_rules! gl_functions {
         }
     };
 }
+pub(crate) use gl_functions;
 
 gl_functions! {
     gen_textures = c"glGenTextures": fn(GLsizei, *mut GLuint);

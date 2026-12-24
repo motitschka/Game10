@@ -19,7 +19,7 @@ Palette  ink #0B2350, white #FFFFFF, shark #EE2B33, stripes #9C0F22, belly #FFE8
          lime #B7F03C, lava #FF7A1F. Shelves: noon #2A9DFF, afternoon #22BFE0, candy pink #FF8CC4, sunset #FF9B45 (skies), each
          with two floor colours.
 Fonts    M PLUS Rounded 1c 800 for names, Gabarito for everything else.
-In Rust  SDL3 GPU: one vertex buffer of coloured triangles, one small colour + depth target (window height / 270, rounded, is the
+In Rust  OpenGL beside the renderer (ADR 0025): one vertex buffer of coloured triangles, one small colour + depth target (window height / 270, rounded, is the
          pixel size), nearest-neighbour blit, then the covers as textured quads at window resolution that read the small depth
          buffer, so the shark's thumb still covers them. About 90 draw calls. Text is laid out by the app's normal text path.
 -->

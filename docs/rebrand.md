@@ -27,13 +27,13 @@ owner asked for designs in the style of two pictures and a video (early-2000s ph
 They became Flip (31), Checker Bay (32), Signal Pond (33) and a pixel look in Lagoon Current (Y, or `?pixel` in the
 address). All their characters are our own. The start page shows all of them sorted by part (Home, Systems, Details, opening, starting a Game):
 `python3 -m http.server 4625 --directory design/panthalassa`. Parts of the others
-can still be borrowed. The look gets its own ADR when R3 starts.
+can still be borrowed. How the look is drawn is in ADR 0025.
 
 | Stage | What | Status |
 |---|---|---|
 | R1 | The name in code, texts and packages | Done 2026-12-23 |
-| R2 | The Checker Bay prototype, then designs for the screens it lacks | Built 2026-12-24, with the owner's first changes; waits for the owner's look |
-| R3 | The drawing toolkit: palette, font, shapes, effects | Not started |
+| R2 | The Checker Bay prototype, then designs for the screens it lacks | Done 2026-12-24, with the owner's changes; the owner said to build it |
+| R3 | The drawing toolkit: the scene, palette, font, shapes | Started 2026-12-24: the island, the shark and the covers run in Rust (ADR 0025) and wait for the owner's look; palette, font and panels are next |
 | R4 | Home, the Systems scroll and the Details Page | Not started |
 | R5 | Every other screen | Not started |
 | R6 | Opening, Play and page transitions; Reduced motion; speed | Not started |
@@ -75,9 +75,14 @@ message for a failed download, which uses the same dialog. **The owner sees thes
 
 ## R3 to R5: the toolkit and the screens
 
-Written once the look is picked. What holds for any of them:
+**The scene (R3's first part) is in `src/scene/`:** `cargo run --release --example checker_bay` shows it by itself, with the
+prototype's sample covers. It has Home's island, shark, handheld and covers by day and in the evening, and every move
+between Games and Shelves. The Systems' things, the desk of the Details Page and the opening's letters come with their
+screens in R4 and R6. The app itself doesn't use the scene yet.
 
-- Everything is drawn from Rust on SDL3's renderer. If the pick needs a shader, an ADR says how.
+What holds for all of them:
+
+- Everything is drawn from Rust: the menus on SDL3's renderer, the scene with OpenGL beside it (ADR 0025).
 - The font is built into the app with its licence. Characters it lacks fall back to the system's font, so
   every Display Title stays readable.
 - Behaviour stays as it is; only the look changes. Lists, grids and Settings stay calm and readable, with at
