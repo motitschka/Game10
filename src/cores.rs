@@ -539,9 +539,9 @@ pub static SWIGINO: CoreInfo = CoreInfo {
 /// The swigino release Panthalassa downloads: `scripts/ci/build-swigino-portable.sh`'s Core, built
 /// by `.github/workflows/swigino-core.yml` for the tag `swigino-<version>`.
 const SWIGINO_RELEASE_URL: &str =
-    "https://github.com/motitschka/Panthalassa/releases/download/swigino-2/swigino_libretro.so.zip";
+    "https://github.com/motitschka/Panthalassa/releases/download/swigino-3/swigino_libretro.so.zip";
 /// The SHA-256 of [`SWIGINO_RELEASE_URL`]'s zip, as its release's `.sha256` file gives it.
-const SWIGINO_RELEASE_SHA256: &str = "ce189d4525a96dd34dd74619c183440b6c202a74f1bcd510f95ee4dd24768a86";
+const SWIGINO_RELEASE_SHA256: &str = "cc8e0c02e640eac4e431720a98c22c17d7d7e6baaacd22eb5ed17a23476570fb";
 
 /// The player's own Switch keys (FR-NEW-5): `prod.keys`, and `title.keys` if they have one, in
 /// `<Games Root>/bios/switch/`. Only encrypted Games (`.nsp`, `.xci`) need them; homebrew
