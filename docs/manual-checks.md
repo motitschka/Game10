@@ -35,7 +35,7 @@ The story in brackets stays open on GitHub until its checks pass.
 
 ## 4. Artwork
 
-- [ ] With the key, Games show real covers and hero art, and a restart doesn't download them again. (US-17)
+- [ ] With the key, Games show real covers, and a restart doesn't download them again. (US-17)
 - [ ] Entering the key in Settings makes covers appear without a restart. (US-20)
 - [ ] A large library scrolls smoothly and requests stay paced; a chosen cover sticks after a restart.
       (US-17)

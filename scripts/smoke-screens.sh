@@ -128,6 +128,10 @@ shot m8-options-wii "$root/cfg.toml" "nexttab$(printf ',right%.0s' {1..8}),confi
 # M5: the Details Page, the Options Menu, the Favorite replace picker (six Favorites asked for), the
 # Options Menu's slot picker for the SNES Game (m3-pause-saved filled its slot 1), renaming
 shot m5-details "$root/cfg.toml" "nexttab,right,right,confirm,confirm"
+# From Home, with the second button chosen, and back again; in a System, a Game with a long name
+library=$root/sample/data shot r4-details-home "$root/sample/config.toml" "confirm,right" --artwork
+library=$root/sample/data shot r4-details-back "$root/sample/config.toml" "confirm,back" --artwork
+library=$root/sample/data shot r4-details-long "$root/sample/config.toml" "nexttab,right,right,right,right,confirm,confirm" --artwork
 shot m5-options "$root/cfg.toml" "options"
 shot m5-favorite-replace "$root/cfg.toml" "$(printf ',options,confirm,right%.0s' {1..5}),options,confirm,down"
 shot m5-load-state "$root/cfg.toml" "nexttab,right,right,confirm,confirm,options,down,confirm"

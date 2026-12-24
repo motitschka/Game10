@@ -6,7 +6,7 @@ use std::path::Path;
 use std::time::Instant;
 
 use super::behind::{
-    self, BOX, BOX_LEFT, BOX_W, Behind, Face, Jolt, Moment, Page, box_with_title, middle_dy,
+    self, BOX, BOX_LEFT, BOX_W, Behind, Face, Jolt, Moment, Page, box_with_title, middle_dy, path_lines,
 };
 use super::details::DetailsPage;
 use super::game_grid::{Dating, GameGrid, is_release, refocus};
@@ -14,10 +14,9 @@ use super::home::tilde;
 use super::options::OptionsMenu;
 use crate::ctx::Ctx;
 use crate::library::db::{GameRow, Library, SortOrder};
-use crate::scene::Scene;
+use crate::scene::{Scene, Seat};
 use crate::systems::{self, System};
 use crate::ui::bay::{self, NAVY, Palette, STEP, YELLOW, names, words};
-use crate::ui::cover::ellipsize;
 use crate::ui::gfx::{Align, Gfx};
 use crate::ui::input::{Action, Input, Pointer, glyph_label};
 use crate::ui::nav::{Hint, Screen, Transition};
@@ -49,38 +48,6 @@ pub fn count_label(games: usize) -> String {
 fn empty_hint(system: &System, games_root: &Path, home: Option<&Path>) -> String {
     let path = tilde(&games_root.join(system.id), home);
     format!("Put {} games in {path}", system.name)
-}
-
-/// `text` in at most `max` lines no wider than `width`. A path that is wider than a line starts on its
-/// own and is broken after slashes, so that it keeps its last folder.
-fn path_lines(text: &str, width: f32, max: usize, mut measure: impl FnMut(&str) -> f32) -> Vec<String> {
-    let mut lines = vec![String::new()];
-    for word in text.split_inclusive(' ') {
-        let is_long = measure(word.trim_end()) > width;
-        let parts: Vec<&str> = if is_long {
-            word.split_inclusive('/').collect()
-        } else {
-            vec![word]
-        };
-        for (i, part) in parts.into_iter().enumerate() {
-            let is_last = lines.len() == max;
-            let starts_anew = is_long && i == 0;
-            match lines.last_mut() {
-                Some(line)
-                    if line.is_empty()
-                        || is_last
-                        || (!starts_anew && measure(format!("{line}{part}").trim_end()) <= width) =>
-                {
-                    line.push_str(part);
-                }
-                _ => lines.push(part.to_owned()),
-            }
-        }
-    }
-    let lines = lines.iter();
-    lines
-        .map(|line| ellipsize(line.trim_end(), width, &mut measure))
-        .collect()
 }
 
 /// All Games of `system` in a grid in the global sort order, which can be changed there (FR-CAR-5).
@@ -193,7 +160,12 @@ impl ConsolePage {
 
     fn confirm(&self, ctx: &mut Ctx) -> Transition {
         match self.games.get(self.focus) {
-            Some(game) => Transition::Push(Box::new(DetailsPage::new(game.clone(), ctx))),
+            Some(game) => Transition::Push(Box::new(DetailsPage::within(
+                game.clone(),
+                ctx,
+                self.behind.clone(),
+                Seat::System(self.index()),
+            ))),
             None => Transition::None,
         }
     }
@@ -210,9 +182,14 @@ impl ConsolePage {
         !self.games.is_empty() || self.is_missing
     }
 
+    /// Its place in System Order.
+    fn index(&self) -> usize {
+        systems::index_of(self.system.id).unwrap_or(0)
+    }
+
     fn step_scene(&mut self, ctx: &Ctx) -> Moment {
         let covers: Vec<u64> = self.games.iter().map(|g| g.id as u64).collect();
-        let system = systems::index_of(self.system.id).unwrap_or(0);
+        let system = self.index();
         let focus = self.focus;
         let moment = self.behind.step(
             ctx,
@@ -419,23 +396,6 @@ mod tests {
             empty_hint(nes, Path::new("/mnt/games"), Some(home)),
             "Put NES games in /mnt/games/nes"
         );
-    }
-
-    /// Measured at 10 a character.
-    #[test]
-    fn a_long_path_breaks_at_its_slashes_and_keeps_the_last_folder() {
-        let lines = |text, max| path_lines(text, 200.0, max, |s| s.chars().count() as f32 * 10.0);
-        assert_eq!(
-            lines("Put NES games in ~/Games/nes", 3),
-            ["Put NES games in", "~/Games/nes"]
-        );
-        assert_eq!(
-            lines("Put NES games in /mnt/big/disk/of/games/nes", 3),
-            ["Put NES games in", "/mnt/big/disk/of/", "games/nes"]
-        );
-        let cut = lines("Put NES games in /mnt/big/disk/of/games/nes", 2);
-        assert_eq!(cut.len(), 2);
-        assert!(cut[1].ends_with('…'), "{cut:?}");
     }
 
     #[test]

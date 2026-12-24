@@ -84,7 +84,7 @@ Details are in [docs/milestones.md](docs/milestones.md), and the current state i
   from the original, put the year in the file name, as in
   `The Legend of Zelda - Ocarina of Time (2026).nup`. Without a key, Games show their Display Title
   and System.
-- **Details Page:** selecting a Game opens it, with its hero image, Playtime, last played, Save States,
+- **Details Page:** selecting a Game opens it, with its cover, Playtime, last played, Save States,
   release year, file and size. Play starts it from there.
 - **Options Menu:** on any Game, add it to your five Favorites, start it from a Save State slot, choose
   its Artwork, rename it (the file keeps its name), hide it, or show its file in the file manager. A Wii

@@ -4,7 +4,7 @@
 //!     cargo run --release --example checker_bay
 //!
 //! Up and down change the Shelf, left and right the Game or the System. Tab goes to the Systems and
-//! back, Return opens the chosen one and Backspace closes it. N switches between day and evening, R is
+//! back, Return opens the chosen System or Game and Backspace closes it. N switches between day and evening, R is
 //! Reduced motion, F11 fullscreen, Esc quits. A controller works too.
 //!
 //!     cargo run --example checker_bay -- --shot out.bmp --size 1280x720 day wait:2.5 down wait:0.3
@@ -14,8 +14,8 @@
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-use panthalassa::scene::Scene;
 use panthalassa::scene::gpu::Stage;
+use panthalassa::scene::{Scene, Seat};
 use panthalassa::systems::SYSTEMS;
 use panthalassa::ui::gfx::Gfx;
 use panthalassa::ui::text::Fonts;
@@ -85,6 +85,8 @@ enum Page {
     Systems,
     /// A System's Games, with this one chosen.
     Console(usize),
+    /// The chosen Game of the Shelf in front, or of the System whose chosen Game is this one.
+    Details(Option<usize>),
 }
 
 struct Demo {
@@ -104,6 +106,7 @@ impl Demo {
         match action {
             "up" | "down" if self.page == Page::Home => scene.shelf_by(by),
             "up" | "down" => scene.stumble(),
+            "left" | "right" if matches!(self.page, Page::Details(_)) => {}
             "left" | "right" => match self.page {
                 Page::Home => scene.move_by(by),
                 Page::Systems => {
@@ -115,17 +118,25 @@ impl Demo {
                     let game = game.saturating_add_signed(by as isize);
                     self.page = Page::Console(game.min(self.shelves[0].len() - 1));
                 }
+                Page::Details(_) => {}
             },
-            "systems" if self.page == Page::Home => self.page = Page::Systems,
+            "systems" if matches!(self.page, Page::Home | Page::Details(None)) => self.page = Page::Systems,
             "systems" => self.page = Page::Home,
             "open" if self.page == Page::Systems => self.page = Page::Console(0),
+            "open" => {
+                self.page = match self.page {
+                    Page::Home => Page::Details(None),
+                    Page::Console(game) => Page::Details(Some(game)),
+                    page => page,
+                };
+            }
             "back" => {
                 self.page = match self.page {
                     Page::Console(_) => Page::Systems,
+                    Page::Details(Some(game)) => Page::Console(game),
                     _ => Page::Home,
                 };
             }
-            "open" => {}
             "day" => scene.set_evening(false),
             "evening" => scene.set_evening(true),
             "light" => scene.set_evening(!scene.is_evening()),
@@ -144,6 +155,13 @@ impl Demo {
             }
             Page::Systems => scene.show_systems(scene.system()),
             Page::Console(game) => scene.show_console(scene.system(), &self.shelves[0], game),
+            Page::Details(None) => {
+                let cover = self.shelves[scene.shelf()][scene.chosen()];
+                scene.show_details(Seat::Shelf(scene.shelf()), cover);
+            }
+            Page::Details(Some(game)) => {
+                scene.show_details(Seat::System(scene.system()), self.shelves[0][game]);
+            }
         }
         Ok(())
     }

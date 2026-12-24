@@ -1,9 +1,9 @@
-//! A Game's Details Page (FR-DET-1, FR-DET-2): its hero, record and file, with Play and Options,
-//! after `details_page` in `design/generate_mockups.py`.
+//! A Game's Details Page (FR-DET-1, FR-DET-2): the shark sits at the water's edge next to the Game's
+//! cover, and beside them are the Game's record and file, with Play and Options, after
+//! `design/panthalassa/32-checker-bay.html`.
 //!
-//! Until Artwork arrives (FR-ART-3), the hero is placeholder art in the System's colour, like the
-//! cover. Options and Y open the Game's Options Menu; once the Game is hidden or gone from its
-//! folder, the page leaves.
+//! Options and Y open the Game's Options Menu; once the Game is hidden or gone from its folder, the
+//! page leaves.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -11,53 +11,56 @@ use std::sync::mpsc::{self, Receiver, TryRecvError};
 
 use walkdir::WalkDir;
 
+use super::behind::{self, Behind, Face, Moment, Page, middle_dy, path_lines, playtime};
+use super::console_page::new_scene;
 use super::home::tilde;
 use super::options::OptionsMenu;
-use crate::artwork::Art;
 use crate::cores;
 use crate::ctx::Ctx;
 use crate::emulators::{self, Emulator};
 use crate::launch;
 use crate::library::db::GameRow;
+use crate::scene::Seat;
 use crate::session::sdl::{local_time, now_local};
 use crate::session::states::{Local, SLOTS, StatePaths, days_ago};
 use crate::systems::{self, Kind, System};
-use crate::ui::cover::{self, ellipsize, playtime_label};
-use crate::ui::gfx::{Align, Gfx, TextStyle};
-use crate::ui::input::{Action, Input, Pointer, glyph_label};
+use crate::ui::anim::Eased;
+use crate::ui::bay::{self, NAVY, Palette, STEP, YELLOW, names, words};
+use crate::ui::cover::{ellipsize, fit_lines};
+use crate::ui::gfx::{Align, Gfx};
+use crate::ui::input::{Action, Input, Pointer};
 use crate::ui::nav::{Hint, Screen, Transition};
 use crate::ui::text::Weight;
-use crate::ui::theme::{BG, Colour, DIM, LINE, MUTED, STAR, SURFACE, SURFACE2, TEXT, WARN};
-use crate::ui::{self, M, Rect, W, chrome, hit};
+use crate::ui::theme::Colour;
+use crate::ui::{Rect, hit};
 
-/// Left edge of everything beside the cover.
-const X: f32 = 560.0;
-const COVER: Rect = Rect::new(M, 176.0, 380.0, 570.0);
-const STAT_Y: f32 = 410.0;
-const STAT_H: f32 = 104.0;
-const STAT_GAP: f32 = 20.0;
-/// Stat box widths: four boxes as in the mockup; five (with Save States or a Release Date)
-/// narrowed to fit before the right margin; six share the room left before it (see [`stat_w`]).
-const STAT_W: f32 = 250.0;
-const STAT_W_NARROW: f32 = 232.0;
-/// Value text sizes tried in turn, largest first, until every value in the row fits its box.
-const STAT_VALUE_SIZES: [u16; 3] = [30, 26, 22];
-
-/// The width of each of `n` stat boxes: the row always ends before the right margin.
-fn stat_w(n: usize) -> f32 {
-    match n {
-        0..=4 => STAT_W,
-        5 => STAT_W_NARROW,
-        _ => ((W - M - X - (n - 1) as f32 * STAT_GAP) / n as f32).floor(),
-    }
-}
-const PLAY: Rect = Rect::new(X, 604.0, 270.0, 76.0);
-const OPTIONS: Rect = Rect::new(X + 290.0, 604.0, 236.0, 76.0);
-const BUTTON_RADIUS: f32 = 38.0;
-const WARN_Y: f32 = 738.0;
-
-const WHITE: Colour = Colour::hex(0xFFFFFF);
-const BLACK: Colour = Colour::hex(0x000000);
+/// Left edge of everything beside the handheld, the room there, and the title's top, on the 1080
+/// design.
+const X: f32 = 1070.0;
+const ROOM: f32 = 780.0;
+const TOP: f32 = 155.0;
+/// The Display Title's largest size, and the one at which it goes over two lines instead.
+const TITLE: u16 = 80;
+const TITLE_LEAST: u16 = 60;
+const TITLE_LINE: f32 = 1.04;
+/// The System's line under it: the space over it, its height and the space under it.
+const LINE: [f32; 3] = [12.0, 40.0, 30.0];
+/// The buttons' height and widths, the space between them, and how much the chosen one stands out.
+const BUTTON_H: f32 = 96.0;
+const PLAY_W: f32 = 164.0;
+const OPTIONS_W: f32 = 238.0;
+const BUTTON_GAP: f32 = 24.0;
+const RAISED: f32 = 8.0;
+const GROWN: f32 = 0.05;
+const BUTTON_TAU: f32 = 0.05;
+/// The least space between two columns of facts, and between two rows.
+const FACT_GAP: f32 = 44.0;
+const ROW_GAP: f32 = 20.0;
+/// The space inside the facts' panel, at the sides and at the top and bottom, and the room in it.
+const FACTS_PAD: [f32; 2] = [30.0, 24.0];
+const FACTS_W: f32 = ROOM - 2.0 * FACTS_PAD[0];
+/// The most columns of facts.
+const COLUMNS: usize = 4;
 
 const MONTHS: [&str; 12] = [
     "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
@@ -187,20 +190,41 @@ fn save_state_count(games_root: &Path, game: &GameRow, system: Option<&System>) 
     Some((1..=SLOTS).filter(|&n| paths.slot(n).is_file()).count())
 }
 
-/// What runs the Game: its Standalone Emulator, or Panthalassa itself on a Core; nothing yet for an
+/// What runs the Game: Panthalassa itself on a Core, or its Standalone Emulator; nothing yet for an
 /// Upcoming System's.
-fn opens_in(system: &System) -> Option<String> {
+fn runs_on(system: &System) -> Option<(&'static str, String)> {
     match system.kind {
-        Kind::Upcoming => Some("Not playable yet".to_owned()),
-        Kind::External => emulators::for_system(system).map(|e| format!("Opens in {}", e.name)),
-        Kind::Embedded => Some(match cores::for_system(system) {
-            Some(core) => format!("Opens in Panthalassa · {} core", core.name),
-            None => "Opens in Panthalassa".to_owned(),
-        }),
+        Kind::Upcoming => Some(("Playable", "Not yet".to_owned())),
+        Kind::External => emulators::for_system(system).map(|e| ("Emulator", e.name.to_owned())),
+        Kind::Embedded => cores::for_system(system).map(|c| ("Core", c.name.to_owned())),
     }
 }
 
-/// The line under the buttons when Play is off (FR-CAR-9).
+/// How wide the columns are that `facts`, of these widths, stand in, row by row: as many as there is
+/// room for.
+fn columns(facts: &[f32]) -> Vec<f32> {
+    let of = |n: usize| -> Vec<f32> {
+        let widest = |c| facts.iter().skip(c).step_by(n).fold(0.0, |a: f32, &w| a.max(w));
+        (0..n).map(widest).collect()
+    };
+    let fits = |c: &Vec<f32>| c.iter().sum::<f32>() + FACT_GAP * (c.len() - 1) as f32 <= FACTS_W;
+    let mut tries = (2..=COLUMNS.min(facts.len().max(2))).rev().map(of);
+    tries.find(fits).unwrap_or_else(|| of(1))
+}
+
+/// A Display Title too long for one line, over as many as show all of it, and its size.
+fn title_lines(title: &str, mut measure: impl FnMut(&str, u16) -> f32) -> (Vec<String>, u16) {
+    let mut fitted = (Vec::new(), TITLE_LEAST);
+    for (size, max) in [(TITLE_LEAST, 2), (52, 2), (44, 3)] {
+        fitted = (fit_lines(title, ROOM, max, |s| measure(s, size)), size);
+        if !fitted.0.iter().any(|line| line.ends_with('…')) {
+            break;
+        }
+    }
+    fitted
+}
+
+/// The notice under the buttons when Play is off (FR-CAR-9).
 fn missing_line(emulator: &Emulator, system: &System) -> String {
     format!(
         "{} isn't installed, so Play is off. The install command is on the {} Console Page.",
@@ -210,6 +234,9 @@ fn missing_line(emulator: &Emulator, system: &System) -> String {
 
 pub struct DetailsPage {
     game: GameRow,
+    /// The scene, and where in it the shark sits.
+    behind: Behind,
+    seat: Seat,
     system: Option<&'static System>,
     /// The `Ctx::revision` the Game was last read at, so Playtime and last played refresh after
     /// a play, which pops back here.
@@ -225,16 +252,35 @@ pub struct DetailsPage {
     /// The Standalone Emulator, if it isn't installed: Play is then off (FR-CAR-9).
     missing: Option<&'static Emulator>,
     focus: Button,
+    /// How chosen Play and Options look, from 0 to 1.
+    chosen: [Eased; 2],
+    /// The buttons' top edge as last drawn, on the canvas.
+    buttons_y: f32,
+    /// The colours it was last drawn in.
+    look: Palette,
 }
 
 impl DetailsPage {
+    /// Opened from somewhere else than the scene of Home and the Systems: in one of its own, on the
+    /// Game's System's islet.
     pub fn new(game: GameRow, ctx: &Ctx) -> DetailsPage {
+        let system = systems::index_of(&game.system).unwrap_or(0);
+        DetailsPage::within(game, ctx, Behind::default(), Seat::System(system))
+    }
+
+    /// Opened in the scene `behind`, in which the shark goes to `seat`.
+    pub fn within(game: GameRow, ctx: &Ctx, behind: Behind, seat: Seat) -> DetailsPage {
         let size = measure_in_background(ctx.games_root.join(&game.rel_path));
-        DetailsPage::with_size(game, ctx, size)
+        DetailsPage::with_size(game, ctx, (behind, seat), size)
     }
 
     /// The page with its size coming from `size`.
-    fn with_size(game: GameRow, ctx: &Ctx, size: Receiver<Option<Measured>>) -> DetailsPage {
+    fn with_size(
+        game: GameRow,
+        ctx: &Ctx,
+        (behind, seat): (Behind, Seat),
+        size: Receiver<Option<Measured>>,
+    ) -> DetailsPage {
         let path = tilde(&ctx.games_root.join(&game.rel_path), dirs::home_dir().as_deref());
         let mut page = DetailsPage {
             system: systems::by_id(&game.system),
@@ -248,9 +294,17 @@ impl DetailsPage {
             size: Size::Pending(size),
             missing: None,
             focus: Button::Play,
+            chosen: [Eased::new(1.0), Eased::new(0.0)],
+            buttons_y: TOP + (TITLE as f32 * TITLE_LINE).round() + LINE.iter().sum::<f32>() + middle_dy(),
+            look: Palette::at(0.0),
+            behind,
+            seat,
         };
         page.load_record(ctx);
         page.sync_missing(ctx);
+        if page.focus == Button::Options {
+            page.chosen = [Eased::new(0.0), Eased::new(1.0)];
+        }
         page
     }
 
@@ -294,33 +348,41 @@ impl DetailsPage {
         }
     }
 
-    /// The stat boxes' labels and values: Save States only for an Embedded System's Game, the
-    /// release year only once the Release Date is known (FR-DET-2).
-    fn stats(&self) -> Vec<(&'static str, String)> {
-        let playtime = match self.game.playtime_secs {
-            0 => "—".to_owned(),
-            secs => playtime_label(secs),
-        };
-        let mut stats = vec![("PLAYTIME", playtime), ("LAST PLAYED", self.last_played.clone())];
+    /// The facts' labels and values: Save States only for an Embedded System's Game, the release year
+    /// only once the Release Date is known (FR-DET-2).
+    fn facts(&self) -> Vec<(&'static str, String)> {
+        let mut facts = vec![
+            ("Playtime", playtime(self.game.playtime_secs)),
+            ("Last played", self.last_played.clone()),
+        ];
         if let Some(n) = self.save_states {
-            stats.push(("SAVE STATES", format!("{n} of {SLOTS}")));
+            facts.push(("Save States", format!("{n} of {SLOTS}")));
         }
         if let Some(date) = self.game.release_date {
-            stats.push(("RELEASED", year_label(date)));
+            facts.push(("Released", year_label(date)));
         }
-        stats.push(("ADDED", self.added.clone()));
+        facts.extend(self.system.and_then(runs_on));
         let size = match &self.size {
             Size::Pending(_) => "…".to_owned(),
             Size::Known(None) => "—".to_owned(),
             Size::Known(Some(m)) => size_label(m.bytes),
         };
-        stats.push(("SIZE", size));
-        stats
+        facts.push(("Size", size));
+        facts.push(("Added", self.added.clone()));
+        facts
+    }
+
+    /// Where a button is while it isn't chosen.
+    fn button(&self, button: Button) -> Rect {
+        match button {
+            Button::Play => Rect::new(X, self.buttons_y, PLAY_W, BUTTON_H),
+            Button::Options => Rect::new(X + PLAY_W + BUTTON_GAP, self.buttons_y, OPTIONS_W, BUTTON_H),
+        }
     }
 
     /// The button under a point; Play only while it is on.
     fn button_at(&self, x: f32, y: f32) -> Option<Button> {
-        let buttons = [(PLAY, Button::Play), (OPTIONS, Button::Options)];
+        let buttons = [Button::Play, Button::Options].map(|b| (self.button(b), b));
         hit(&buttons, x, y).filter(|&b| b != Button::Play || self.missing.is_none())
     }
 
@@ -336,109 +398,145 @@ impl DetailsPage {
         Transition::Push(Box::new(OptionsMenu::new(self.game.clone(), ctx)))
     }
 
-    fn draw_play(&self, gfx: &mut Gfx<'_>, ctx: &Ctx) {
-        let on = self.missing.is_none();
-        let ink = if on { BG } else { DIM };
-        if on {
-            gfx.fill_round_rect(PLAY, BUTTON_RADIUS, WHITE);
-        } else {
-            gfx.fill_round_rect(PLAY, BUTTON_RADIUS, SURFACE2.alpha(0.6));
-            gfx.stroke_round_rect(PLAY, BUTTON_RADIUS, 2.0, LINE);
-        }
-        let cy = PLAY.y + PLAY.h / 2.0;
-        let label = glyph_label(Action::Confirm, ctx.input_kind, ctx.button_style);
-        let w = button_glyph(gfx, PLAY.x + 35.0, cy, label, on);
-        gfx.text(
-            PLAY.x + 35.0 + w + 17.0,
-            cy + 10.0,
-            "Play",
-            TextStyle::new(28, Weight::ExtraBold, ink),
-            Align::Left,
+    fn step_scene(&mut self, ctx: &Ctx) -> Moment {
+        let (seat, cover) = (self.seat, self.game.id as u64);
+        let moment = self.behind.step(
+            ctx,
+            Page::Details,
+            || new_scene(ctx),
+            |scene| scene.show_details(seat, cover),
         );
+        self.look = moment.look;
+        moment
     }
 
-    fn draw_options(&self, gfx: &mut Gfx<'_>, ctx: &Ctx) {
-        gfx.fill_round_rect(OPTIONS, BUTTON_RADIUS, SURFACE.alpha(0.85));
-        gfx.stroke_round_rect(OPTIONS, BUTTON_RADIUS, 2.0, LINE);
-        let cy = OPTIONS.y + OPTIONS.h / 2.0;
-        let label = glyph_label(Action::Options, ctx.input_kind, ctx.button_style);
-        let w = chrome::glyph(gfx, OPTIONS.x + 32.0, cy, label);
-        gfx.text(
-            OPTIONS.x + 32.0 + w + 14.0,
-            cy + 9.0,
-            "Options",
-            TextStyle::new(24, Weight::Bold, TEXT),
-            Align::Left,
-        );
-    }
-}
-
-/// Where the hero goes: the whole canvas, however tall (`ui::h`).
-fn hero_rect() -> Rect {
-    Rect::new(0.0, 0.0, W, ui::h())
-}
-
-/// The darkening towards the bottom, from under the content to the bottom of the canvas.
-fn bottom_fade() -> Rect {
-    Rect::new(0.0, 640.0, W, ui::h() - 640.0)
-}
-
-/// The hero behind the page (FR-DET-2): the Game's hero Artwork `art` filling the screen, or while
-/// there is none a gradient in the System's colour with soft shapes. Either is darkened towards the
-/// text on the left and the bottom.
-fn draw_hero(gfx: &mut Gfx<'_>, colour: Colour, art: &Art) {
-    let screen = hero_rect();
-    match art {
-        Art::Ready(picture) => gfx.draw_picture(picture, screen, 0.0),
-        Art::Loading | Art::Placeholder => {
-            gfx.fill_round_rect_gradient(screen, 0.0, colour, cover::shade(colour), (1.0, 1.0));
-            gfx.fill_circle(1500.0, 330.0, 420.0, WHITE.alpha(0.08));
-            gfx.fill_circle(1500.0, 330.0, 230.0, WHITE.alpha(0.08));
-            gfx.fill_circle(1150.0, 900.0, 300.0, BLACK.alpha(0.15));
-        }
-    }
-    let mid = 0.55 * W;
-    gfx.fill_round_rect_gradient(
-        Rect::new(0.0, 0.0, mid, screen.h),
-        0.0,
-        BG.alpha(0.97),
-        BG.alpha(0.82),
-        (1.0, 0.0),
-    );
-    gfx.fill_round_rect_gradient(
-        Rect::new(mid, 0.0, W - mid, screen.h),
-        0.0,
-        BG.alpha(0.82),
-        BG.alpha(0.35),
-        (1.0, 0.0),
-    );
-    gfx.fill_round_rect_vgradient(bottom_fade(), 0.0, BG.alpha(0.0), BG);
-}
-
-/// The Confirm glyph inside the Play button: dark on white, or an outline when Play is off.
-/// Returns its width.
-fn button_glyph(gfx: &mut Gfx<'_>, x: f32, cy: f32, label: &str, on: bool) -> f32 {
-    let (ink, letter) = if on { (BG, WHITE) } else { (DIM, DIM) };
-    let style = TextStyle::new(17, Weight::ExtraBold, letter);
-    if chrome::is_round(label) {
-        if on {
-            gfx.fill_circle(x + 17.0, cy, 17.0, ink);
+    /// Draws the Display Title from `y` down and returns where it ends.
+    fn draw_title(&self, gfx: &mut Gfx<'_>, mut y: f32, look: Palette) -> f32 {
+        let title = &self.game.title;
+        let w = gfx.measure(title, names(TITLE, look.ink));
+        let size = ((TITLE as f32 * ROOM / w).floor() as u16).min(TITLE);
+        let (lines, size) = if size >= TITLE_LEAST {
+            (vec![title.clone()], size)
         } else {
-            gfx.stroke_circle(x + 17.0, cy, 17.0, 2.0, ink);
+            title_lines(title, |s, size| gfx.measure(s, names(size, look.ink)))
+        };
+        let style = names(size, look.ink);
+        let line_h = (size as f32 * TITLE_LINE).round();
+        for line in lines {
+            let base = gfx.baseline(y, line_h, style);
+            gfx.text(X, base, &line, style, Align::Left);
+            y += line_h;
         }
-        gfx.text(x + 17.0, cy + 6.0, label, style, Align::Centre);
-        return 34.0;
+        y
     }
-    let style = TextStyle::new(14, Weight::Bold, letter);
-    let w = (gfx.measure(label, style) + 18.0).max(40.0);
-    let r = Rect::new(x, cy - 14.0, w, 28.0);
-    if on {
-        gfx.fill_round_rect(r, 8.0, ink);
-    } else {
-        gfx.stroke_round_rect(r, 8.0, 2.0, ink);
+
+    /// Draws the System, and whether the Game is a Favorite.
+    fn draw_line(&self, gfx: &mut Gfx<'_>, y: f32, look: Palette) {
+        let style = words(32, Weight::Bold, look.ink);
+        let (cy, base) = (y + LINE[1] / 2.0, gfx.baseline(y, LINE[1], style));
+        let mut x = X;
+        if let Some(system) = self.system {
+            x += bay::swatch(gfx, x, cy, Colour::hex(system.colour), look) + 12.0;
+            x += gfx.text(x, base, system.name, style, Align::Left) + 30.0;
+        }
+        if self.game.favorite {
+            // Yellow alone is too pale on the sky.
+            star(gfx, x + 15.0, cy, 19.0, look.ink);
+            star(gfx, x + 15.0, cy, 12.0, YELLOW);
+            gfx.text(x + 40.0, base, "Favorite", style, Align::Left);
+        }
     }
-    gfx.text(x + w / 2.0, cy + 5.0, label, style, Align::Centre);
-    w
+
+    fn draw_button(&mut self, gfx: &mut Gfx<'_>, ctx: &Ctx, button: Button, look: Palette) {
+        let (label, is_off) = match button {
+            Button::Play => ("Play", self.missing.is_some()),
+            Button::Options => ("Options", false),
+        };
+        let eased = &mut self.chosen[button as usize];
+        eased.set(if self.focus == button { 1.0 } else { 0.0 });
+        let e = eased.step(ctx.animate, BUTTON_TAU);
+        let r = self.button(button);
+        let (w, h) = (r.w * (1.0 + GROWN * e), r.h * (1.0 + GROWN * e));
+        let r = Rect::new(r.x - (w - r.w) / 2.0, r.y - (h - r.h) / 2.0 - RAISED * e, w, h);
+        let ink = if e > 0.5 { NAVY } else { look.ink };
+        let fill = look.paper.mix(YELLOW, e);
+        let (line, ink) = if is_off {
+            (look.soft, look.soft)
+        } else {
+            (look.ink, ink)
+        };
+        bay::panel(gfx, r, STEP, line, fill);
+        let style = names(if e > 0.5 { 38 } else { 36 }, ink);
+        let base = gfx.baseline(r.y, r.h, style);
+        gfx.text(r.x + r.w / 2.0, base, label, style, Align::Centre);
+    }
+
+    /// Draws the notice of the missing emulator from `y` down, if it is missing, and returns where
+    /// the next thing goes.
+    fn draw_notice(&self, gfx: &mut Gfx<'_>, y: f32) -> f32 {
+        const LINE_H: f32 = 34.0;
+        const PAD: (f32, f32) = (26.0, 16.0);
+        let (Some(emulator), Some(system)) = (self.missing, self.system) else {
+            return y;
+        };
+        let style = words(26, Weight::SemiBold, NAVY);
+        let text = missing_line(emulator, system);
+        let lines = fit_lines(&text, ROOM - 2.0 * PAD.0, 2, |s| gfx.measure(s, style));
+        let widths = lines.iter().map(|line| gfx.measure(line, style));
+        let w = widths.fold(0.0, f32::max) + 2.0 * PAD.0;
+        let h = lines.len() as f32 * LINE_H + 2.0 * PAD.1;
+        bay::panel(gfx, Rect::new(X, y, w, h), STEP, NAVY, YELLOW);
+        for (i, line) in lines.iter().enumerate() {
+            let base = gfx.baseline(y + PAD.1 + i as f32 * LINE_H, LINE_H, style);
+            gfx.text(X + PAD.0, base, line, style, Align::Left);
+        }
+        y + h + 30.0
+    }
+
+    /// Draws the facts in rows on a panel from `y` down, and the Game's file under them.
+    fn draw_facts(&self, gfx: &mut Gfx<'_>, mut y: f32, look: Palette) {
+        const LABEL_H: f32 = 29.0;
+        const FACT_H: f32 = 37.0;
+        const PATH_H: f32 = 34.0;
+        let [pad_x, pad_y] = FACTS_PAD;
+        let left = X + pad_x;
+        let quiet = words(24, Weight::Medium, look.ink);
+        let strong = words(30, Weight::Bold, look.ink);
+        let facts = self.facts();
+        let widths: Vec<f32> = facts
+            .iter()
+            .map(|(label, fact)| gfx.measure(label, quiet).max(gfx.measure(fact, strong)).ceil())
+            .collect();
+        let columns = columns(&widths);
+        let path_style = words(26, Weight::SemiBold, look.ink);
+        let path = path_lines(&self.path, FACTS_W, 2, |s| gfx.measure(s, path_style));
+        let rows = facts.len().div_ceil(columns.len()) as f32;
+        let h = rows * (LABEL_H + FACT_H + ROW_GAP) + LABEL_H + path.len() as f32 * PATH_H + 2.0 * pad_y;
+        bay::panel(gfx, Rect::new(X, y, ROOM, h), STEP, look.ink, look.paper);
+        y += pad_y;
+        for row in facts.chunks(columns.len()) {
+            let mut x = left;
+            for ((label, fact), w) in row.iter().zip(&columns) {
+                let base = gfx.baseline(y, LABEL_H, quiet);
+                gfx.text(x, base, label, quiet, Align::Left);
+                let base = gfx.baseline(y + LABEL_H, FACT_H, strong);
+                let fact = ellipsize(fact, FACTS_W, |s| gfx.measure(s, strong));
+                gfx.text(x, base, &fact, strong, Align::Left);
+                x += w + FACT_GAP;
+            }
+            y += LABEL_H + FACT_H + ROW_GAP;
+        }
+        let is_folder = matches!(self.size, Size::Known(Some(Measured { folder: true, .. })));
+        let base = gfx.baseline(y, LABEL_H, quiet);
+        let label = if is_folder { "Folder" } else { "File" };
+        gfx.text(left, base, label, quiet, Align::Left);
+        y += LABEL_H;
+        for line in path {
+            let base = gfx.baseline(y, PATH_H, path_style);
+            gfx.text(left, base, &line, path_style, Align::Left);
+            y += PATH_H;
+        }
+    }
 }
 
 /// A five-pointed star centred on (cx, cy), drawn rather than a text glyph (not every font
@@ -511,80 +609,36 @@ impl Screen for DetailsPage {
         self.reload_if_changed(ctx);
         self.sync_missing(ctx);
         self.poll_size();
-        let colour = Colour::hex(self.system.map_or(0x5B6477, |s| s.colour));
-        draw_hero(gfx, colour, &ctx.artwork.hero(&ctx.library, &self.game));
-        let art = ctx.artwork.cover(&ctx.library, &self.game);
-        cover::draw(gfx, COVER, &self.game, &art, false, false);
+        let Moment {
+            frame, look, words, ..
+        } = self.step_scene(ctx);
+        let cover = self.game.id as u64;
+        behind::draw_scene(gfx, ctx, &frame, |c| {
+            (c == cover).then_some(Face::Game(&self.game))
+        });
+        let mut words = words;
+        words.dy += middle_dy();
+        gfx.with_layer(words, |gfx| {
+            let y = self.draw_title(gfx, TOP, look) + LINE[0];
+            self.draw_line(gfx, y, look);
+            let y = y + LINE[1] + LINE[2];
+            self.buttons_y = y;
+            // The chosen one lies over the other.
+            let other = match self.focus {
+                Button::Play => Button::Options,
+                Button::Options => Button::Play,
+            };
+            self.draw_button(gfx, ctx, other, look);
+            self.draw_button(gfx, ctx, self.focus, look);
+            let y = self.draw_notice(gfx, y + BUTTON_H + 30.0);
+            self.draw_facts(gfx, y, look);
+        });
+        // From here on it is where a click finds it.
+        self.buttons_y += middle_dy();
+    }
 
-        let pill_style = TextStyle::new(14, Weight::Bold, TEXT);
-        let short = self.system.map_or("?", |s| s.short);
-        let pill_w = gfx.measure(short, pill_style) + 48.0;
-        gfx.fill_round_rect(Rect::new(X, 196.0, pill_w, 32.0), 16.0, colour);
-        gfx.text(X + pill_w / 2.0, 218.0, short, pill_style, Align::Centre);
-        if self.game.favorite {
-            let x = X + pill_w + 20.0;
-            star(gfx, x + 9.0, 213.0, 10.0, STAR);
-            let style = TextStyle::new(18, Weight::SemiBold, STAR);
-            gfx.text(x + 30.0, 220.0, "Favorite", style, Align::Left);
-        }
-
-        let title = TextStyle::new(84, Weight::ExtraBold, TEXT);
-        let label = ellipsize(&self.game.title, W - M - X, |s| gfx.measure(s, title));
-        gfx.text(X - 4.0, 322.0, &label, title, Align::Left);
-        if let Some(line) = self.system.and_then(opens_in) {
-            let style = TextStyle::new(22, Weight::Medium, MUTED);
-            gfx.text(X, 368.0, &line, style, Align::Left);
-        }
-
-        let stats = self.stats();
-        let w = stat_w(stats.len());
-        let key = TextStyle::new(14, Weight::Bold, MUTED);
-        // One value size for the whole row: the largest at which every value fits its box.
-        let fits = |size: u16, gfx: &mut Gfx<'_>| {
-            let style = TextStyle::new(size, Weight::Bold, TEXT);
-            stats.iter().all(|(_, v)| gfx.measure(v, style) <= w - 44.0)
-        };
-        let size = STAT_VALUE_SIZES
-            .into_iter()
-            .find(|&size| fits(size, gfx))
-            .unwrap_or(STAT_VALUE_SIZES[STAT_VALUE_SIZES.len() - 1]);
-        let value = TextStyle::new(size, Weight::Bold, TEXT);
-        for (i, (k, v)) in stats.iter().enumerate() {
-            let x = X + i as f32 * (w + STAT_GAP);
-            gfx.fill_round_rect(Rect::new(x, STAT_Y, w, STAT_H), 14.0, SURFACE.alpha(0.75));
-            gfx.text(x + 22.0, STAT_Y + 38.0, k, key, Align::Left);
-            let v = ellipsize(v, w - 44.0, |s| gfx.measure(s, value));
-            gfx.text(x + 22.0, STAT_Y + 80.0, &v, value, Align::Left);
-        }
-
-        let folder = matches!(self.size, Size::Known(Some(Measured { folder: true, .. })));
-        let path = if folder {
-            format!("{}/", self.path)
-        } else {
-            self.path.clone()
-        };
-        let style = TextStyle::new(18, Weight::Regular, MUTED);
-        let path = ellipsize(&path, W - M - X, |s| gfx.measure(s, style));
-        gfx.text(X, 560.0, &path, style, Align::Left);
-
-        self.draw_play(gfx, ctx);
-        self.draw_options(gfx, ctx);
-        let focused = match self.focus {
-            Button::Play => PLAY,
-            Button::Options => OPTIONS,
-        };
-        gfx.stroke_round_rect(focused.inset(-5.0), BUTTON_RADIUS + 5.0, 3.0, WHITE);
-
-        if let (Some(emulator), Some(system)) = (self.missing, self.system) {
-            gfx.fill_circle(X + 14.0, WARN_Y - 7.0, 14.0, WARN);
-            let bang = TextStyle::new(18, Weight::ExtraBold, BG);
-            gfx.text(X + 14.0, WARN_Y, "!", bang, Align::Centre);
-            let style = TextStyle::new(19, Weight::Medium, WARN);
-            let line = ellipsize(&missing_line(emulator, system), W - M - X - 40.0, |s| {
-                gfx.measure(s, style)
-            });
-            gfx.text(X + 40.0, WARN_Y, &line, style, Align::Left);
-        }
+    fn bay(&self) -> Option<Palette> {
+        Some(self.look)
     }
 
     fn hints(&self) -> Vec<Hint> {
@@ -592,8 +646,8 @@ impl Screen for DetailsPage {
         if self.focus == Button::Play {
             hints.push(Hint::new(&[Action::Confirm], "Play"));
         }
-        hints.push(Hint::new(&[Action::Back], "Back"));
         hints.push(Hint::new(&[Action::Options], "Options"));
+        hints.push(Hint::new(&[Action::Back], "Back"));
         hints
     }
 }
@@ -601,16 +655,6 @@ impl Screen for DetailsPage {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn every_stat_row_ends_before_the_right_margin() {
-        for n in 1..=6 {
-            let end = X + n as f32 * stat_w(n) + (n - 1) as f32 * STAT_GAP;
-            assert!(end <= W - M, "{n} stat boxes end at {end}");
-        }
-        assert_eq!(stat_w(4), STAT_W);
-        assert_eq!(stat_w(5), STAT_W_NARROW);
-    }
     use crate::emulators::Emulators;
     use crate::library::FoundGame;
     use crate::library::db::SortOrder;
@@ -643,7 +687,7 @@ mod tests {
     }
 
     fn stat(page: &DetailsPage, key: &str) -> Option<String> {
-        page.stats().into_iter().find(|(k, _)| *k == key).map(|(_, v)| v)
+        page.facts().into_iter().find(|(k, _)| *k == key).map(|(_, v)| v)
     }
 
     const PLAY_HINT: Hint = Hint::new(&[Action::Confirm], "Play");
@@ -668,7 +712,8 @@ mod tests {
     fn play_on_the_details_page_launches_an_external_game_whose_emulator_is_installed() {
         let (_dir, mut ctx, game) = world("wiiu", "wiiu/Zelda.wua");
         let mut page = DetailsPage::new(game.clone(), &ctx);
-        let play = (PLAY.x + 10.0, PLAY.y + 10.0);
+        let play = page.button(Button::Play);
+        let play = (play.x + 10.0, play.y + 10.0);
         page.handle(Input::Pointer(Pointer::Click { x: play.0, y: play.1 }), &mut ctx);
         assert_eq!(ctx.launch.take().map(|g| g.id), Some(game.id), "a click on Play");
         assert!(ctx.play.is_none());
@@ -693,7 +738,8 @@ mod tests {
             opens(act(&mut page, &mut ctx, Action::Confirm)),
             "Confirm on Options"
         );
-        let at = (OPTIONS.x + 10.0, OPTIONS.y + 10.0);
+        let options = page.button(Button::Options);
+        let at = (options.x + 10.0, options.y + 10.0);
         assert!(opens(page.handle(
             Input::Pointer(Pointer::Click { x: at.0, y: at.1 }),
             &mut ctx
@@ -755,8 +801,8 @@ mod tests {
         assert_eq!(
             page.hints(),
             [
-                Hint::new(&[Action::Back], "Back"),
-                Hint::new(&[Action::Options], "Options")
+                Hint::new(&[Action::Options], "Options"),
+                Hint::new(&[Action::Back], "Back")
             ]
         );
 
@@ -766,7 +812,8 @@ mod tests {
             matches!(act(&mut page, &mut ctx, Action::Confirm), Transition::Push(_)),
             "Confirm opens the Options Menu, not Play"
         );
-        let play = (PLAY.x + 10.0, PLAY.y + 10.0);
+        let play = page.button(Button::Play);
+        let play = (play.x + 10.0, play.y + 10.0);
         page.handle(Input::Pointer(Pointer::Move { x: play.0, y: play.1 }), &mut ctx);
         assert_eq!(page.focus, Button::Options, "nor the pointer over it");
         let click = page.handle(Input::Pointer(Pointer::Click { x: play.0, y: play.1 }), &mut ctx);
@@ -782,16 +829,16 @@ mod tests {
     fn details_playtime_and_last_played_refresh_when_the_library_changes_after_a_play() {
         let (_dir, mut ctx, game) = world("wiiu", "wiiu/Zelda.wua");
         let mut page = DetailsPage::new(game.clone(), &ctx);
-        assert_eq!(stat(&page, "PLAYTIME").as_deref(), Some("—"));
-        assert_eq!(stat(&page, "LAST PLAYED").as_deref(), Some("Never"));
+        assert_eq!(stat(&page, "Playtime").as_deref(), Some("None yet"));
+        assert_eq!(stat(&page, "Last played").as_deref(), Some("Never"));
 
         // As `launch::record` does when the Game ends and its screen pops back here.
         ctx.library.record_play(game.id, 1000, 3720).unwrap();
         ctx.revision += 1;
         act(&mut page, &mut ctx, Action::Right);
 
-        assert_eq!(stat(&page, "PLAYTIME").as_deref(), Some("1h 02m"));
-        assert_ne!(stat(&page, "LAST PLAYED").as_deref(), Some("Never"));
+        assert_eq!(stat(&page, "Playtime").as_deref(), Some("1 h 02 min"));
+        assert_ne!(stat(&page, "Last played").as_deref(), Some("Never"));
     }
 
     #[test]
@@ -801,32 +848,38 @@ mod tests {
         touch(&paths.slot(1));
         touch(&paths.slot(3));
         let page = DetailsPage::new(game, &ctx);
-        let keys: Vec<_> = page.stats().into_iter().map(|(k, _)| k).collect();
-        assert_eq!(keys, ["PLAYTIME", "LAST PLAYED", "SAVE STATES", "ADDED", "SIZE"]);
-        assert_eq!(stat(&page, "SAVE STATES").as_deref(), Some("2 of 3"));
+        let keys: Vec<_> = page.facts().into_iter().map(|(k, _)| k).collect();
+        assert_eq!(
+            keys,
+            ["Playtime", "Last played", "Save States", "Core", "Size", "Added"]
+        );
+        assert_eq!(stat(&page, "Save States").as_deref(), Some("2 of 3"));
 
         let (_dir, ctx, game) = world("wiiu", "wiiu/Zelda.wua");
         let page = DetailsPage::new(game, &ctx);
-        let keys: Vec<_> = page.stats().into_iter().map(|(k, _)| k).collect();
-        assert_eq!(keys, ["PLAYTIME", "LAST PLAYED", "ADDED", "SIZE"]);
+        let keys: Vec<_> = page.facts().into_iter().map(|(k, _)| k).collect();
+        assert_eq!(keys, ["Playtime", "Last played", "Emulator", "Size", "Added"]);
     }
 
     #[test]
-    fn the_release_year_shows_before_added_once_the_release_date_is_known() {
+    fn the_release_year_shows_once_the_release_date_is_known() {
         let (_dir, ctx, mut game) = world("wiiu", "wiiu/Zelda.wua");
         let page = DetailsPage::new(game.clone(), &ctx);
-        let keys: Vec<_> = page.stats().into_iter().map(|(k, _)| k).collect();
+        let keys: Vec<_> = page.facts().into_iter().map(|(k, _)| k).collect();
         assert_eq!(
             keys,
-            ["PLAYTIME", "LAST PLAYED", "ADDED", "SIZE"],
+            ["Playtime", "Last played", "Emulator", "Size", "Added"],
             "no Release Date"
         );
 
         game.release_date = Some(659145600);
         let page = DetailsPage::new(game, &ctx);
-        let keys: Vec<_> = page.stats().into_iter().map(|(k, _)| k).collect();
-        assert_eq!(keys, ["PLAYTIME", "LAST PLAYED", "RELEASED", "ADDED", "SIZE"]);
-        assert_eq!(stat(&page, "RELEASED").as_deref(), Some("1990"));
+        let keys: Vec<_> = page.facts().into_iter().map(|(k, _)| k).collect();
+        assert_eq!(
+            keys,
+            ["Playtime", "Last played", "Released", "Emulator", "Size", "Added"]
+        );
+        assert_eq!(stat(&page, "Released").as_deref(), Some("1990"));
     }
 
     #[test]
@@ -843,7 +896,7 @@ mod tests {
         let paths = StatePaths::new(&ctx.games_root, "snes", Path::new(&game.rel_path));
         touch(&paths.slot(1));
         let mut page = DetailsPage::new(game, &ctx);
-        assert_eq!(stat(&page, "SAVE STATES").as_deref(), Some("1 of 3"));
+        assert_eq!(stat(&page, "Save States").as_deref(), Some("1 of 3"));
         let Transition::Push(mut menu) = act(&mut page, &mut ctx, Action::Options) else {
             panic!("Y should open the Options Menu");
         };
@@ -864,7 +917,7 @@ mod tests {
         confirm.tick(&mut ctx);
         ctx.confirm_held = false;
         act(&mut page, &mut ctx, Action::Right);
-        assert_eq!(stat(&page, "SAVE STATES").as_deref(), Some("0 of 3"));
+        assert_eq!(stat(&page, "Save States").as_deref(), Some("0 of 3"));
     }
 
     #[test]
@@ -872,7 +925,7 @@ mod tests {
         let (_dir, mut ctx, game) = world("wiiu", "wiiu/Zelda.wua");
         // A measurement that hasn't finished: its sender is still held.
         let (tx, rx) = mpsc::channel();
-        let mut page = DetailsPage::with_size(game, &ctx, rx);
+        let mut page = DetailsPage::with_size(game, &ctx, (Behind::default(), Seat::System(0)), rx);
         assert!(page.busy());
         assert!(matches!(
             act(&mut page, &mut ctx, Action::Right),
@@ -880,7 +933,7 @@ mod tests {
         ));
         assert_eq!(page.focus, Button::Options, "input is handled while measuring");
         page.tick(&mut ctx);
-        assert_eq!(stat(&page, "SIZE").as_deref(), Some("…"));
+        assert_eq!(stat(&page, "Size").as_deref(), Some("…"));
 
         tx.send(Some(Measured {
             bytes: 512 * 1024,
@@ -889,18 +942,18 @@ mod tests {
         .unwrap();
         page.tick(&mut ctx);
         assert!(!page.busy());
-        assert_eq!(stat(&page, "SIZE").as_deref(), Some("512 KB"));
+        assert_eq!(stat(&page, "Size").as_deref(), Some("512 KB"));
     }
 
     #[test]
     fn a_size_that_cant_be_measured_shows_a_dash() {
         let (_dir, mut ctx, game) = world("wiiu", "wiiu/Zelda.wua");
         let (tx, rx) = mpsc::channel();
-        let mut page = DetailsPage::with_size(game, &ctx, rx);
+        let mut page = DetailsPage::with_size(game, &ctx, (Behind::default(), Seat::System(0)), rx);
         drop(tx);
         page.tick(&mut ctx);
         assert!(!page.busy());
-        assert_eq!(stat(&page, "SIZE").as_deref(), Some("—"));
+        assert_eq!(stat(&page, "Size").as_deref(), Some("—"));
     }
 
     #[test]
@@ -956,32 +1009,70 @@ mod tests {
         assert_eq!(date_label(day(2026, 1, 17)), "17 Jan 2026");
     }
 
+    /// Half as wide as high a character.
     #[test]
-    fn opens_in_names_the_standalone_emulator_or_the_core() {
-        let by_id = |id| systems::by_id(id).unwrap();
-        assert_eq!(opens_in(by_id("wiiu")).as_deref(), Some("Opens in Cemu"));
-        assert_eq!(
-            opens_in(by_id("gc")).as_deref(),
-            Some("Opens in Panthalassa · Dolphin core")
-        );
-        assert_eq!(
-            opens_in(by_id("snes")).as_deref(),
-            Some("Opens in Panthalassa · bsnes core")
-        );
+    fn a_long_title_gets_smaller_before_it_is_cut() {
+        let fit = |title: &str| title_lines(title, |s, size| s.chars().count() as f32 * size as f32 / 2.0);
+        let word = "abcdefghi ";
+        assert_eq!(fit(&word.repeat(4)).1, 60);
+        for (words, size, lines) in [(6, 52, 2), (9, 44, 3)] {
+            let (fitted, got) = fit(&word.repeat(words));
+            assert_eq!((got, fitted.len()), (size, lines), "{fitted:?}");
+            assert_eq!(fitted.join(" "), word.repeat(words).trim_end());
+        }
+        let (fitted, size) = fit(&word.repeat(30));
+        assert_eq!((fitted.len(), size), (3, 44));
+        assert!(fitted[2].ends_with('…'));
+    }
+
+    #[test]
+    fn a_game_says_what_runs_it() {
+        let by_id = |id| runs_on(systems::by_id(id).unwrap()).unwrap();
+        assert_eq!(by_id("wiiu"), ("Emulator", "Cemu".to_owned()));
+        assert_eq!(by_id("gc"), ("Core", "Dolphin".to_owned()));
+        assert_eq!(by_id("snes"), ("Core", "bsnes".to_owned()));
         for id in ["switch2", "ps5"] {
-            assert_eq!(opens_in(by_id(id)).as_deref(), Some("Not playable yet"), "{id}");
+            assert_eq!(by_id(id), ("Playable", "Not yet".to_owned()), "{id}");
         }
     }
 
     #[test]
-    fn the_hero_and_its_darkening_fill_a_taller_canvas() {
+    fn facts_stand_in_as_many_columns_as_there_is_room_for() {
         assert_eq!(
-            (hero_rect(), bottom_fade()),
-            (Rect::new(0.0, 0.0, W, 1080.0), Rect::new(0.0, 640.0, W, 440.0))
+            columns(&[150.0, 100.0, 90.0, 60.0, 170.0]),
+            [170.0, 100.0, 90.0, 60.0]
         );
-        ui::with_h(1200.0, || {
-            assert_eq!(hero_rect(), Rect::new(0.0, 0.0, W, 1200.0));
-            assert_eq!(bottom_fade(), Rect::new(0.0, 640.0, W, 560.0));
-        });
+        assert_eq!(columns(&[300.0, 200.0, 100.0, 200.0]), [300.0, 200.0, 100.0]);
+        assert_eq!(columns(&[700.0, 300.0]), [700.0]);
+        assert_eq!(columns(&[100.0]), [100.0, 0.0]);
+    }
+
+    /// From a grid or the search it is a scene of its own; from Home and a Console Page the shark
+    /// goes there in theirs, and back.
+    #[test]
+    fn the_page_shows_its_game_in_the_scene_it_was_opened_in() {
+        let (_dir, mut ctx, game) = world("snes", "snes/Zelda.sfc");
+        let shown = |page: &mut DetailsPage, ctx: &Ctx| {
+            let frame = page.step_scene(ctx).frame;
+            frame.cards.iter().map(|c| c.cover).collect::<Vec<_>>()
+        };
+        let cover = game.id as u64;
+        let mut alone = DetailsPage::new(game.clone(), &ctx);
+        assert_eq!(shown(&mut alone, &ctx), [cover]);
+
+        let behind = Behind::default();
+        let console = crate::screens::console_page::ConsolePage::new;
+        let mut console = console(systems::by_id("snes").unwrap(), behind.clone());
+        let Transition::Push(_) = console.handle(Input::Action(Action::Confirm), &mut ctx) else {
+            panic!("Confirm should open the Game");
+        };
+        let system = systems::index_of("snes").unwrap();
+        let mut page = DetailsPage::within(game.clone(), &ctx, behind.clone(), Seat::System(system));
+        assert_eq!(shown(&mut page, &ctx), [cover]);
+        assert_eq!(behind.with(|s| s.system()), Some(system));
+        // On Home, whose Shelves this scene hasn't seen yet.
+        let mut page = DetailsPage::within(game, &ctx, behind.clone(), Seat::Shelf(1));
+        assert_eq!(shown(&mut page, &ctx), [cover]);
+        assert_eq!(behind.with(|s| s.shelf()), Some(1));
     }
 }

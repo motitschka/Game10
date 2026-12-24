@@ -153,6 +153,27 @@ const STROLL: [(J, f32); 4] = [
     (J::HeadZ, 0.06),
 ];
 
+/// The pose at the water's edge, next to the handheld, with the feet dangling.
+const SIT: [(J, f32); 17] = [
+    (J::Up, 0.62),
+    (J::Lean, -0.1),
+    (J::HeadY, 0.22),
+    (J::HeadZ, -0.08),
+    (J::LeftX, -0.24),
+    (J::LeftY, -0.02),
+    (J::LeftZ, 0.62),
+    (J::LeftTilt, 0.3),
+    (J::RightX, 0.24),
+    (J::RightY, -0.02),
+    (J::RightZ, 0.62),
+    (J::RightTilt, 0.3),
+    (J::HandX, -0.72),
+    (J::HandY, 0.56),
+    (J::HandZ, -0.1),
+    (J::TailX, 0.0),
+    (J::TailY, 0.7),
+];
+
 /// How the shark has the handheld.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Stance {
@@ -160,6 +181,8 @@ pub enum Stance {
     Show,
     /// Small, in its hand.
     Stroll,
+    /// Not at all: it sits, and the handheld stands next to it.
+    Sit,
 }
 
 /// A moment of the leap: the joints it takes over from the pose, and where the free right hand is.
@@ -283,6 +306,8 @@ pub struct Leap {
     pub dir: f32,
     /// The camera goes along, from one place to the other, and the hand lets go of the handheld.
     pub ride: Option<(Place, Place)>,
+    /// How far the way there bends, and where to: past what stands in it.
+    pub bend: V3,
     /// With a somersault.
     pub flip: bool,
     /// The handheld goes into the pocket first.
@@ -307,6 +332,7 @@ struct Hop {
     from: Place,
     to: Place,
     ride: Option<(Place, Place)>,
+    bend: V3,
 }
 
 /// How long the crouch takes, in seconds.
@@ -360,6 +386,7 @@ const SHOULDER: V3 = [0.37, 0.6, 0.02];
 /// How far the lid is open, in radians: in the hand, and in the pocket.
 const OPEN: f32 = 0.62;
 const OPEN_SMALL: f32 = 0.5;
+const OPEN_WIDE: f32 = 1.42;
 const SHUT: f32 = 2.98;
 
 /// The handheld, and whether it is in the hand or in the pocket.
@@ -376,6 +403,8 @@ struct Handheld {
     to_pocket: bool,
     /// 1 = the hand has it.
     grab: f32,
+    /// 1 = the hand goes to it, 0 = the hand rests while it stands by itself.
+    hold: Spring,
     /// How large the hand is drawn, right after it let go of the large handheld.
     hand_size: f32,
 }
@@ -439,6 +468,7 @@ impl Shark {
                 pocketed: 0.0,
                 to_pocket: false,
                 grab: 1.0,
+                hold: Spring::new(1.0, 1.5, 1.0),
                 hand_size: 1.0,
             },
             look: 0.0,
@@ -453,7 +483,9 @@ impl Shark {
         for j in &mut shark.joints {
             j.set(j.to);
         }
-        shark.handheld.open.set(shark.handheld.open.to);
+        let Handheld { open, hold, .. } = &mut shark.handheld;
+        open.set(open.to);
+        hold.set(hold.to);
         shark
     }
 
@@ -474,11 +506,13 @@ impl Shark {
         let (pose, open) = match self.stance {
             Stance::Show => (POSES[self.pose], OPEN),
             Stance::Stroll => (STROLL.as_slice(), OPEN_SMALL),
+            Stance::Sit => (SIT.as_slice(), OPEN_WIDE),
         };
         for &(j, x) in REST.iter().chain(pose) {
             self.joint(j).to = x;
         }
         self.handheld.open.to = open;
+        self.handheld.hold.to = if self.stance == Stance::Sit { 0.0 } else { 1.0 };
     }
 
     pub fn at(&self) -> Place {
@@ -578,6 +612,7 @@ impl Shark {
                 ..to
             },
             ride: leap.ride,
+            bend: leap.bend,
         });
         self.handheld.to_pocket |= leap.pocket;
     }
@@ -617,6 +652,7 @@ impl Shark {
         self.look = follow(self.look, 0.0, 1.6, dt);
         let handheld = &mut self.handheld;
         handheld.open.step(dt);
+        handheld.hold.step(dt);
         handheld.kick.step(dt);
         handheld.squash.step(dt);
         handheld.signal += dt;
@@ -644,7 +680,9 @@ impl Shark {
             self.next_wave -= dt;
             if self.next_wave < 0.0 {
                 self.next_wave = 9.0 + self.rng.roll() * 7.0;
-                self.waving = 0.0;
+                if self.stance != Stance::Sit {
+                    self.waving = 0.0;
+                }
             }
         }
         match self.hop.take() {
@@ -666,6 +704,7 @@ impl Shark {
         } else {
             way(&hop.from, &hop.to, k * (1.12 - 0.12 * k))
         };
+        self.me.at = add(self.me.at, hop.bend, (k * std::f32::consts::PI).sin());
         // It hangs a little at the top.
         self.me.at[1] += (1.0 - (2.0 * k - 1.0).abs().powf(2.3)) * hop.height;
         if !hop.left_ground && k > 0.0 {
@@ -758,7 +797,12 @@ impl Shark {
     pub fn draw(&mut self, list: &mut DrawList, held: M4, t: f32, dt: f32, still: bool) -> Drawn {
         let start = list.draws.len();
         let sq = self.handheld.squash.x;
-        let bob = if still { 0.0 } else { (t * 2.6).sin() * 0.012 };
+        // It stands on the ground next to the sitting shark.
+        let bob = if still {
+            0.0
+        } else {
+            (t * 2.6).sin() * 0.012 * self.handheld.hold.x
+        };
         let held = mm([
             held,
             shift(0.0, 0.7, 0.0),
@@ -892,16 +936,19 @@ impl Shark {
             (-1.0, [J::LeftX, J::LeftY, J::LeftZ], J::LeftTilt),
             (1.0, [J::RightX, J::RightY, J::RightZ], J::RightTilt),
         ];
+        let sit = 1.0 - self.handheld.hold.x;
         for (s, [x, y, z], tilt) in feet {
+            // They dangle while it sits.
+            let swing = sit * (t * 2.1 + s).sin() * 0.13 * idle * (1.0 - air);
             let hip = at(&body, [s * 0.22, -0.06, 0.03]);
-            let foot = at(&whole, [j(x), j(y) + 0.2, j(z)]);
+            let foot = at(&whole, [j(x), j(y) + 0.2 + swing * 0.5, j(z) + swing]);
             let knee = direction([s * 0.25, 0.2, 1.0]);
             limb(list, (hip, foot), 0.3, knee, (Part::Leg, Part::Leg));
             let shoe = mm([
                 shift_to(foot),
                 turn_only(&whole),
                 turn_y(s * 0.22),
-                turn_x(j(tilt)),
+                turn_x(j(tilt) - swing * 2.0),
                 scale(1.12),
             ]);
             list.draw(Part::Shoe, shoe, EDGE);
@@ -943,10 +990,11 @@ impl Shark {
         let free = self.hop.as_ref().is_some_and(|h| h.ride.is_some());
         let reach = match self.stance {
             Stance::Show => REACH,
-            Stance::Stroll => SMALL_REACH,
+            Stance::Stroll | Stance::Sit => SMALL_REACH,
         };
+        let hold = self.handheld.hold.x;
         let held = &mut self.handheld;
-        held.grab = if far > reach || (free && air > 0.05) {
+        held.grab = if hold <= 0.5 || far > reach || (free && air > 0.05) {
             0.0
         } else if still {
             1.0
@@ -965,7 +1013,8 @@ impl Shark {
                 1.0 + (held.hand_size - 1.0) * 0.86_f32.powf(dt * 60.0)
             };
             let away = if free { air } else { 0.0 };
-            let to = mix(wrist, at(&whole, airborne.right_hand), away);
+            let rest = at(&whole, [0.78, 0.6 - sit * 0.02, 0.1]);
+            let to = mix(mix(rest, wrist, hold), at(&whole, airborne.right_hand), away);
             let longest = lerp(1.0, far, held.grab * held.grab).max(1.0);
             let hand = lerp(1.0, size, held.grab).max(held.hand_size).max(1.0);
             arm.draw(list, 1.0, to, longest, Some(hand))

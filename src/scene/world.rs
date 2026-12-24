@@ -225,13 +225,13 @@ fn draw_swimmer(list: &mut DrawList, at: M4, t: f32) {
 }
 
 /// The fliers in the sky round `centre`: always at the same distance, so some are in every view.
-/// `haze` is the colour of the air before them.
-pub fn draw_fliers(list: &mut DrawList, centre: V3, haze: V3, t: f32) {
+/// `haze` is the colour of the air before them. At 1, `away` has them above the picture.
+pub fn draw_fliers(list: &mut DrawList, centre: V3, haze: V3, t: f32, away: f32) {
     let tint = [haze[0], haze[1], haze[2], 0.42];
     for i in 0..7 {
         let k = i as f32;
         let round = -0.75 + k * 0.9 + t * (0.045 + (i % 3) as f32 * 0.008);
-        let high = 3.6 + (k * 1.7) % 3.1 + (t * 0.5 + k).sin() * 0.3;
+        let high = 3.6 + (k * 1.7) % 3.1 + (t * 0.5 + k).sin() * 0.3 + away * 24.0;
         let far = 14.0 + (i % 3) as f32 * 2.2;
         let flaps = (t * 0.37 + k * 1.9).sin() > 0.1;
         let (wing, tip) = if flaps {

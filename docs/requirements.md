@@ -74,7 +74,7 @@ The table is in **System Order**: Nintendo first, then Sony, each by European re
 ### Details and Options
 
 - **FR-DET-1** Selecting a Game opens its Details Page. Pressing confirm on Play launches it; for an Upcoming System (Switch 2, PS5) it shows a "Not playable yet" message instead and starts nothing.
-- **FR-DET-2** The Details Page shows the hero Artwork as background, plus System, Playtime, last played, date added, release year (when known), Favorite status, number of Save States (embedded only), file name and size.
+- **FR-DET-2** The Details Page shows the Game's cover on the handheld next to the shark, plus System, what runs the Game (its Core or emulator), Playtime, last played, date added, release year (when known), Favorite status, number of Save States (embedded only), file name and size.
 - **FR-DET-3** The Options Menu opens with Y or right-click on any highlighted Game (Shelves, grids, search results) and from the Details Page.
 - **FR-DET-4** Options Menu actions: add or remove Favorite, load Save State (with slot picker, embedded only), start from power-on (embedded only), delete save data: Resume State, Save States, In-game Save, or everything (embedded only), choose different Artwork, rename Display Title, hide Game, show file in the file manager; for a Wii Game, its Controller: Wii Remote and Nunchuk (the default) or Classic Controller (FR-NEW-3).
 - **FR-DET-5** Renaming never changes the file on disk.

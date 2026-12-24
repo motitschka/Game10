@@ -1,4 +1,4 @@
-//! What Home, the Carousel and a Console Page share in the Checker Bay look: the [`Scene`] behind
+//! What Home, the Carousel, a Console Page and a Details Page share in the Checker Bay look: the [`Scene`] behind
 //! them, in which the shark goes from one to the other, the covers in it, and the box about what is
 //! chosen.
 
@@ -44,6 +44,7 @@ pub enum Page {
     Home,
     Systems,
     Console,
+    Details,
 }
 
 /// The scene behind the menus; a clone is the same one.
@@ -263,6 +264,38 @@ impl Jolt {
     }
 }
 
+/// `text` in at most `max` lines no wider than `width`. A path that is wider than a line starts on its
+/// own and is broken after slashes, so that it keeps its last folder.
+pub fn path_lines(text: &str, width: f32, max: usize, mut measure: impl FnMut(&str) -> f32) -> Vec<String> {
+    let mut lines = vec![String::new()];
+    for word in text.split_inclusive(' ') {
+        let is_long = measure(word.trim_end()) > width;
+        let parts: Vec<&str> = if is_long {
+            word.split_inclusive('/').collect()
+        } else {
+            vec![word]
+        };
+        for (i, part) in parts.into_iter().enumerate() {
+            let is_last = lines.len() == max;
+            let starts_anew = is_long && i == 0;
+            match lines.last_mut() {
+                Some(line)
+                    if line.is_empty()
+                        || is_last
+                        || (!starts_anew && measure(format!("{line}{part}").trim_end()) <= width) =>
+                {
+                    line.push_str(part);
+                }
+                _ => lines.push(part.to_owned()),
+            }
+        }
+    }
+    let lines = lines.iter();
+    lines
+        .map(|line| ellipsize(line.trim_end(), width, &mut measure))
+        .collect()
+}
+
 /// Where `card` shows on the canvas.
 pub fn place(frame: &Frame, card: &Card) -> Rect {
     let [x, y, w, h] = frame.place(card, crate::ui::h());
@@ -297,8 +330,8 @@ pub fn game_box(gfx: &mut Gfx<'_>, look: Palette, game: &GameRow) {
     fact_box(gfx, look, &game.title, system, &facts);
 }
 
-/// A playtime as the box shows it: "14 h 20 min".
-fn playtime(secs: u64) -> String {
+/// A playtime in words: "14 h 20 min".
+pub fn playtime(secs: u64) -> String {
     match (secs / 3600, secs / 60 % 60) {
         (0, 0) if secs == 0 => "None yet".to_owned(),
         (0, 0) => "Under a minute".to_owned(),
@@ -385,6 +418,23 @@ pub fn fact_box(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Measured at 10 a character.
+    #[test]
+    fn a_long_path_breaks_at_its_slashes_and_keeps_the_last_folder() {
+        let lines = |text, max| path_lines(text, 200.0, max, |s| s.chars().count() as f32 * 10.0);
+        assert_eq!(
+            lines("Put NES games in ~/Games/nes", 3),
+            ["Put NES games in", "~/Games/nes"]
+        );
+        assert_eq!(
+            lines("Put NES games in /mnt/big/disk/of/games/nes", 3),
+            ["Put NES games in", "/mnt/big/disk/of/", "games/nes"]
+        );
+        let cut = lines("Put NES games in /mnt/big/disk/of/games/nes", 2);
+        assert_eq!(cut.len(), 2);
+        assert!(cut[1].ends_with('…'), "{cut:?}");
+    }
 
     /// What a page writes is there at once on the first one, and with Reduced motion; on the next one
     /// it comes in after a moment.

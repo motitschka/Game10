@@ -34,7 +34,7 @@ can still be borrowed. How the look is drawn is in ADR 0025.
 | R1 | The name in code, texts and packages | Done 2026-12-23 |
 | R2 | The Checker Bay prototype, then designs for the screens it lacks | Done 2026-12-24, with the owner's changes; the owner said to build it |
 | R3 | The drawing toolkit: the scene, palette, font, shapes | Done 2026-12-24 for Home: `src/scene/` (ADR 0025) and `src/ui/bay.rs`; the scene's other parts come with their screens |
-| R4 | Home, the Systems scroll and the Details Page | Started 2026-12-24: Home and Systems are in the app and wait for the owner's look; the Details Page is next |
+| R4 | Home, the Systems scroll and the Details Page | Built 2026-12-24; waits for the owner's look |
 | R5 | Every other screen | Not started |
 | R6 | Opening, Play and page transitions; Reduced motion; speed | Not started |
 | R7 | Icon, README, docs, screenshots, full checks | Not started |
@@ -77,8 +77,7 @@ message for a failed download, which uses the same dialog. **The owner sees thes
 
 **The scene (R3's first part) is in `src/scene/`:** `cargo run --release --example checker_bay` shows it by itself, with the
 prototype's sample covers. It has Home's island, shark, handheld and covers by day and in the evening, and every move
-between Games and Shelves. It has the Systems' ring of islets too. The desk of the Details Page and the opening's letters come with their
-screens in R4 and R6.
+between Games and Shelves. It has the Systems' ring of islets and the shark's seat of the Details Page too. The opening's letters come in R6.
 
 **Home is in the app.** `scripts/sample-library.py target/scratch/sample target/release/panthalassa` makes a library of
 invented Games to try it with, and prints how to start it. What differs from the prototype: the keys for Search and
@@ -91,6 +90,16 @@ Home, whose box always shows it, and goes in R5.
 They and Home share one scene (`src/screens/behind.rs`), so the shark goes from one to the other. The grid behind X is the
 old one and still dark; it alone sorts, and has the command that installs a missing emulator, until R5. What differs from
 the prototype: a System without Games has a pale thing on its islet, and a missing emulator shows on yellow.
+
+**The Details Page is in the app** (`src/screens/details.rs`). From Home and from a System's row of Games the shark leaps
+to its seat in their scene; from the grid and Search the page has a scene of its own, until those have the look. What
+differs from the prototype: the shark jumps first and in front of the handheld, instead of through it; an islet that
+would hide its legs goes under water; the fliers make way for the title; the facts
+stand on a panel, or the lava behind them would make them hard to read; the page also has the date added,
+the Favorite star and the Game's file, as before.
+
+**For the owner to confirm:** the wide picture (hero Artwork) no longer shows behind the Details Page, or anywhere. The
+artwork picker still offers it; if that stays so, the picker loses that tab in R5, and Panthalassa stops fetching them.
 
 What holds for all of them:
 

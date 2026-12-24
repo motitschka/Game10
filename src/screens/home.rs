@@ -12,7 +12,7 @@ use super::game_grid::GameGrid;
 use super::options::OptionsMenu;
 use crate::ctx::Ctx;
 use crate::library::db::{GameRow, SHELF_SIZE, Shelf};
-use crate::scene::Scene;
+use crate::scene::{Scene, Seat};
 use crate::ui::anim::Eased;
 use crate::ui::bay::{self, NAVY, Palette, STEP, YELLOW, words};
 use crate::ui::cover::fit_lines;
@@ -380,7 +380,16 @@ impl Home {
 
     fn confirm(&self, ctx: &mut Ctx) -> Transition {
         match self.item() {
-            Item::Game(i) => Transition::Push(Box::new(DetailsPage::new(self.row().games[i].clone(), ctx))),
+            Item::Game(i) => {
+                let game = self.row().games[i].clone();
+                let seat = Seat::Shelf(self.focus.shelf);
+                Transition::Push(Box::new(DetailsPage::within(
+                    game,
+                    ctx,
+                    self.behind.clone(),
+                    seat,
+                )))
+            }
             Item::SeeAll => Transition::Push(Box::new(see_all(self.row().shelf))),
             Item::Hint => Transition::None,
         }

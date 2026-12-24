@@ -124,7 +124,7 @@ Two people use Panthalassa:
 ## Epic 4: Game details and options
 
 **US-13 Look before launching.** As a player, I want a details page before a game starts, so I can see my progress and avoid launching by accident.
-- Selecting a Game opens the Details Page with hero art, Playtime, last played and Save State count.
+- Selecting a Game opens the Details Page with its cover, Playtime, last played and Save State count.
 - Pressing confirm on Play launches the Game.
 - *Covers FR-DET-1, FR-DET-2*
 
@@ -145,7 +145,7 @@ Two people use Panthalassa:
 ## Epic 5: Artwork
 
 **US-17 Real cover art.** As a player with a SteamGridDB key, I want covers and backgrounds fetched automatically, so the library looks like a real console menu.
-- After a scan, matched Games show a tall cover in grids and Shelves, and a wide hero image on the Details Page.
+- After a scan, matched Games show a tall cover in grids and Shelves and on the Details Page.
 - Art is cached, and a restart doesn't re-download it.
 - *Covers FR-ART-1, FR-ART-4*
 
