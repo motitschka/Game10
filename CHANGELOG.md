@@ -30,7 +30,8 @@ A new name and a completely new look.
 
 ### Known problem
 - Very rarely, Panthalassa stops responding when you quit a Switch Game, and has to be closed by force. It was seen
-  in 3 of 690 test stops on a busy computer.
+  in 3 of 690 test stops on a busy computer. The cause is in suyu, which has
+  fixed it (<https://github.com/suyu-emu/suyu-main/issues/86>); the fix comes with the next suyu release.
 
 ## 0.3.0-beta.2 (2026-12-23)
 

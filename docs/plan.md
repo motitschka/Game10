@@ -10,7 +10,7 @@ step's Status changes in the commit that finishes it.
 | 1 | M9: Switch Restart and Delete save data | Claude, then the owner merges | Done, in `main` since 2026-12-22 |
 | 2 | B3: automatic checks, release script, app metadata, then **0.3.0-beta.1** | Claude, the owner approves the release | Done; 0.3.0-beta.1 published 2026-12-22, 0.3.0-beta.2 with crash fixes 2026-12-23 |
 | 3 | Bug clean-up before 1.0 | Claude | Done, except that #42 needs the owner's replay |
-| R | The new name and the new look: [rebrand.md](rebrand.md) | Claude, the owner approves the cut-over | Started 2026-12-23; comes before step 4 |
+| R | The new name and the new look: [rebrand.md](rebrand.md) | Claude, the owner approves the cut-over | Done; released as 0.4.0-beta.1 on 2026-12-24. The new look is not yet in `v1.1`, `m12-wiiu` and `m14-switch-updates` |
 | 4 | B2: the 76 manual checks | The owner; Claude fixes what fails | Not started |
 | 5 | **1.0.0-rc.1**, then **1.0.0** | Claude, the owner approves each release | Not started |
 | 6 | **1.1**: M7 Speedrun timer, and the issues deferred past 1.0 | Claude | Built 2026-12-23, joined on `v1.1`; into `main` only after 1.0 |
@@ -18,7 +18,7 @@ step's Status changes in the commit that finishes it.
 | 8 | **1.3**: M12 Wii U | Claude | Built and reviewed 2026-12-23 on `m12-wiiu`; into `main` only after 1.0 |
 | 9 | M11 PS4 | Waits for decision A below | Blocked |
 
-Steps 3 and 4 overlap: the owner can start checking as soon as 0.3.0-beta.1 is out. Everything from
+Steps 3 and 4 overlap: the owner can start checking now, with 0.4.0-beta.1. Everything from
 step 6 on waits for 1.0, so that nothing new goes into `main` while it is being checked.
 
 ## Step 1: finish M9

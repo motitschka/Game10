@@ -227,6 +227,10 @@ The owner's `~/.config/panthalassa/secrets.toml` holds a real SteamGridDB key (m
   - typing a rename with a real keyboard, including dead keys and an IME.
 - **External emulators (M2's "done when"):** each of the 3 External Systems (Wii U, PS3, PS4) starting
   with a real Game. RPCS3 needs firmware, and shadPS4 its modules.
+- **Switch: the app can hang when a Game quits,** very rarely. The cause is suyu's and is fixed there since
+  2026-12-24 (suyu's commit `55a74f4034`, issue <https://github.com/suyu-emu/suyu-main/issues/86>), but no suyu release has it yet.
+  Take the next release in, then check whether `libretro::park` and `boot_before_unload` are still needed for
+  swigino. The proof of the cause is in the notes on `switch-stop-hang`.
 - **DS freezes (#42):** two Games froze on 2026-10-26; the cause isn't known
   ([research/ds-freeze.md](research/ds-freeze.md)). The owner replays them with their own DS files.
 - **Known gaps, each an open issue deferred past 1.0** (checked against the code on 2026-12-22; what

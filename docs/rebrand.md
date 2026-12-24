@@ -38,7 +38,7 @@ last commit with the others is `af3bb50`. The start page shows its screens:
 | R5 | Every other screen | Done 2026-12-24, tried by the owner with R4 |
 | R6 | Opening, Play and page transitions; Reduced motion; speed | In the app; not yet measured on a weak graphics chip |
 | R7 | Icon, README, docs, screenshots, full checks | Done 2026-12-24 |
-| R8 | The cut-over: GitHub, the release, the owner's computer | Waits for the owner's go-ahead |
+| R8 | The cut-over: GitHub, the release, the owner's computer | Done 2026-12-24 with 0.4.0-beta.1, on the owner's word "Start the move" |
 
 ## Owner's decisions
 
@@ -169,6 +169,9 @@ One sitting, after the owner has tried the app and said yes. It can't be undone 
    metainfo file needs their final address). Only then delete the two old betas and `swigino-2`: installed
    copies download the Switch Core from there.
 5. Install it on the owner's computer, check that the library moved, then rename the project folder.
+
+**Done on 2026-12-24.** The copy of everything from before is in `/home/matei/Panthalassa-backup-2026-12-24` on the owner's
+computer. The first start moved the owner's library over: all 38 Games with their Playtime, Favorites and settings.
 
 What stays behind: GitHub keeps the old commits of merged pull requests and the edit history of issues,
 and the suyu report doesn't name the app at all.
