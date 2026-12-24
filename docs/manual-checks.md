@@ -190,3 +190,7 @@ The Switch controller in PlayStation Games is checked in section 5.
 - [ ] Choose artwork with your SteamGridDB key: real covers fill the panel, the handheld shows the one you are
       on, and the chosen one is on Home afterwards.
 - [ ] The app menu shows the red fin as the icon, after installing.
+- [ ] Holding a direction on the Carousel: the shark flies along without jerking, and lands on the System you
+      stop at.
+- [ ] Settings → Display → Design set to Minimal: Home, the Carousel, a Console Page, Search and a paused Game
+      show no shark and no island, everything works, and it is still Minimal after a restart.

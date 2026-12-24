@@ -252,7 +252,8 @@ Two people use Panthalassa:
 - It is day or evening by my clock, or always the one I pick.
 - The app starts with an opening, and starting or pausing a Game goes through the handheld. A press skips the opening and speeds up the start.
 - With Motion set to Reduced, nothing moves, and everything still works.
-- *Covers FR-UI-4, FR-UI-9, FR-UI-10, FR-UI-11, FR-UI-12*
+- With Design set to Minimal, there is no shark and no island, only covers on a plain background.
+- *Covers FR-UI-4, FR-UI-9, FR-UI-10, FR-UI-11, FR-UI-12, FR-UI-13*
 
 ## Epic 10: Setup
 

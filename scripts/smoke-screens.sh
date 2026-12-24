@@ -177,6 +177,27 @@ shot m6-setup-finish "$root/setup-finish.toml" "confirm,settings,confirm,setting
 # M6: Controller test
 shot m6-controller-test "$root/cfg.toml" "" --screen controller-test
 
+# The Minimal design, turned on in Settings → Display first: each kind of page, and one in the evening
+minimal="settings$(printf ',down%.0s' {1..6}),right,right"
+shot minimal-settings "$root/cfg.toml" "$minimal"
+shot minimal-settings-evening "$root/cfg.toml" "$minimal$(printf ',down%.0s' {1..5}),right,right"
+library=$root/sample/data shot minimal-home "$root/sample/config.toml" "$minimal,back,back,right,right" --artwork
+library=$root/sample/data shot minimal-home-evening "$root/sample/config.toml" \
+    "$minimal$(printf ',down%.0s' {1..5}),right,right,back,back,right" --artwork
+library=$root/sample/data shot minimal-home-16x10 "$root/sample/config.toml" "$minimal,back,back,right,right" \
+    --artwork --size 1920x1200
+library=$root/sample/data shot minimal-details "$root/sample/config.toml" "$minimal,back,back,right,confirm" --artwork
+library=$root/sample/data shot minimal-options "$root/sample/config.toml" "$minimal,back,back,right,options" --artwork
+library=$root/sample/data shot minimal-see-all "$root/sample/config.toml" "$minimal,back,back,left,confirm" --artwork
+shot minimal-carousel "$root/cfg.toml" "$minimal,back,back,nexttab,right,right"
+shot minimal-system-row "$root/cfg.toml" "$minimal,back,back,nexttab,right,right,confirm"
+shot minimal-system-empty "$root/cfg.toml" "$minimal,back,back,nexttab,left,left,left,confirm"
+shot minimal-system-missing "$root/cfg.toml" \
+    "$minimal,back,back,nexttab,left,left,left,left,left,left,left,left,left,confirm" --missing-emulators wiiu
+shot minimal-search "$root/cfg.toml" "$minimal,back,back,search"
+shot minimal-pause "$root/cfg.toml" "$minimal,back,back,nexttab,right,right,confirm,confirm,confirm,wait:120,back"
+shot minimal-starting "$root/cfg.toml" "$minimal,back,back,confirm,confirm" --screen starting
+
 # The opening, held still once the name and the credit are there
 shot opening "$root/cfg.toml" "" --screen opening
 # A Game that starts, held still while its Core would load

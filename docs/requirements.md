@@ -158,7 +158,7 @@ Built in milestone 8 (ADR 0016, research in [research/m8-newer-cores.md](researc
   Show Playtime (on by default) can leave the Playtime out there. Home's box always shows it.
 - **FR-UI-9** The menus take place in one scene: a red shark on an island in a prehistoric sea, whose
   handheld shows what is chosen, a Game's cover or a picture for a setting. It is drawn beside the menus
-  with OpenGL (ADR 0025); without OpenGL the menus stand on a plain background and stay fully usable.
+  with OpenGL (ADR 0025); without OpenGL the menus have the Minimal design (FR-UI-13).
 - **FR-UI-10** Panthalassa starts with an opening of 3.8 seconds that shows its name and who made it. Any key,
   button or click skips it and does nothing else. It doesn't play after First-run Setup or without OpenGL.
 - **FR-UI-11** Starting an embedded Game throws the handheld at the player, and its screen opens onto the
@@ -167,6 +167,9 @@ Built in milestone 8 (ADR 0016, research in [research/m8-newer-cores.md](researc
 - **FR-UI-12** Settings → Display → Motion can be set to Reduced. Then nothing fades, slides or jumps, the
   opening doesn't play, and starting and pausing a Game show still pictures. No animation ever makes the
   player wait before the next press counts.
+- **FR-UI-13** Settings → Display → Design can be set to Minimal. Then there is no scene and no opening:
+  covers and Systems lie flat on a plain background, by day or in the evening, and glide to their places.
+  Every page has the same content and controls as in the full design, and the choice is kept.
 
 ### Settings
 

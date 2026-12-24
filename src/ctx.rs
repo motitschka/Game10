@@ -86,7 +86,7 @@ pub struct Ctx {
     /// Whether it is evening now; `app.rs` sets it every frame. Screenshot mode and tests don't
     /// look at the clock: there it is evening only if `daylight` always is.
     pub evening: bool,
-    /// Whether the player chose the Minimal design (FR-UI-10): no shark and no islands. `app.rs` loads
+    /// Whether the player chose the Minimal design (FR-UI-13): no shark and no islands. `app.rs` loads
     /// it from the library at start.
     pub minimal: bool,
     /// Whether the menus are drawn that way: `app.rs` sets it every frame, also without OpenGL.
@@ -258,7 +258,7 @@ impl Ctx {
         }
     }
 
-    /// Switches between the full and the Minimal design (FR-UI-10) and saves it.
+    /// Switches between the full and the Minimal design (FR-UI-13) and saves it.
     pub fn set_minimal(&mut self, minimal: bool) {
         self.minimal = minimal;
         if let Err(e) = self.library.set_minimal(minimal) {

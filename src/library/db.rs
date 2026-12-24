@@ -891,7 +891,7 @@ impl Library {
         self.set_setting("daylight", daylight.id())
     }
 
-    /// Whether the player chose the Minimal design (FR-UI-10); the full one until changed.
+    /// Whether the player chose the Minimal design (FR-UI-13); the full one until changed.
     pub fn minimal(&self) -> Result<bool, DbError> {
         Ok(self.setting("minimal")?.as_deref() == Some("1"))
     }

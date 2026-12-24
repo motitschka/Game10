@@ -30,7 +30,10 @@ shaders are GLSL text, the only language OpenGL takes. That isn't C or C++, so A
 ## Consequences
 
 - Where the `opengl` renderer isn't available, the app falls back to another one, as it does now. There
-  the menus stand on a plain background in the look's colours instead of the scene (built with R4).
+  the menus have the Minimal design, which the player can also choose (Settings → Display → Design).
+- The Minimal design draws no scene. `src/screens/flat.rs` lays the same covers and Systems out flat, in a
+  `Frame` with a camera that looks straight at them, so clicks, pausing and everything else that asks a
+  `Frame` where something is works the same in both designs.
 - Drawing the scene took 0.4 ms at 1920×1080 and 1.1 ms at 3840×2160 on the owner's computer. Weaker
   graphics chips haven't been measured; R6 does that.
 - Reduced motion draws the same scene as still pictures.

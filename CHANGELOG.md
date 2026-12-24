@@ -13,12 +13,15 @@
 - Going through the Systems fast, the shark flies along the ring instead of jumping, and lands where you stop.
 - **Games per row** goes from 5 to 8 now (6 unless you change it), and **Show Playtime** is On or Off: Home always
   shows it.
+- **A Minimal design,** for those who like it plain: Settings → Display → Design turns off the shark and the
+  islands and shows flat covers on a plain background, by day and in the evening.
 - The app starts with a short opening. Any key, button or click skips it, and it doesn't play with Reduced
   motion on.
 - Starting a Game: the shark throws his handheld at you, and its screen opens onto the Game. Back stops it,
   any other button makes it faster. Pausing shrinks the Game onto the handheld, and going on brings it back.
 - The app has a new icon: the red fin from its logo.
 - Games no longer have a wide background picture, only their cover.
+- Fixed: a PSP Game that was stopped in its first second crashed the app.
 
 ## 0.3.0-beta.2 (2026-12-23)
 

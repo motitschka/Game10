@@ -1,4 +1,4 @@
-//! Settings → Display: Design (FR-UI-10), Startup window mode, Motion,
+//! Settings → Display: Design (FR-UI-13), Startup window mode, Motion,
 //! Games per row (FR-UI-7), Show Playtime (FR-UI-8) and Day and evening (FR-UI-4), then the Screens group with each two-screen System's layout (FR-DS-1,
 //! FR-NEW-2), all cycled choices like Controls' Menu button style.
 
