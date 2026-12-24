@@ -4,7 +4,14 @@ The owner renamed the app from its placeholder name to **Panthalassa** on 2026-1
 is the plan for the name and the new look. It comes before step 4 of [plan.md](plan.md) (the manual
 checks), so that the owner checks the app that will become 1.0. All work happens on `rebrand-panthalassa`.
 
-**The look isn't decided yet.** Of 30 prototypes, the owner kept four on 2026-12-24, in `design/panthalassa/`:
+**The look is Checker Bay (32).** The owner picked it on 2026-12-24: a small red shark on a checkered island holds up a
+handheld that always shows what is chosen, in a world of chunky pixels with sharp covers and text. The prototype is
+`design/panthalassa/32-checker-bay.html` (the scene, Home, Systems, Details, Play) with `32-checker-bay-screens.js`
+(every other screen). `?day` and `?evening` fix the light, which otherwise turns to evening at 19:00, and
+`?screen=<name>` opens one screen (the names are at the end of the screens file). The app icon is the shark's face,
+made from the prototype's own pixels by `design/panthalassa/tools/icon.py`.
+
+**How it got there.** Of 30 prototypes, the owner kept four on 2026-12-24, in `design/panthalassa/`:
 Seafloor (9), Superocean (11), Sixteen-Bit (18) and Lagoon Current (30), which combines the earlier White
 Current and Lagoon. The others are in the git history (the last commit that has them is `3e65e99`). In Lagoon Current
 the red shark of the owner's organization, redshark-dev, is the animal of the design, modelled after the one on
@@ -12,13 +19,13 @@ redshark.online. On the same day the
 owner asked for designs in the style of two pictures and a video (early-2000s phones, chunky pixels, signal rings).
 They became Flip (31), Checker Bay (32), Signal Pond (33) and a pixel look in Lagoon Current (Y, or `?pixel` in the
 address). All their characters are our own. The start page shows all of them sorted by part (Home, Systems, Details, opening, starting a Game):
-`python3 -m http.server 4625 --directory design/panthalassa`. Stages R2 to R7 start when the owner has settled on one
-of them or a combination, and are adapted to it then. It gets its own ADR.
+`python3 -m http.server 4625 --directory design/panthalassa`. Parts of the others
+can still be borrowed. The look gets its own ADR when R3 starts.
 
 | Stage | What | Status |
 |---|---|---|
 | R1 | The name in code, texts and packages | Done 2026-12-23 |
-| R2 | One prototype of the combined look, then designs for the screens it lacks | Waits for the owner |
+| R2 | The Checker Bay prototype, then designs for the screens it lacks | Built 2026-12-24, waits for the owner's look at them |
 | R3 | The drawing toolkit: palette, font, shapes, effects | Not started |
 | R4 | Home, the Systems scroll and the Details Page | Not started |
 | R5 | Every other screen | Not started |
@@ -28,8 +35,10 @@ of them or a combination, and are adapted to it then. It gets its own ADR.
 
 ## Owner's decisions
 
-- **Open until the look is picked:** how many Shelves Home shows at once (FR-HOME-7 says two), and whether
-  Systems keep their official logos.
+- **To confirm with the prototype, because it differs from the requirements:** Home shows one Shelf at a time
+  (FR-HOME-7 says two); Systems show their names in the app's lettering, not their official logos; a System
+  opens as a row of covers with the grid on X; the grid has 6 Games per row by default (now 8), because the
+  shark stands beside it; Settings gets "Day and evening" under Display.
 - **GitHub:** the repository becomes `motitschka/Panthalassa`, the history is rewritten and force-pushed,
   and the old betas are deleted.
 - **The owner's computer:** the first start moves settings and data to the new folders after a backup.
@@ -51,10 +60,11 @@ of them or a combination, and are adapted to it then. It gets its own ADR.
 
 ## R2: the missing screens
 
-The prototype has Home, Systems, Details and Play. Before any Rust, the same kind of prototype is made for
+Done as a prototype: the prototype had Home, Systems, Details and Play, and now also has
 the cover grid (Console Page, "See all", Search), Settings, the Options Menu and dialogs, the Pause Menu
 over a Game, Setup, the artwork picker, the controller test, the empty library and the notices (missing
-emulator, download, errors). **The owner sees these before R5.**
+emulator, Core download, not playable yet). Still without a design: the speedrun screens of 1.1 and the
+message for a failed download, which uses the same dialog. **The owner sees these before R5.**
 
 ## R3 to R5: the toolkit and the screens
 

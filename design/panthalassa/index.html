@@ -38,12 +38,24 @@ nav a:focus-visible{outline-color:var(--ground);outline-offset:-6px}
 </style>
 </head>
 <body>
-<header><h1>Panthalassa</h1><p>Your designs, sorted by part. Rest the pointer on a picture to see it move, or click it to try the whole design. The Games are made up.</p></header>
+<header><h1>Panthalassa</h1><p>Checker Bay is the look of Panthalassa. Its new screens come first, then all your designs, sorted by part. Rest the pointer on a picture to see it move, or click it to try the whole design. The Games are made up.</p></header>
 <nav></nav>
 <main></main>
 <script>
 // file, name, one line for each part in the order of PARTS
 const DESIGNS = [
+  ['32-checker-bay', 'Checker Bay',
+    'A little red shark in sneakers holds a yellow handheld up to you, with the chosen Game on its screen.',
+    'Nineteen small islands lie in a ring in the sea, and the shark hops from one to the next.',
+    'The shark sits beside the big open handheld, with all the facts at the right.',
+    'A checkered island rises from the sea, the shark lands on it, and fins stand in for the A in the name.',
+    'The handheld flies at you until the cover fills the window.'],
+  ['32-checker-bay?evening', 'Checker Bay after sunset',
+    'From 19:00 the sun is gone. The moon stands over the sea and the text turns to cream. N switches between day and evening.',
+    'The 19 islands lie in dark water with glowing edges.',
+    'The shark and the handheld sit under the stars.',
+    'The same landing, in the dark.',
+    'The same throw, against the night sky.'],
   ['30-lagoon-current', 'Lagoon Current',
     'Your Games stand in glass in a bright lagoon. Sheets of clear water flow around them, and the red shark leaps from Shelf to Shelf.',
     'A big turning circle of glass rings, with a glossy ball for each System.',
@@ -62,12 +74,6 @@ const DESIGNS = [
     'A contact page with a big cover. Play is the green call key.',
     'The phone flips open in the dark, and the diver uncovers the name.',
     'The phone calls the Game, connects, and the picture fills the window.'],
-  ['32-checker-bay', 'Checker Bay',
-    'A little red shark in sneakers holds a yellow handheld up to you, with the chosen Game on its screen.',
-    'Nineteen small islands lie in a ring in the sea, and the shark hops from one to the next.',
-    'The shark sits beside the big open handheld, with all the facts at the right.',
-    'A checkered island rises from the sea, the shark lands on it, and fins stand in for the A in the name.',
-    'The handheld flies at you until the cover fills the window.'],
   ['33-signal-pond', 'Signal Pond',
     'Two little squids send your Games to each other, and the covers wait on a giant blue ring.',
     'A big radio dial with all 19 Systems. The squids hold up their handhelds like antennas.',
@@ -93,8 +99,26 @@ const DESIGNS = [
     'A real title screen, with the ammonite as the logo.',
     'The cover falls apart into pixels, then the ammonite swims in.'],
 ];
+// the screens Checker Bay got when it became the main look: name in ?screen=, title, one line, the view behind it
+const SCREENS = [
+  ['grid', 'All your Games', 'X on Home or on a System. The handheld shows the chosen cover, and X again sorts.'],
+  ['search', 'Search', 'Type on a keyboard or with the controller. The covers follow while you type.'],
+  ['options', 'Options Menu', 'Y on any Game: favorites, save states, artwork, rename, hide.'],
+  ['delete', 'Delete save data', 'You choose what goes, and every step asks once more.'],
+  ['pause', 'Pause Menu', 'The Game folds into the handheld and the shark falls asleep until you go on.', 'details'],
+  ['slots', 'Save states', 'Three slots with a picture of the moment.', 'details'],
+  ['restart', 'A question', 'Every dialog looks like this. Cancel is always chosen first.', 'details'],
+  ['settings', 'Settings', 'Every section and its rows. The handheld shows what a row is about.'],
+  ['display', 'Settings: Display', 'Left and right change a value, and the handheld shows the result at once.'],
+  ['controls', 'Settings: Controls', 'The red button on the handheld is the one that confirms.'],
+  ['setup', 'Setup: your Systems', 'The first start. You tick what you have, in five short steps.'],
+  ['cores', 'Setup: the Cores', 'The handheld counts along while they download.'],
+  ['empty', 'No Games yet', 'What you see before the first Game is in its folder.'],
+  ['missing', 'A missing emulator', 'It says what is missing and how to get it.', 'details'],
+];
 // picture, title, the address that shows it live (null: a picture only)
 const PARTS = [['home', 'Home', '#home'], ['systems', 'Systems', '#systems'], ['details', 'Details of a Game', '#details'], ['opening', 'Opening and logo', ''], ['play', 'Starting a Game', null]];
+const LOOK = (n) => (n % 2 ? '&evening' : '&day');
 const main = document.querySelector('main'), nav = document.querySelector('nav');
 PARTS.forEach(([pic, title, live], part) => {
   const s = document.createElement('section');
@@ -107,6 +131,11 @@ PARTS.forEach(([pic, title, live], part) => {
   main.append(s);
   nav.insertAdjacentHTML('beforeend', `<a href="#${s.id}">${title}</a>`);
 });
+{
+  const s = document.createElement('section'); s.id = 'screens-part';
+  s.innerHTML = `<h2>Checker Bay: every other screen</h2><div class="grid">${SCREENS.map(([k, n, line, v = 'home'], i) => { const at = `32-checker-bay.html?screen=${k}${LOOK(i)}#${v}`; return `<a href="${at}" data-live="${at}"><div class="shot"><img src="thumbs/32-checker-bay-screen-${k}.webp" alt="" loading="lazy"></div><h4>${n}</h4><p>${line}</p></a>`; }).join('')}</div>`;
+  main.prepend(s); nav.insertAdjacentHTML('afterbegin', '<a href="#screens-part">Checker Bay</a>');
+}
 // One live preview at a time, after a short rest of the pointer or with the keyboard's focus.
 let timer, frame;
 const stop = () => { clearTimeout(timer); if (frame) frame.remove(); frame = null; };

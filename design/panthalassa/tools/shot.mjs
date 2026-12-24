@@ -38,7 +38,7 @@ await cdp('Page.enable'); await cdp('Runtime.enable'); await cdp('Log.enable');
 await cdp('Emulation.setDeviceMetricsOverride', { width: w, height: h, deviceScaleFactor: 1, mobile: false });
 if (args.includes('--reduce')) await cdp('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
 mkdirSync(out, { recursive: true });
-await cdp('Page.navigate', { url: 'file://' + resolve(file) + (hash ? '#' + hash : '') });
+await cdp('Page.navigate', { url: 'file://' + resolve(file.split('?')[0]) + (file.includes('?') ? '?' + file.split('?')[1] : '') + (hash ? '#' + hash : '') });
 for (const s of steps) {
   const [k, v] = [s.split(':')[0], s.slice(s.indexOf(':') + 1)];
   if (k === 'wait') await sleep(+v);
